@@ -1,0 +1,8 @@
+# Fill in real GitHub usernames, then uncomment. Owners are asked to review changes in their paths.
+# /backend/app/core/                 @owner-core
+# /backend/app/modules/timetable/    @owner-timetable
+# /backend/app/modules/dorm/         @owner-dorm
+# /backend/app/modules/cafeteria/    @owner-cafeteria
+# /web/                              @owner-web
+# /gate_app/                         @owner-gate
+# /AGENTS.md                         @owner-core

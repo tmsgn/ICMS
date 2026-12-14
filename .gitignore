@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+# Env and secrets
+.env
+.env.*
+!.env.example
+# Node
+node_modules/
+web/dist/
+# Flutter
+gate_app/.dart_tool/
+gate_app/build/
+gate_app/.flutter-plugins*
+# IDE and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+# Local data
+*.sqlite
+*.db
+pgdata/
+backups/
+# Generated exports
+exports/
