@@ -7,6 +7,7 @@ import { ForbiddenPage, StaffHomePage, UnauthorizedPage } from "./pages/ErrorPag
 import { GenerateVersionsPage } from "./pages/GenerateVersionsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { TermsImportsPage } from "./pages/TermsImportsPage";
+import { VersionViewerPage } from "./pages/VersionViewerPage";
 import { UserRole } from "./api/client";
 
 const TIMETABLE_ROLES: UserRole[] = ["admin", "timetable_officer"];
@@ -57,7 +58,7 @@ export function AppRoutes() {
           path="timetable/versions/:versionId"
           element={
             <ProtectedRoute allowedRoles={TIMETABLE_ROLES}>
-              <Placeholder title="Timetable Viewer" />
+              <VersionViewerPage />
             </ProtectedRoute>
           }
         />

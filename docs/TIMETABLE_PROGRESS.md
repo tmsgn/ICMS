@@ -53,8 +53,8 @@ Last updated: 2026-12-15
 - [x] **W1**: React + Vite + TypeScript shell, `openapi-typescript` generated schema (`web/src/api/schema.d.ts`) from `/openapi.json`, typed API client (`VITE_API_URL`, memory + `sessionStorage` JWT, 401 redirect), light/dark CSS theme, role-aware sidebar with Dormitory & Cafeteria placeholders, Login/401/403 pages, protected routes (`npm test`: 5 passed, `npm run build`: green).
 - [x] **W2**: Terms list/create, blank `.xlsx` template download, term-scoped workbook upload with preview report (errors, warnings, duplicates, changed values, counts), Confirm/Cancel, and import history (`npm test`: 8 passed, `npm run build`: green).
 - [x] **W3**: Class generation with configurable time limit & optional seed, job polling (`queued`/`running`/`done`/`failed`/`cancelled`) + cancel, version list with seed/status/solver status/objective/violations/metrics, regenerate, and version comparison (`npm test`: 11 passed, `npm run build`: green).
-- [ ] **W4**: BDU grid viewer, violation panel, manual move/swap, publish/unpublish, PDF/Excel export.
+- [x] **W4**: BDU 10-period grid viewer (exact `3:50-4:30` Ethiopian clock labels & lunch row, Room/Section/Teacher views), violation panel, manual move & swap with 422 rule-kind feedback, publish/unpublish and class/exam PDF & Excel export disabled with reason while violations exist (`npm test`: 15 passed, `npm run build`: green).
 - [ ] **W5**: Exam mode, public `/timetable` page, `web/README.md`, Playwright E2E smoke test & screenshots.
 
 ## Exact Next Step
-Build **W4**: BDU 10-period grid viewer (section/teacher/room), violation panel, manual move & swap with immediate re-validation feedback, publish/unpublish, and class/exam PDF & Excel exports.
+Build **W5**: Exam schedule page (setup, generate, poll, versions, PDF/Excel export), public no-login `/timetable` page (departments -> section picker -> print-friendly BDU grid), `web/README.md`, and Playwright E2E smoke test + screenshots.
