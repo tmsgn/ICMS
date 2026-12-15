@@ -10,23 +10,34 @@ Class and exam timetable generation, independent validation, manual adjustment, 
 
 ## Setup
 
-Create a fresh virtual environment, install only this module's requirements, and run the test suite from `backend/`:
+Create a fresh virtual environment from `backend/`:
+
+- For **development and running tests**, install `requirements-dev.txt` (includes runtime packages plus `pytest` and `pymupdf`).
+- For **running the timetable app only** (without tests), install `requirements.txt`.
+
+Windows (PowerShell):
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r app/modules/timetable/requirements.txt
+python -m pip install -r app/modules/timetable/requirements-dev.txt
 $env:PYTHONPATH = "."
 python -m pytest -q
 ```
 
-On macOS/Linux:
+macOS/Linux:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r app/modules/timetable/requirements.txt
+python -m pip install -r app/modules/timetable/requirements-dev.txt
 PYTHONPATH=. python -m pytest -q
+```
+
+To install only the runtime dependencies (no test tools):
+
+```bash
+python -m pip install -r app/modules/timetable/requirements.txt
 ```
 
 ## Known Limitations
