@@ -38,6 +38,7 @@ from .engine.seeding import draw_seed
 from .engine.solver import SolveOptions, solve
 from .engine.validator import validate
 from .engine.versions import version_metrics
+from .exam_export import export_exam_excel, export_exam_pdf
 from .export import ExportOptions, ExportRefused, export_excel, export_pdf
 from .importer import read_workbook
 from .importers import upsert_import_data_into_term
@@ -703,6 +704,19 @@ def manual_move(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    if not adjusted.ok:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "message": "Manual move rejected due to constraint violations; stored timetable unchanged.",
+                "violation_kinds": list(adjusted.violation_kinds),
+                "violations": [
+                    {"kind": v.kind, "message": v.message}
+                    for v in adjusted.report.violations
+                ],
+            },
+        )
+
     replace_version_placements(db, version, adjusted.placements, adjusted.report, manually_edited=True)
     log_audit(
         db,
@@ -716,17 +730,15 @@ def manual_move(
             "day": payload.day,
             "start_block": payload.start_block,
             "room_code": payload.room_code,
-            "violations": len(adjusted.report.violations),
+            "violations": 0,
         },
     )
     db.commit()
     return {
-        "ok": adjusted.ok,
+        "ok": True,
         "version_id": version.id,
-        "violation_kinds": list(adjusted.violation_kinds),
-        "violations": [
-            {"kind": v.kind, "message": v.message} for v in adjusted.report.violations
-        ],
+        "violation_kinds": [],
+        "violations": [],
     }
 
 
@@ -754,6 +766,19 @@ def manual_swap(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    if not adjusted.ok:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "message": "Manual swap rejected due to constraint violations; stored timetable unchanged.",
+                "violation_kinds": list(adjusted.violation_kinds),
+                "violations": [
+                    {"kind": v.kind, "message": v.message}
+                    for v in adjusted.report.violations
+                ],
+            },
+        )
+
     replace_version_placements(db, version, adjusted.placements, adjusted.report, manually_edited=True)
     log_audit(
         db,
@@ -765,17 +790,15 @@ def manual_swap(
             "op": "swap",
             "first": payload.first_session_code,
             "second": payload.second_session_code,
-            "violations": len(adjusted.report.violations),
+            "violations": 0,
         },
     )
     db.commit()
     return {
-        "ok": adjusted.ok,
+        "ok": True,
         "version_id": version.id,
-        "violation_kinds": list(adjusted.violation_kinds),
-        "violations": [
-            {"kind": v.kind, "message": v.message} for v in adjusted.report.violations
-        ],
+        "violation_kinds": [],
+        "violations": [],
     }
 
 
@@ -839,6 +862,14 @@ def export_version_pdf(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    stored_violations = list(
+        db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
+    )
+    if stored_violations:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Export refused: version has {len(stored_violations)} stored violation(s).",
+        )
     data = load_term_import_data(db, version.term_id)
     placements = load_version_placements(db, version.id)
     try:
@@ -880,6 +911,14 @@ def export_version_excel(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    stored_violations = list(
+        db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
+    )
+    if stored_violations:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Export refused: version has {len(stored_violations)} stored violation(s).",
+        )
     data = load_term_import_data(db, version.term_id)
     placements = load_version_placements(db, version.id)
     try:
@@ -1053,3 +1092,87 @@ def start_exam_generation(
     )
     worker.start()
     return {"job_id": job.id, "status": job.status, "seed": job.seed}
+
+
+@router.get("/versions/{version_id}/export/exam-pdf")
+def export_exam_version_pdf(
+    version_id: int,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> Response:
+    version = db.get(TTVersion, version_id)
+    if version is None or version.schedule_type != "exam":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam version not found.")
+    stored_violations = list(
+        db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
+    )
+    if stored_violations:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Export refused: exam version has {len(stored_violations)} stored violation(s).",
+        )
+    data = load_term_exam_data(db, version.term_id)
+    placements = load_exam_version_placements(db, version.id)
+    try:
+        blob = export_exam_pdf(data, placements, version=version.version_number)
+    except ExportRefused as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="exam_export",
+        entity_type="timetable_version",
+        entity_id=version.id,
+        details={"format": "pdf"},
+    )
+    db.commit()
+    return Response(
+        content=blob,
+        media_type=PDF_MIME,
+        headers={
+            "Content-Disposition": f'attachment; filename="exam_schedule_v{version.version_number}.pdf"'
+        },
+    )
+
+
+@router.get("/versions/{version_id}/export/exam-excel")
+def export_exam_version_excel(
+    version_id: int,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> Response:
+    version = db.get(TTVersion, version_id)
+    if version is None or version.schedule_type != "exam":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam version not found.")
+    stored_violations = list(
+        db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
+    )
+    if stored_violations:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Export refused: exam version has {len(stored_violations)} stored violation(s).",
+        )
+    data = load_term_exam_data(db, version.term_id)
+    placements = load_exam_version_placements(db, version.id)
+    try:
+        blob = export_exam_excel(data, placements, version=version.version_number)
+    except ExportRefused as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="exam_export",
+        entity_type="timetable_version",
+        entity_id=version.id,
+        details={"format": "excel"},
+    )
+    db.commit()
+    return Response(
+        content=blob,
+        media_type=XLSX_MIME,
+        headers={
+            "Content-Disposition": f'attachment; filename="exam_schedule_v{version.version_number}.xlsx"'
+        },
+    )
