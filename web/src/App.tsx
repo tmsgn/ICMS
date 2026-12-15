@@ -4,6 +4,7 @@ import { AuthProvider } from "./auth/AuthContext";
 import { AppShell } from "./components/Layout";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { ForbiddenPage, StaffHomePage, UnauthorizedPage } from "./pages/ErrorPages";
+import { GenerateVersionsPage } from "./pages/GenerateVersionsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { TermsImportsPage } from "./pages/TermsImportsPage";
 import { UserRole } from "./api/client";
@@ -48,7 +49,7 @@ export function AppRoutes() {
           path="timetable/generate"
           element={
             <ProtectedRoute allowedRoles={TIMETABLE_ROLES}>
-              <Placeholder title="Generate & Versions" />
+              <GenerateVersionsPage />
             </ProtectedRoute>
           }
         />
