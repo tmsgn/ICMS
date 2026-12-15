@@ -1,0 +1,648 @@
+"""Timetable Excel importers integrated with ``app.core.imports``.
+
+All timetable importers restrict access to ``timetable_officer`` and ``admin``.
+Re-imports update existing rows and add new ones, never deleting omitted rows
+unless ``allow_delete=True`` is explicitly passed.
+"""
+
+from __future__ import annotations
+
+from io import BytesIO
+from typing import Any
+
+from openpyxl import load_workbook
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.imports import ImportBatch, ImportIssue, register_importer
+from app.core.roles import ROLE_ADMIN, ROLE_TIMETABLE_OFFICER
+
+from .engine.keys import normalize_key
+from .engine.models import ImportData
+from .importer import read_workbook
+from .models import (
+    TTCourse,
+    TTOffering,
+    TTRoom,
+    TTSection,
+    TTTeacher,
+    TTTerm,
+    TTTimeBlock,
+)
+from .repository import get_or_create_department
+
+TIMETABLE_IMPORT_ROLES: tuple[str, ...] = (ROLE_TIMETABLE_OFFICER, ROLE_ADMIN)
+
+
+def _ensure_term(db: Session, term_name: str, *, term_id: int | None = None) -> TTTerm:
+    if term_id is not None:
+        term = db.get(TTTerm, term_id)
+        if term is None:
+            raise LookupError(f"Term {term_id} not found.")
+        return term
+    clean = term_name.strip() or "Default Term"
+    existing = db.scalar(select(TTTerm).where(TTTerm.name == clean))
+    if existing is not None:
+        return existing
+    term = TTTerm(name=clean, academic_year="", semester="", working_days=[1, 2, 3, 4, 5], default_settings={})
+    db.add(term)
+    db.flush()
+    return term
+
+
+def upsert_import_data_into_term(
+    db: Session,
+    term: TTTerm,
+    data: ImportData,
+    *,
+    import_batch_id: int | None = None,
+    allow_delete: bool = False,
+) -> dict[str, int]:
+    """Upsert a parsed ``ImportData`` into ``term`` (updates & adds; no deletes unless allow_delete)."""
+    term.working_days = list(data.settings.working_days)
+    # Deprecated regen_* keys are intentionally NOT stored in default_settings
+    term.default_settings = {
+        **(term.default_settings or {}),
+        "title": data.settings.title,
+        "working_days": list(data.settings.working_days),
+        "solver_time_limit_seconds": data.settings.solver_time_limit_seconds,
+        "ethiopian_time_labels": data.settings.ethiopian_time_labels,
+        "band_mode": data.settings.band_mode,
+        "w_gap": data.settings.w_gap,
+        "w_day_length": data.settings.w_day_length,
+        "w_home_room": data.settings.w_home_room,
+        "w_afternoon": data.settings.w_afternoon,
+        "w_start": data.settings.w_start,
+        "one_lab_per_half_day": data.settings.one_lab_per_half_day,
+        "random_seed": data.settings.random_seed,
+    }
+    db.flush()
+
+    counts = {
+        "time_blocks": 0,
+        "rooms": 0,
+        "sections": 0,
+        "courses": 0,
+        "teachers": 0,
+        "offerings": 0,
+        "deleted": 0,
+    }
+
+    # 1. TimeBlocks
+    existing_blocks = {
+        normalize_key(b.code): b
+        for b in db.scalars(select(TTTimeBlock).where(TTTimeBlock.term_id == term.id))
+    }
+    seen_block_keys: set[str] = set()
+    for order, tb in enumerate(data.time_blocks):
+        key = normalize_key(tb.code)
+        seen_block_keys.add(key)
+        row = existing_blocks.get(key)
+        if row is None:
+            row = TTTimeBlock(
+                term_id=term.id,
+                code=tb.code,
+                start_minute=tb.start,
+                end_minute=tb.end,
+                kind=tb.kind,
+                band=tb.band,
+                label=tb.label,
+                sort_order=order,
+            )
+            db.add(row)
+        else:
+            row.start_minute = tb.start
+            row.end_minute = tb.end
+            row.kind = tb.kind
+            row.band = tb.band
+            row.label = tb.label
+            row.sort_order = order
+        counts["time_blocks"] += 1
+
+    # 2. Rooms
+    existing_rooms = {
+        normalize_key(r.code): r
+        for r in db.scalars(select(TTRoom).where(TTRoom.term_id == term.id))
+    }
+    seen_room_keys: set[str] = set()
+    for room in data.rooms.values():
+        key = normalize_key(room.code)
+        seen_room_keys.add(key)
+        features = list(room.features)
+        is_lab = "lab" in room.room_type.casefold()
+        has_proj = any(f.casefold() == "projector" for f in features)
+        row = existing_rooms.get(key)
+        if row is None:
+            row = TTRoom(
+                term_id=term.id,
+                code=room.code,
+                display_name=room.display_name,
+                building=room.building,
+                capacity=room.capacity,
+                room_type=room.room_type,
+                is_lab=is_lab,
+                has_projector=has_proj,
+                features=features,
+                import_batch_id=import_batch_id,
+            )
+            db.add(row)
+            existing_rooms[key] = row
+        else:
+            row.display_name = room.display_name
+            row.building = room.building
+            row.capacity = room.capacity
+            row.room_type = room.room_type
+            row.is_lab = is_lab
+            row.has_projector = has_proj
+            row.features = features
+            row.import_batch_id = import_batch_id
+        counts["rooms"] += 1
+    db.flush()
+
+    # 3. Sections
+    existing_sections = {
+        normalize_key(s.code): s
+        for s in db.scalars(select(TTSection).where(TTSection.term_id == term.id))
+    }
+    seen_section_keys: set[str] = set()
+    for sec in data.sections.values():
+        key = normalize_key(sec.code)
+        seen_section_keys.add(key)
+        dept = get_or_create_department(db, sec.department or sec.program or "Computing")
+        home_room = existing_rooms.get(normalize_key(sec.home_room)) if sec.home_room else None
+        row = existing_sections.get(key)
+        if row is None:
+            row = TTSection(
+                term_id=term.id,
+                department_id=dept.id,
+                code=sec.code,
+                display_name=sec.display_name,
+                program=sec.program,
+                year_of_study_label=str(sec.year),
+                year=sec.year,
+                enrollment=sec.enrollment,
+                group1_enrollment=sec.group1_enrollment,
+                group2_enrollment=sec.group2_enrollment,
+                home_room_id=home_room.id if home_room else None,
+                import_batch_id=import_batch_id,
+            )
+            db.add(row)
+            existing_sections[key] = row
+        else:
+            row.department_id = dept.id
+            row.display_name = sec.display_name
+            row.program = sec.program
+            row.year_of_study_label = str(sec.year)
+            row.year = sec.year
+            row.enrollment = sec.enrollment
+            row.group1_enrollment = sec.group1_enrollment
+            row.group2_enrollment = sec.group2_enrollment
+            row.home_room_id = home_room.id if home_room else None
+            row.import_batch_id = import_batch_id
+        counts["sections"] += 1
+
+    # 4. Courses
+    existing_courses = {
+        normalize_key(c.code): c
+        for c in db.scalars(select(TTCourse).where(TTCourse.term_id == term.id))
+    }
+    seen_course_keys: set[str] = set()
+    for course in data.courses.values():
+        key = normalize_key(course.code)
+        seen_course_keys.add(key)
+        row = existing_courses.get(key)
+        if row is None:
+            row = TTCourse(
+                term_id=term.id,
+                code=course.code,
+                name=course.name,
+                credits=course.credits,
+                import_batch_id=import_batch_id,
+            )
+            db.add(row)
+            existing_courses[key] = row
+        else:
+            row.name = course.name
+            row.credits = course.credits
+            row.import_batch_id = import_batch_id
+        counts["courses"] += 1
+
+    # 5. Teachers
+    existing_teachers = {
+        normalize_key(t.name): t
+        for t in db.scalars(select(TTTeacher).where(TTTeacher.term_id == term.id))
+    }
+    seen_teacher_keys: set[str] = set()
+    for teacher in data.teachers.values():
+        key = normalize_key(teacher.name)
+        seen_teacher_keys.add(key)
+        row = existing_teachers.get(key)
+        if row is None:
+            row = TTTeacher(
+                term_id=term.id,
+                staff_id=None,
+                name=teacher.name,
+                title=teacher.title,
+                available_days=list(teacher.available_days),
+                available_from_minute=teacher.available_from,
+                available_to_minute=teacher.available_to,
+                max_minutes_per_day=teacher.max_minutes_per_day,
+                max_minutes_per_week=teacher.max_minutes_per_week,
+                import_batch_id=import_batch_id,
+            )
+            db.add(row)
+            existing_teachers[key] = row
+        else:
+            row.title = teacher.title
+            row.available_days = list(teacher.available_days)
+            row.available_from_minute = teacher.available_from
+            row.available_to_minute = teacher.available_to
+            row.max_minutes_per_day = teacher.max_minutes_per_day
+            row.max_minutes_per_week = teacher.max_minutes_per_week
+            row.import_batch_id = import_batch_id
+        counts["teachers"] += 1
+    db.flush()
+
+    # 6. Offerings
+    existing_offerings = {
+        normalize_key(o.code): o
+        for o in db.scalars(select(TTOffering).where(TTOffering.term_id == term.id))
+    }
+    seen_offering_keys: set[str] = set()
+    for sess in data.sessions:
+        key = normalize_key(sess.code)
+        seen_offering_keys.add(key)
+        course = existing_courses[normalize_key(sess.course_code)]
+        sec_objs = [existing_sections[normalize_key(sc)] for sc in sess.section_codes]
+        tch_objs = [existing_teachers[normalize_key(tn)] for tn in sess.teachers]
+        row = existing_offerings.get(key)
+        if row is None:
+            row = TTOffering(
+                term_id=term.id,
+                course_id=course.id,
+                code=sess.code,
+                name=sess.name,
+                session_type=sess.session_type,
+                is_lab=(sess.session_type.casefold() == "lab"),
+                weekly_frequency=sess.weekly_frequency,
+                consecutive_periods=sess.consecutive_periods,
+                scope=sess.scope,
+                group_code=sess.group,
+                min_capacity=sess.min_capacity,
+                required_room_type=sess.required_room_type,
+                required_features=list(sess.required_features),
+                pair_key=sess.pair_key or "",
+                import_batch_id=import_batch_id,
+            )
+            row.sections = sec_objs
+            row.teachers = tch_objs
+            db.add(row)
+        else:
+            row.course_id = course.id
+            row.name = sess.name
+            row.session_type = sess.session_type
+            row.is_lab = sess.session_type.casefold() == "lab"
+            row.weekly_frequency = sess.weekly_frequency
+            row.consecutive_periods = sess.consecutive_periods
+            row.scope = sess.scope
+            row.group_code = sess.group
+            row.min_capacity = sess.min_capacity
+            row.required_room_type = sess.required_room_type
+            row.required_features = list(sess.required_features)
+            row.pair_key = sess.pair_key or ""
+            row.sections = sec_objs
+            row.teachers = tch_objs
+            row.import_batch_id = import_batch_id
+        counts["offerings"] += 1
+
+    if allow_delete:
+        for key, off in existing_offerings.items():
+            if key not in seen_offering_keys:
+                db.delete(off)
+                counts["deleted"] += 1
+
+    db.flush()
+    return counts
+
+
+class TimetableWorkbookImporter:
+    """Full 7-sheet BDU timetable workbook importer registered with ``core.imports``."""
+
+    kind = "timetable_workbook"
+    allowed_roles = TIMETABLE_IMPORT_ROLES
+
+    def parse(self, file_bytes: bytes, filename: str) -> list[dict[str, Any]]:
+        if not filename.strip().lower().endswith(".xlsx"):
+            raise ValueError("Only .xlsx Excel workbooks are accepted.")
+        result = read_workbook(BytesIO(file_bytes))
+        if not result.ok or result.data is None:
+            return [
+                {
+                    "_row": issue.row or 1,
+                    "_error": True,
+                    "sheet": issue.sheet,
+                    "column": issue.column,
+                    "message": issue.message,
+                }
+                for issue in result.errors
+            ]
+        # Serialize workbook payload cleanly into one validated bundle row
+        return [
+            {
+                "_row": 2,
+                "_error": False,
+                "title": result.data.settings.title,
+                "workbook_b64": file_bytes.hex(),
+                "summary": {
+                    "sections": len(result.data.sections),
+                    "courses": len(result.data.courses),
+                    "teachers": len(result.data.teachers),
+                    "rooms": len(result.data.rooms),
+                    "sessions": len(result.data.sessions),
+                },
+            }
+        ]
+
+    def validate(self, row: dict[str, Any]) -> list[ImportIssue]:
+        if row.get("_error"):
+            sheet = row.get("sheet") or ""
+            col = row.get("column") or ""
+            label = f"{sheet}.{col}" if sheet and col else (sheet or col or "workbook")
+            return [ImportIssue(row=int(row.get("_row", 1)), column=label, message=str(row.get("message", "")))]
+        return []
+
+    def apply(
+        self,
+        db: Session,
+        rows: list[dict[str, Any]],
+        batch: ImportBatch,
+        *,
+        allow_delete: bool = False,
+    ) -> dict[str, int]:
+        if not rows:
+            return {"offerings": 0, "courses": 0, "teachers": 0, "rooms": 0, "sections": 0}
+        raw = bytes.fromhex(rows[0]["workbook_b64"])
+        parsed = read_workbook(BytesIO(raw))
+        if not parsed.ok or parsed.data is None:
+            raise ValueError("Workbook failed validation during commit.")
+        term = _ensure_term(db, parsed.data.settings.title)
+        return upsert_import_data_into_term(
+            db, term, parsed.data, import_batch_id=batch.id, allow_delete=allow_delete
+        )
+
+
+def _read_single_sheet(file_bytes: bytes, required_cols: tuple[str, ...]) -> list[dict[str, Any]]:
+    wb = load_workbook(BytesIO(file_bytes), data_only=True)
+    ws = wb.active
+    raw = [list(r) for r in ws.iter_rows(values_only=True)]
+    if not raw:
+        return []
+    headers = [normalize_key(str(c or "")).replace(" ", "_") for c in raw[0]]
+    missing = [c for c in required_cols if c not in headers]
+    if missing:
+        raise ValueError(f"Required column(s) missing: {', '.join(missing)}.")
+    rows: list[dict[str, Any]] = []
+    for row_num, values in enumerate(raw[1:], start=2):
+        if not any(v is not None and str(v).strip() != "" for v in values):
+            continue
+        item: dict[str, Any] = {"_row": row_num}
+        for idx, h in enumerate(headers):
+            if h:
+                item[h] = values[idx] if idx < len(values) else None
+        rows.append(item)
+    return rows
+
+
+class TimetableCoursesImporter:
+    kind = "timetable_courses"
+    allowed_roles = TIMETABLE_IMPORT_ROLES
+
+    def parse(self, file_bytes: bytes, filename: str) -> list[dict[str, Any]]:
+        del filename
+        return _read_single_sheet(file_bytes, ("code", "name"))
+
+    def validate(self, row: dict[str, Any]) -> list[ImportIssue]:
+        r = int(row.get("_row", 0))
+        issues: list[ImportIssue] = []
+        code = str(row.get("code") or "").strip()
+        name = str(row.get("name") or "").strip()
+        if not code:
+            issues.append(ImportIssue(r, "code", "'code' is required."))
+        if not name:
+            issues.append(ImportIssue(r, "name", "'name' is required."))
+        credits_raw = row.get("credits")
+        if credits_raw is not None and str(credits_raw).strip() != "":
+            try:
+                val = int(float(str(credits_raw).strip()))
+                if val <= 0:
+                    raise ValueError
+                row["credits"] = val
+            except ValueError:
+                issues.append(ImportIssue(r, "credits", "'credits' must be a positive integer."))
+        else:
+            row["credits"] = None
+        row["code"] = code
+        row["name"] = name
+        return issues
+
+    def row_key(self, row: dict[str, Any]) -> str | None:
+        return normalize_key(row["code"]) if row.get("code") else None
+
+    def apply(
+        self, db: Session, rows: list[dict[str, Any]], batch: ImportBatch, *, allow_delete: bool = False
+    ) -> dict[str, int]:
+        term = _ensure_term(db, str(rows[0].get("term") or "Default Term") if rows else "Default Term")
+        existing = {
+            normalize_key(c.code): c
+            for c in db.scalars(select(TTCourse).where(TTCourse.term_id == term.id))
+        }
+        created = updated = deleted = 0
+        seen: set[str] = set()
+        for row in rows:
+            k = normalize_key(row["code"])
+            seen.add(k)
+            obj = existing.get(k)
+            if obj is None:
+                db.add(
+                    TTCourse(
+                        term_id=term.id,
+                        code=row["code"],
+                        name=row["name"],
+                        credits=row["credits"],
+                        import_batch_id=batch.id,
+                    )
+                )
+                created += 1
+            else:
+                obj.name = row["name"]
+                obj.credits = row["credits"]
+                obj.import_batch_id = batch.id
+                updated += 1
+        if allow_delete:
+            for k, obj in existing.items():
+                if k not in seen:
+                    db.delete(obj)
+                    deleted += 1
+        db.flush()
+        return {"created": created, "updated": updated, "deleted": deleted}
+
+
+class TimetableTeachersImporter:
+    kind = "timetable_teachers"
+    allowed_roles = TIMETABLE_IMPORT_ROLES
+
+    def parse(self, file_bytes: bytes, filename: str) -> list[dict[str, Any]]:
+        del filename
+        return _read_single_sheet(file_bytes, ("name",))
+
+    def validate(self, row: dict[str, Any]) -> list[ImportIssue]:
+        r = int(row.get("_row", 0))
+        name = str(row.get("name") or "").strip()
+        if not name:
+            return [ImportIssue(r, "name", "'name' is required.")]
+        row["name"] = name
+        row["title"] = str(row.get("title") or "").strip()
+        sid = str(row.get("staff_id") or "").strip()
+        row["staff_id"] = sid or None
+        return []
+
+    def row_key(self, row: dict[str, Any]) -> str | None:
+        return normalize_key(row["staff_id"] or row["name"])
+
+    def apply(
+        self, db: Session, rows: list[dict[str, Any]], batch: ImportBatch, *, allow_delete: bool = False
+    ) -> dict[str, int]:
+        term = _ensure_term(db, str(rows[0].get("term") or "Default Term") if rows else "Default Term")
+        by_name = {
+            normalize_key(t.name): t
+            for t in db.scalars(select(TTTeacher).where(TTTeacher.term_id == term.id))
+        }
+        by_staff = {
+            normalize_key(t.staff_id): t for t in by_name.values() if t.staff_id
+        }
+        created = updated = deleted = 0
+        seen_ids: set[int] = set()
+        for row in rows:
+            obj = (
+                by_staff.get(normalize_key(row["staff_id"])) if row.get("staff_id") else None
+            ) or by_name.get(normalize_key(row["name"]))
+            if obj is None:
+                obj = TTTeacher(
+                    term_id=term.id,
+                    staff_id=row.get("staff_id"),
+                    name=row["name"],
+                    title=row["title"],
+                    available_days=[1, 2, 3, 4, 5],
+                    import_batch_id=batch.id,
+                )
+                db.add(obj)
+                db.flush()
+                created += 1
+            else:
+                obj.name = row["name"]
+                obj.title = row["title"]
+                if row.get("staff_id"):
+                    obj.staff_id = row["staff_id"]
+                obj.import_batch_id = batch.id
+                updated += 1
+            seen_ids.add(obj.id)
+        if allow_delete:
+            for obj in by_name.values():
+                if obj.id not in seen_ids:
+                    db.delete(obj)
+                    deleted += 1
+        db.flush()
+        return {"created": created, "updated": updated, "deleted": deleted}
+
+
+class TimetableRoomsImporter:
+    kind = "timetable_rooms"
+    allowed_roles = TIMETABLE_IMPORT_ROLES
+
+    def parse(self, file_bytes: bytes, filename: str) -> list[dict[str, Any]]:
+        del filename
+        return _read_single_sheet(file_bytes, ("code", "capacity", "room_type"))
+
+    def validate(self, row: dict[str, Any]) -> list[ImportIssue]:
+        r = int(row.get("_row", 0))
+        issues: list[ImportIssue] = []
+        code = str(row.get("code") or "").strip()
+        room_type = str(row.get("room_type") or "").strip()
+        if not code:
+            issues.append(ImportIssue(r, "code", "'code' is required."))
+        if not room_type:
+            issues.append(ImportIssue(r, "room_type", "'room_type' is required."))
+        try:
+            cap = int(float(str(row.get("capacity")).strip()))
+            if cap <= 0:
+                raise ValueError
+            row["capacity"] = cap
+        except (TypeError, ValueError):
+            issues.append(ImportIssue(r, "capacity", "'capacity' must be a positive integer."))
+        row["code"] = code
+        row["room_type"] = room_type
+        row["building"] = str(row.get("building") or "").strip()
+        feats = [p.strip() for p in str(row.get("features") or "").split(",") if p.strip()]
+        row["features"] = feats
+        return issues
+
+    def row_key(self, row: dict[str, Any]) -> str | None:
+        return normalize_key(row["code"]) if row.get("code") else None
+
+    def apply(
+        self, db: Session, rows: list[dict[str, Any]], batch: ImportBatch, *, allow_delete: bool = False
+    ) -> dict[str, int]:
+        term = _ensure_term(db, str(rows[0].get("term") or "Default Term") if rows else "Default Term")
+        existing = {
+            normalize_key(r.code): r
+            for r in db.scalars(select(TTRoom).where(TTRoom.term_id == term.id))
+        }
+        created = updated = deleted = 0
+        seen: set[str] = set()
+        for row in rows:
+            k = normalize_key(row["code"])
+            seen.add(k)
+            is_lab = "lab" in row["room_type"].casefold()
+            has_proj = any(f.casefold() == "projector" for f in row["features"])
+            obj = existing.get(k)
+            if obj is None:
+                db.add(
+                    TTRoom(
+                        term_id=term.id,
+                        code=row["code"],
+                        building=row["building"],
+                        capacity=row["capacity"],
+                        room_type=row["room_type"],
+                        is_lab=is_lab,
+                        has_projector=has_proj,
+                        features=row["features"],
+                        import_batch_id=batch.id,
+                    )
+                )
+                created += 1
+            else:
+                obj.building = row["building"]
+                obj.capacity = row["capacity"]
+                obj.room_type = row["room_type"]
+                obj.is_lab = is_lab
+                obj.has_projector = has_proj
+                obj.features = row["features"]
+                obj.import_batch_id = batch.id
+                updated += 1
+        if allow_delete:
+            for k, obj in existing.items():
+                if k not in seen:
+                    db.delete(obj)
+                    deleted += 1
+        db.flush()
+        return {"created": created, "updated": updated, "deleted": deleted}
+
+
+def register_timetable_importers() -> None:
+    register_importer(TimetableWorkbookImporter())
+    register_importer(TimetableCoursesImporter())
+    register_importer(TimetableTeachersImporter())
+    register_importer(TimetableRoomsImporter())
+
+
+register_timetable_importers()
