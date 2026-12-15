@@ -2,7 +2,7 @@
 
 from .audit import AuditLog
 from .imports import ImportBatch
-from .security import User
+from .security import LoginAttempt, User
 from .students import Student
 
-__all__ = ["AuditLog", "ImportBatch", "Student", "User"]
+__all__ = ["AuditLog", "ImportBatch", "LoginAttempt", "Student", "User"]

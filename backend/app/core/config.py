@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = Field(default="local")
     SOLVER_TIME_LIMIT_SECONDS: int = Field(default=120, ge=1)
     CORS_ORIGINS: str = Field(default="http://localhost:5173")
+    MAX_UPLOAD_BYTES: int = Field(default=10 * 1024 * 1024, ge=1)
+    IMPORT_PREVIEW_TTL_MINUTES: int = Field(default=60, ge=1)
+    LOGIN_MAX_ATTEMPTS: int = Field(default=5, ge=1)
+    LOGIN_WINDOW_MINUTES: int = Field(default=15, ge=1)
 
     @model_validator(mode="after")
     def _reject_placeholder_secret_outside_local(self) -> Settings:

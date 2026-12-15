@@ -82,18 +82,46 @@ def test_login_failures_return_401_and_write_audit_log(sqlite_db, test_app) -> N
     r1 = client.post("/auth/login", json={"username": "active_user", "password": "Wrong"})
     assert r1.status_code == 401
 
-    # Unknown user
+    # Unknown user — exact same status and error message as wrong password (no enumeration)
     r2 = client.post("/auth/login", json={"username": "ghost", "password": "Any"})
     assert r2.status_code == 401
+    assert r1.json() == r2.json() == {"detail": "Invalid username or password."}
 
-    # Inactive user
+    # Inactive user — also identical error message
     r3 = client.post("/auth/login", json={"username": "inactive_user", "password": "CorrectPass1"})
     assert r3.status_code == 401
+    assert r3.json() == {"detail": "Invalid username or password."}
 
     audits = list(db.scalars(select(AuditLog).where(AuditLog.action == "login_failed")))
     assert len(audits) == 3
     reasons = {entry.details["reason"] for entry in audits if entry.details}
     assert reasons == {"invalid_credentials", "inactive_user"}
+
+
+def test_login_throttling_returns_429_after_5_failed_attempts(sqlite_db, test_app) -> None:
+    db, _LocalSession, _eng = sqlite_db
+    _app, client = test_app
+    _create_user(db, "throttled_user", "GoodPass!1", ROLE_ADMIN)
+    _create_user(db, "other_user", "GoodPass!2", ROLE_ADMIN)
+
+    for _ in range(5):
+        resp = client.post("/auth/login", json={"username": "throttled_user", "password": "Bad"})
+        assert resp.status_code == 401
+
+    # 6th attempt returns 429 even with the correct password
+    blocked = client.post(
+        "/auth/login", json={"username": "throttled_user", "password": "GoodPass!1"}
+    )
+    assert blocked.status_code == 429
+    assert "Too many failed login attempts" in blocked.json()["detail"]
+
+    # Audit log recorded throttling
+    throttled_audits = list(db.scalars(select(AuditLog).where(AuditLog.action == "login_throttled")))
+    assert len(throttled_audits) == 1
+
+    # Another username is unaffected and succeeds
+    other = client.post("/auth/login", json={"username": "other_user", "password": "GoodPass!2"})
+    assert other.status_code == 200
 
 
 def test_expired_invalid_and_inactive_token_rejected_with_401(sqlite_db, test_app) -> None:

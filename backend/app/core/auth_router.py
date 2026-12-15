@@ -10,10 +10,14 @@ from sqlalchemy.orm import Session
 from .audit import log_audit
 from .db import get_db
 from .security import (
+    DUMMY_PASSWORD_HASH,
     CurrentUser,
     User,
+    clear_failed_logins,
     create_access_token,
     get_current_user,
+    is_login_throttled,
+    record_failed_login,
     verify_password,
 )
 
@@ -40,9 +44,31 @@ class MeResponse(BaseModel):
 @router.post("/login", response_model=LoginResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse:
     username = payload.username.strip()
+
+    if is_login_throttled(db, username):
+        log_audit(
+            db,
+            actor_id=None,
+            action="login_throttled",
+            entity_type="user",
+            entity_id=username,
+            details={"username": username, "reason": "too_many_attempts"},
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts. Please try again later.",
+        )
+
     user = db.scalar(select(User).where(User.username == username))
 
-    if user is None or not verify_password(payload.password, user.password_hash):
+    # Perform constant-behavior bcrypt check even when username does not exist
+    # so unknown username and wrong password behave identically.
+    candidate_hash = user.password_hash if user is not None else DUMMY_PASSWORD_HASH
+    password_ok = verify_password(payload.password, candidate_hash)
+
+    if user is None or not password_ok:
+        record_failed_login(db, username)
         log_audit(
             db,
             actor_id=user.id if user is not None else None,
@@ -58,6 +84,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse
         )
 
     if not user.is_active:
+        record_failed_login(db, username)
         log_audit(
             db,
             actor_id=user.id,
@@ -69,9 +96,10 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User account is inactive.",
+            detail="Invalid username or password.",
         )
 
+    clear_failed_logins(db, username)
     token = create_access_token(user)
     log_audit(
         db,

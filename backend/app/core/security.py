@@ -10,7 +10,7 @@ import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import Boolean, DateTime, Index, Integer, String, select, text
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, delete, func, select, text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .config import settings
@@ -18,6 +18,9 @@ from .db import Base, get_db
 
 JWT_ALGORITHM = "HS256"
 _bearer = HTTPBearer(auto_error=False)
+# Precomputed dummy bcrypt hash so unknown-username logins perform the same
+# password-verification work as wrong-password logins.
+DUMMY_PASSWORD_HASH: str = bcrypt.hashpw(b"icms-dummy-timing-guard", bcrypt.gensalt()).decode("utf-8")
 
 
 def _utcnow() -> datetime:
@@ -46,6 +49,43 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
     )
+
+
+class LoginAttempt(Base):
+    """Database-backed failed login attempts for per-username throttling."""
+
+    __tablename__ = "login_attempts"
+    __table_args__ = (
+        Index("ix_login_attempts_username_attempted_at", "username", "attempted_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    attempted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, index=True
+    )
+
+
+def is_login_throttled(db: Session, username: str) -> bool:
+    """True when ``username`` reached ``LOGIN_MAX_ATTEMPTS`` within the window."""
+    cutoff = _utcnow() - timedelta(minutes=settings.LOGIN_WINDOW_MINUTES)
+    count = db.scalar(
+        select(func.count(LoginAttempt.id)).where(
+            LoginAttempt.username == username.casefold(),
+            LoginAttempt.attempted_at >= cutoff,
+        )
+    )
+    return int(count or 0) >= settings.LOGIN_MAX_ATTEMPTS
+
+
+def record_failed_login(db: Session, username: str) -> None:
+    db.add(LoginAttempt(username=username.casefold(), attempted_at=_utcnow()))
+    db.flush()
+
+
+def clear_failed_logins(db: Session, username: str) -> None:
+    db.execute(delete(LoginAttempt).where(LoginAttempt.username == username.casefold()))
+    db.flush()
 
 
 @dataclass(frozen=True)
