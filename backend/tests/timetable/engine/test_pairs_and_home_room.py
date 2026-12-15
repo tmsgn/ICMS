@@ -82,6 +82,191 @@ def test_validator_catches_broken_pair_with_gap():
     )
     report = validate(data, placements)
     assert report.count("pair") >= 1, report.as_dict()
+    assert any("not same half-day" in msg for msg in report.messages("pair"))
+
+
+def test_validator_pair_ok_baseline():
+    data = pair_tiny()
+    placements = (
+        Placement("A-LEC", 0, 1, 8 * 60, 10 * 60, "R1"),
+        Placement("A-LAB-G1", 0, 2, 8 * 60, 10 * 60, "R2"),
+        Placement("A-LAB-G2", 0, 2, 10 * 60, 13 * 60, "R2"),
+    )
+    report = validate(data, placements)
+    assert report.ok, report.as_dict()
+    assert report.count("pair") == 0
+
+
+def test_validator_pair_not_back_to_back_same_half():
+    base = pair_tiny()
+    sessions = tuple(
+        replace(s, consecutive_periods=2) if s.code == "A-LAB-G2" else s
+        for s in base.sessions
+    )
+    data = replace(base, sessions=sessions)
+    # P1-P2 (08:00-10:00) and P4-P5 (11:00-13:00): same day, same morning half-day, 1-hour gap
+    placements = (
+        Placement("A-LEC", 0, 1, 8 * 60, 10 * 60, "R1"),
+        Placement("A-LAB-G1", 0, 2, 8 * 60, 10 * 60, "R2"),
+        Placement("A-LAB-G2", 0, 2, 11 * 60, 13 * 60, "R2"),
+    )
+    report = validate(data, placements)
+    assert report.count("pair") >= 1, report.as_dict()
+    assert any("back-to-back" in msg for msg in report.messages("pair"))
+
+
+def test_home_room_busy_falls_back_metric_2():
+    base = pair_tiny(home_room="R1")
+    rooms = {
+        **base.rooms,
+        normalize_key("R1B"): Room("R1B", "", 100, "lecture_hall", (), 3, ""),
+    }
+    data = replace(base, rooms=rooms)
+    # Two lectures for SE-3A placed in R1 and R1B
+    lec2 = Session(
+        "A-LEC-2", "C1", "Data Structures 2", "lecture", 1, 2,
+        "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 4,
+    )
+    data = replace(data, sessions=(*data.sessions, lec2))
+    placements = (
+        Placement("A-LEC", 0, 1, 8 * 60, 10 * 60, "R1"),
+        Placement("A-LEC-2", 0, 1, 10 * 60, 12 * 60, "R1B"),
+        Placement("A-LAB-G1", 0, 2, 8 * 60, 10 * 60, "R2"),
+        Placement("A-LAB-G2", 0, 2, 10 * 60, 13 * 60, "R2"),
+    )
+    rows = rooms_per_section(data, placements)
+    assert rows[0]["distinct_rooms"] == 2
+    assert rows[0]["uses_home_room"] is True
+
+
+def test_rooms_per_section_excludes_lab_and_combined():
+    base = pair_tiny(home_room="R1")
+    sections = {
+        **base.sections,
+        normalize_key("SE-3B"): Section("SE-3B", "SE", "C", 3, 60, 30, 30, 4, "", "R1"),
+    }
+    rooms = {
+        **base.rooms,
+        normalize_key("HALL-BIG"): Room("HALL-BIG", "", 150, "lecture_hall", (), 3, ""),
+    }
+    combined = Session(
+        "CMB-LEC", "C1", "Combined", "lecture", 1, 2,
+        "whole_section", ("SE-3A", "SE-3B"), None, ("Alice",), 100, "lecture_hall", (), 4,
+    )
+    data = replace(base, sections=sections, rooms=rooms, sessions=(*base.sessions, combined))
+    placements = (
+        Placement("A-LEC", 0, 1, 8 * 60, 10 * 60, "R1"),
+        Placement("CMB-LEC", 0, 3, 8 * 60, 10 * 60, "HALL-BIG"),
+        Placement("A-LAB-G1", 0, 2, 8 * 60, 10 * 60, "R2"),
+        Placement("A-LAB-G2", 0, 2, 10 * 60, 13 * 60, "R2"),
+    )
+    rows = {row["section"]: row for row in rooms_per_section(data, placements)}
+    assert rows["SE-3A"]["rooms"] == ["r1"]
+    assert rows["SE-3A"]["distinct_rooms"] == 1
+    assert rows["SE-3B"]["distinct_rooms"] == 0
+
+
+def test_early_slot_penalty_removed_in_band_mode():
+    base = pair_tiny()
+    data = replace(
+        base,
+        settings=replace(
+            base.settings,
+            working_days=(1,),
+            band_mode=True,
+            w_gap=0,
+            w_day_length=0,
+            w_home_room=0,
+            w_afternoon=0,
+            w_start=0,
+        ),
+        sessions=(base.sessions[0],),  # single 2-period lecture on 1 working day
+    )
+    result = solve(data, SolveOptions(time_limit_seconds=5))
+    assert result.status in {"OPTIMAL", "FEASIBLE"}
+    # With all weights 0, 1 working day (no unused days), and band_mode=True
+    # (early/late slot penalty disabled), objective must be 0.
+    assert result.objective_value == 0.0
+
+
+def test_objective_bound_and_gap_reported():
+    data = pair_tiny()
+    result = solve(data, SolveOptions(time_limit_seconds=5))
+    assert result.status in {"OPTIMAL", "FEASIBLE"}
+    assert result.objective_value is not None
+    assert result.objective_bound is not None
+    assert result.objective_gap_percent is not None
+    assert result.objective_gap_percent >= 0.0
+
+
+def test_group_day_metrics_shape_and_math():
+    data = pair_tiny()
+    placements = (
+        Placement("A-LEC", 0, 1, 8 * 60, 10 * 60, "R1"),
+        Placement("A-LAB-G1", 0, 2, 8 * 60, 10 * 60, "R2"),
+        Placement("A-LAB-G2", 0, 2, 10 * 60, 13 * 60, "R2"),
+    )
+    m = group_day_metrics(data, placements)
+    for key in (
+        "group_days",
+        "average_periods_per_group_day",
+        "group_days_over_8_periods",
+        "days_starting_after_first_band",
+        "total_leading_empty_periods",
+        "group_days_with_L_gt_0",
+        "group_days_with_L_5",
+        "average_last_period_index",
+        "group_days_with_2plus_afternoon_nonlab",
+        "group_days_with_exactly_1_afternoon_nonlab",
+        "average_afternoon_periods_per_group_day",
+        "groups_with_2plus_afternoon",
+        "section_half_days_with_multiple_lab_blocks",
+        "section_half_days_with_lab_block",
+    ):
+        assert key in m
+    # Day 1: G1(2), G2(2); Day 2: G1(2), G2(3) -> 4 group-days, 9 periods total
+    assert m["group_days"] == 4
+    assert abs(m["average_periods_per_group_day"] - 2.25) < 1e-9
+    assert m["group_days_over_8_periods"] == 0
+
+
+def test_afternoon_penalty_metric_math_and_labs_excluded():
+    base = pair_tiny()
+    lec2 = Session(
+        "A-LEC-2", "C1", "Data Structures 2", "lecture", 1, 3,
+        "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 4,
+    )
+    data = replace(base, sessions=(*base.sessions, lec2))
+    # Day 1 afternoon: 2 non-lab lectures (A-LEC + A-LEC-2) -> A=2 for both G1 and G2.
+    # Day 2 afternoon: 2 lab sessions (A-LAB-G1 + A-LAB-G2) -> labs excluded, A=0.
+    placements = (
+        Placement("A-LEC", 0, 1, 14 * 60, 16 * 60, "R1"),
+        Placement("A-LEC-2", 0, 1, 16 * 60, 19 * 60, "R1"),
+        Placement("A-LAB-G1", 0, 2, 14 * 60, 16 * 60, "R2"),
+        Placement("A-LAB-G2", 0, 2, 16 * 60, 19 * 60, "R2"),
+    )
+    m = afternoon_metrics(data, placements)
+    assert m["group_days_with_2plus_afternoon_nonlab"] == 2
+    assert m["group_days_with_exactly_1_afternoon_nonlab"] == 0
+    assert abs(m["average_afternoon_periods_per_group_day"] - 2.5) < 1e-9
+    assert len(m["groups_with_2plus_afternoon"]) == 2
+
+
+def test_w_afternoon_setting_defaults_and_zero_override_feasible():
+    defaults = Settings("Defaults", (1, 2, 3, 4, 5))
+    assert defaults.w_gap == 10
+    assert defaults.w_day_length == 1
+    assert defaults.w_home_room == 40
+    assert defaults.w_afternoon == 20
+    assert defaults.w_start == 8
+    assert defaults.one_lab_per_half_day is True
+
+    base = pair_tiny()
+    for weight in (0, 20):
+        data = replace(base, settings=replace(base.settings, w_afternoon=weight))
+        res = solve(data, SolveOptions(time_limit_seconds=5))
+        assert res.status in {"OPTIMAL", "FEASIBLE"}
+        assert validate(data, res.placements).ok
 
 
 def test_home_room_soft_preference_prefers_home_room():

@@ -123,3 +123,16 @@ def test_solver_honours_pre_set_cancel_event():
     assert result.status == "CANCELLED"
     assert result.cancelled is True
     assert result.placements == ()
+
+
+def test_solver_seeded_generation_is_reproducible(monkeypatch):
+    monkeypatch.setattr(
+        "app.modules.timetable.engine.solver._worker_count", lambda: 1
+    )
+    data = tiny_data()
+    first = solve(data, SolveOptions(time_limit_seconds=5, random_seed=11))
+    second = solve(data, SolveOptions(time_limit_seconds=5, random_seed=11))
+    assert first.status in {"OPTIMAL", "FEASIBLE"}
+    assert second.status == first.status
+    assert first.placements == second.placements
+    assert first.objective_value == second.objective_value

@@ -117,3 +117,9 @@ def test_lec_tut_session_type_accepted() -> None:
     )
     assert any(s.session_type == "lec_tut" for s in data.sessions)
     assert validate(data, valid_placements()).ok
+
+
+def test_display_name_optional_fallbacks() -> None:
+    data = tiny_data()
+    assert data.sections["se-3a"].display_name in ("", "SE-3A")
+    assert data.rooms["r1"].display_name in ("", "R1")

@@ -1,6 +1,6 @@
 # 0002: Timetable Module Port Plan
 
-Date: 2026-12-15
+Date: 2026-12-15 (amended 2026-12-15)
 Branch: `feat/timetable-module`
 Source prototype (read-only): `C:\Users\hp\Desktop\TimetableApp` (FastAPI + OR-Tools CP-SAT, 214 passing tests)
 
@@ -13,7 +13,7 @@ Every file in the prototype's `app/` package is categorized by portability:
 | Prototype file | Lines | Category | ICMS destination & notes |
 |---|---:|---|---|
 | `app/models.py` | 186 | **Pure Python (portable)** | `backend/app/modules/timetable/engine/models.py`. Frozen dataclasses (`Issue`, `Settings`, `TimeBlock`, `Teacher`, `Room`, `Section`, `Course`, `Session`, `Placement`, `ImportData`, `ImportResult`). Zero web/DB imports. |
-| `app/rules.py` | 460 | **Pure Python (portable)** | `backend/app/modules/timetable/engine/rules.py`. Shared hard-rule helpers (`room_fits`, `teacher_allows`, `window_starts`, `half_days`, `bands`, `band_starts`, `allowed_lengths`, `band_aligned`, `half_of_block`, `pair_key`, `paired_lab_keys`, `lab_block_key`, `section_lab_block_counts`, `lab_half_day_blocks`) and quality metrics (`group_day_metrics`, `afternoon_metrics`, `rooms_per_section`, `lab_half_day_metrics`, `lab_mix_details`). Decouple `normalize_key` into `engine/keys.py` so `engine/` has zero dependency on `openpyxl` or the importer. |
+| `app/rules.py` | 460 | **Pure Python (portable)** | `backend/app/modules/timetable/engine/rules.py`. Shared hard-rule helpers (`room_fits`, `teacher_allows`, `window_starts`, `half_days`, `bands`, `band_starts`, `allowed_lengths`, `band_aligned`, `half_of_block`, `pair_key`, `paired_lab_keys`, `lab_block_key`, `section_lab_block_counts`, `lab_half_day_blocks`) and quality metrics (`group_day_metrics`, `afternoon_metrics`, `rooms_per_section`, `lab_half_day_metrics`, `lab_mix_details`). Decoupled `normalize_key` into `engine/keys.py` so `engine/` has zero dependency on `openpyxl` or the importer. |
 | `app/solver.py` | 1,020 | **Pure Python (portable)** | `backend/app/modules/timetable/engine/solver.py`. Two-phase CP-SAT solver (`SolveOptions`, `SolveResult`, `solve`) with preflight checks, hard model, soft objective, warm-start hinting, and `threading.Event` cancellation via `StopSearch()`. |
 | `app/validator.py` | 429 | **Pure Python (portable)** | `backend/app/modules/timetable/engine/validator.py`. Independent post-solve placement validator (`KINDS` — 18 kinds, `Violation`, `ValidationReport`, `validate`). Reads only `ImportData` and `tuple[Placement, ...]`. |
 | `app/seeding.py` | 19 | **Pure Python (portable)** | `backend/app/modules/timetable/engine/seeding.py`. Seed helpers (`draw_seed`, `next_cli_seed`). |
@@ -24,7 +24,7 @@ Every file in the prototype's `app/` package is categorized by portability:
 | `app/exam.py` | 1,132 | **Portable (split pure engine vs importer/export)** | Split into `engine/exam_solver.py` + `engine/exam_validator.py` (or `exam/` subpackage) in T7: separate exam dataclasses, CP-SAT solver, 11-kind independent validator, importer, and PDF/Excel export. |
 | `app/preview.py` | 379 | **Portable (adapt to API responses)** | `backend/app/modules/timetable/preview.py` (T5/T9). Builds JSON grid payloads (`section_view`, `teacher_view`, `room_view`) using `layout.py`. |
 | `app/template.py` | 337 | **Portable** | `backend/app/modules/timetable/template.py` (T4). Generates blank valid `.xlsx` template with example rows and README sheet. |
-| `app/main.py` | 1,297 | **Tied to single-user in-memory session (DO NOT COPY)** | **Replace completely** in T3–T9 with PostgreSQL-backed SQLAlchemy models, `repository.py`, FastAPI `APIRouter`, `core` RBAC (`timetable_officer`, `admin`), `core` audit logging, and background job state table. Extract pure version-diff helpers (`version_key`, `count_changed_placements`, `is_duplicate_placement_set`, `select_version_to_drop`, `total_gaps`) into `engine/versions.py` in T2. |
+| `app/main.py` | 1,297 | **Tied to single-user in-memory session (DO NOT COPY)** | **Replace completely** in T3–T9 with PostgreSQL-backed SQLAlchemy models, `repository.py`, FastAPI `APIRouter`, `core` RBAC (`timetable_officer`, `admin`), `core` audit logging, and background job state table. Pure version-diff helpers (`version_key`, `count_changed_placements`, `find_duplicate_version`, `select_version_to_drop`, `total_gaps`, `version_metrics`) extracted into `engine/versions.py` in T2. |
 | `app/static/*` | — | **Not ported** | ICMS uses the React + Vite + TypeScript dashboard in `web/`. |
 | `run.py`, `start.bat`, `scripts/*` | — | **Not ported** | Standalone desktop runner and prototype experiment scripts. |
 
@@ -32,7 +32,7 @@ Every file in the prototype's `app/` package is categorized by portability:
 
 ## 2. Database Data Model (PostgreSQL / SQLAlchemy 2.x)
 
-All timetable tables use a `tt_` prefix (or live in the timetable module namespace) and never join directly to `dorm` or `cafeteria` tables. Changes are applied strictly via Alembic migrations.
+All timetable tables use a `tt_` prefix and never join directly to `dorm` or `cafeteria` tables. Changes are applied strictly via Alembic migrations.
 
 ### Core Term & Master Data Entities
 
@@ -84,6 +84,7 @@ All timetable tables use a `tt_` prefix (or live in the timetable module namespa
 
 7. **`tt_teachers`**
    - `id` (PK), `term_id` (FK -> `tt_terms.id`)
+   - `staff_id` (str nullable; **partial unique index on `(term_id, staff_id)` where `staff_id IS NOT NULL`**). Preferred identity key when provided; `name` is kept as the fallback match key (unique per term) for workbooks that omit `staff_id`.
    - `name` (str, unique per term), `title` (str)
    - `available_days` (JSONB list of ints)
    - `available_from_minute` (int nullable), `available_to_minute` (int nullable)
@@ -109,26 +110,29 @@ All timetable tables use a `tt_` prefix (or live in the timetable module namespa
      - **`tt_offering_sections`** (`offering_id`, `section_id`) — supports combined lectures across multiple sections
      - **`tt_offering_teachers`** (`offering_id`, `teacher_id`) — supports co-taught sessions
 
-### Versioning, Generation Jobs & Placements
+### Versioning, Generation Jobs & Placements (Term-Wide)
+
+Versions and generation jobs are **term-wide** (no `department_id` column on `tt_versions` or `tt_generation_jobs`), because BDU departments share common lecture halls, labs, and lecturers across the faculty. **Public read-only views (T9)** read the single term-wide `published` version and filter placements by `section.department_id` (and section code).
 
 9. **`tt_generation_jobs`** (background solver tracking for T5)
-   - `id` (PK), `term_id` (FK -> `tt_terms.id`), `department_id` (nullable FK -> `tt_departments.id`)
+   - `id` (PK), `term_id` (FK -> `tt_terms.id`)
    - `schedule_type` (enum: `class` | `exam`)
    - `status` (enum: `queued` | `running` | `done` | `failed` | `cancelled`)
    - `time_limit_seconds` (int), `seed` (int nullable), `settings_snapshot` (JSONB)
    - `version_id` (nullable FK -> `tt_versions.id`)
    - `diagnostics` (JSONB list of str), `error_message` (text nullable)
    - `started_at`, `finished_at`, `created_by`
+   - **Startup recovery**: on backend startup, any `tt_generation_jobs` row left in status `running` (e.g. after a process crash or container restart) is automatically marked `failed` with a clear error message and `finished_at` timestamp.
 
 10. **`tt_versions`**
-    - `id` (PK), `term_id` (FK -> `tt_terms.id`), `department_id` (nullable FK -> `tt_departments.id`)
+    - `id` (PK), `term_id` (FK -> `tt_terms.id`)
     - `schedule_type` (enum: `class` | `exam`, default `class`)
-    - `version_number` (int, sequential per term + department + schedule_type)
+    - `version_number` (int, sequential per `(term_id, schedule_type)`)
     - `status` (enum: `draft` | `published`, default `draft`)
-    - **Partial unique index**: at most ONE `published` version per `(term_id, department_id, schedule_type)`
-    - **Cap**: max 10 kept versions per `(term_id, department_id, schedule_type)`; when an 11th arrives, drop the worst-objective non-published, non-selected draft version (matching prototype Stage 14 rule)
+    - **Partial unique index**: at most ONE `published` version per `(term_id, schedule_type)`.
+    - **Cap**: max 10 kept versions per `(term_id, schedule_type)`; when an 11th arrives, drop the worst-objective non-published, non-selected draft version (matching prototype Stage 14 rule).
     - `seed` (int nullable)
-    - `settings_json` (JSONB — snapshot of settings used for this solve)
+    - `settings_json` (JSONB — snapshot of settings used for this solve; does not store deprecated `regen_*` keys)
     - `score` / `objective_value` (float nullable), `objective_bound` (float nullable), `objective_gap_percent` (float nullable)
     - `solver_status` (str: `OPTIMAL` | `FEASIBLE` | `INFEASIBLE` | `UNKNOWN` | `CANCELLED`)
     - `runtime_ms` (int nullable), `first_solution_ms` (int nullable)
@@ -169,8 +173,10 @@ All timetable tables use a `tt_` prefix (or live in the timetable module namespa
     - `code` (str, unique per term), `course_code` (str), `course_name` (str)
     - `common_group` (str nullable — forces exact same day + slot across sections)
     - `min_capacity` (int)
-    - `section_codes` (JSONB list of str), `invigilator_names` (JSONB list of str)
     - `import_batch_id` (nullable FK -> `core` import history)
+    - Many-to-many join tables (replacing JSON lists):
+      - **`tt_exam_sections`** (`exam_id` FK -> `tt_exams.id` cascade delete, `section_id` FK -> `tt_sections.id`, composite PK `(exam_id, section_id)`)
+      - **`tt_exam_invigilator_links`** (`exam_id` FK -> `tt_exams.id` cascade delete, `invigilator_id` FK -> `tt_exam_invigilators.id`, composite PK `(exam_id, invigilator_id)`)
 
 16. **`tt_exam_placements`**
     - `id` (PK), `version_id` (FK -> `tt_versions.id`, cascade delete)
@@ -210,7 +216,7 @@ Exact list from `app/validator.py` (`KINDS`):
 
 ## 4. Solver Settings Keys
 
-Exact keys from `app/models.py` (`Settings`):
+Active settings stored in the model (`tt_terms.default_settings` / `tt_versions.settings_json`):
 
 | Key | Type | Default | Role / Phase |
 |---|---|---|---|
@@ -226,8 +232,8 @@ Exact keys from `app/models.py` (`Settings`):
 | `w_start` | `int` | `8` | **Soft** (Phase 2): penalty `w_start * L` for leading empty teaching periods `L` before a group's first class of the day. |
 | `one_lab_per_half_day` | `bool` | `True` | **Hard** (both phases): at most one lab block per section per half-day. |
 | `random_seed` | `int \| None` | `None` | Optional integer seed for deterministic first solve; regenerations always draw fresh seeds. |
-| `regen_tolerance_percent` | `int` | `5` | Deprecated (accepted and validated for legacy workbooks, ignored by solver). |
-| `regen_min_change_percent` | `int` | `10` | Deprecated (accepted and validated for legacy workbooks, ignored by solver). |
+
+**Deprecated legacy keys removed from the model**: `regen_tolerance_percent` and `regen_min_change_percent` are NOT stored in `tt_terms.default_settings`, `tt_versions.settings_json`, or the ICMS DB models. Legacy `.xlsx` workbooks may still contain these rows in `Settings`; the T4 importer accepts and ignores them (recording no error unless their value is malformed).
 
 Additional fixed soft penalties inside `_add_objective` (candidates for future `TODO(rule)` configurability if the office asks):
 - Group day-spread penalty: `50 * (len(working_days) - used_days)`
@@ -236,26 +242,37 @@ Additional fixed soft penalties inside `_add_objective` (candidates for future `
 
 ---
 
-## 5. Prototype Test Mapping
+## 5. Prototype Test Mapping & Audit
+
+### 5.1 Engine Test Audit (Prototype → Ported T2 Suite)
+
+Every prototype test file that contains engine (models / rules / solver / validator / seeding / labels / versions) tests is accounted for below. Total ported in T2: **72 tests** across 8 files in `backend/tests/timetable/engine/`.
+
+| Prototype file | Proto count | Engine tests in proto | Ported file (`backend/tests/timetable/engine/`) | Ported count | Difference & Disposition |
+|---|---:|---:|---|---:|---|
+| `test_solver_validator.py` | 19 | 19 | `test_solver_validator.py` | 21 | **+2 added**: all 19 prototype tests ported 1:1; added `test_validator_has_all_18_rule_kinds` and `test_unknown_room_violation` so all 18 `KINDS` are directly exercised. |
+| `test_band_mode.py` | 7 | 6 | `test_band_mode.py` | 7 | **All 6 pure-engine tests ported 1:1** (+1 new `test_band_mode_solver_places_only_band_aligned`). The 7th prototype test (`test_bdu_sample_band_mode_import_and_solve`) uses `read_workbook` on `sample_input_bdu.xlsx` (importer part deferred to T4; band-mode real solve covered by `test_real_sample_solve.py`). |
+| `test_consecutive_bands.py` | 5 | 3 | `test_consecutive_bands.py` | 3 | **All 3 pure-engine tests ported 1:1** (`window_starts` lengths, 5-period validator acceptance, G1/G2 different lengths). Remaining 2 prototype tests are non-engine: `test_possible_start_blocks_allows_2_3_and_5_not_only_one_band` (importer → T4) and `test_lab_entry_prints_lab_name_then_teacher_lecture_unchanged` (export → T8). |
+| `test_stage8.py` | 39 | 15 | `test_pairs_and_home_room.py` | 14 (of 17) | **All 15 pure-engine tests covered** (1 merged: `test_rooms_per_section_metric_shape` merged into `test_home_room_soft_preference_prefers_home_room`; `test_validator_pair_not_same_half_day` checked inside `test_validator_catches_broken_pair_with_gap`). Remaining 24 prototype tests are non-engine: 17 importer tests (→ T4), 7 PDF/template/summary tests (→ T4/T8). |
+| `test_stage9.py` | 13 | 6 | `test_pairs_and_home_room.py` | 3 (of 17) | **All 6 pure-engine tests covered via 3 focused tests** (merged: `test_afternoon_penalty_metric_math` + `test_afternoon_labs_excluded` → `test_afternoon_penalty_metric_math_and_labs_excluded`; `test_w_afternoon_setting_keys_defaults_and_override` + `test_afternoon_zero_vs_default_still_feasible_and_valid` → `test_w_afternoon_setting_keys_defaults_and_zero_override_feasible`; `test_group_day_metrics_includes_stage9_and_stage8` merged into `test_group_day_metrics_shape_and_math`; `test_no_balance_days_term` covered by `test_afternoon_preference_avoids_two_afternoon_lectures_and_exempts_labs`). Remaining 7 prototype tests are non-engine: 1 importer test (→ T4), 6 PDF/Excel/preview height tests (→ T8). |
+| `test_stage11.py` | 4 | 3 | `test_start_early.py` | 3 | **All 3 pure-engine tests ported 1:1**. Remaining 1 prototype test (`test_importer_w_start_read_default_and_clear_errors`) is an importer test (→ T4). |
+| `test_stage12.py` | 9 | 9 | `test_lab_half_day.py` | 9 | **All 9 tests ported 1:1** (0 difference). |
+| `test_stage13.py` | 9 | 2 | `test_versions_and_seeding.py` | 2 (of 9) | **Both pure-engine tests ported 1:1** (`test_difference_key_ignores_room_and_occurrence_but_not_slot` → `test_duplicate_detection_ignores_room_and_occurrence`, `test_solver_seeded_generation_is_reproducible`). Remaining 7 prototype tests are non-engine: 4 importer settings tests (→ T4), 3 in-memory API/export version tests (→ T3/T5/T8). |
+| `test_stage14.py` | 14 | 3 | `test_versions_and_seeding.py` | 7 (of 9) | **All 3 pure seeding/label/duplicate engine behaviors ported** (`next_cli_seed`, `version_detail`/`version_display`, duplicate rejection) **+4 new pure-engine tests** (`test_engine_has_no_web_or_database_imports`, `test_draw_seed_avoids_excluded_and_stays_in_range`, `test_select_version_to_drop_enforces_max_10_and_protects_published`, `test_total_gaps_and_version_metrics`, `test_solver_honours_pre_set_cancel_event`). Remaining 11 prototype tests are non-engine: 2 importer tests (→ T4), 9 API/CLI/JS/template tests (→ T5/T8; JS/CLI dropped because ICMS replaces `app/static/` with React in `web/`). |
+| `test_real_sample.py` | 2 | 1 | `test_real_sample_solve.py` | 3 | **Solver benchmark ported and expanded to 3 tests**: dimensions (386/30/136/39), 0-violation solve, and deliberately broken real timetable caught by validator. Importer-only test (`test_real_sample_imports_with_zero_errors`) deferred to T4; PDF completeness assertion deferred to T8. |
+| `test_sample_solve.py` | 1 | 1 | `test_real_sample_solve.py` | — | **Superseded / merged**: `sample_input.xlsx` (18 sections, 254 sessions) is strictly smaller than `sample_input_real.xlsx` (30 sections, 386 sessions) already solved and validated in `test_real_sample_solve.py`. |
+
+### 5.2 Remaining Non-Engine Prototype Tests (Deferred to T3–T9)
 
 | Prototype test file (tests) | Target ICMS test file | Target task |
 |---|---|---|
-| `test_solver_validator.py` (19) | `backend/tests/timetable/engine/test_solver_validator.py` | T2 |
-| `test_band_mode.py` (7) | `backend/tests/timetable/engine/test_band_mode.py` | T2 |
-| `test_consecutive_bands.py` (5) | `backend/tests/timetable/engine/test_consecutive_bands.py` | T2 |
-| `test_stage11.py` (4) | `backend/tests/timetable/engine/test_start_early.py` | T2 |
-| `test_stage12.py` (9) | `backend/tests/timetable/engine/test_lab_half_day.py` | T2 |
-| `test_stage8.py` (engine subset: pairs, home room, metrics) | `backend/tests/timetable/engine/test_pairs_and_home_room.py` | T2 |
-| `test_stage9.py` (engine subset: afternoon preference) | `backend/tests/timetable/engine/test_afternoon_preference.py` | T2 |
-| `test_stage13.py`, `test_stage14.py` (pure seed/version/label tests) | `backend/tests/timetable/engine/test_versions_and_seeding.py` | T2 |
-| `test_real_sample.py` (2) + `test_sample_solve.py` (1) | `backend/tests/timetable/engine/test_real_sample_solve.py` | T2 |
 | *(new)* Repository round-trip, 10-version cap, 1-published constraint | `backend/tests/timetable/test_repository.py` | T3 |
-| `test_importer.py` (28), `test_sample_import.py` (1), `test_stage12_importer.py` (5) | `backend/tests/timetable/test_importer.py` | T4 |
-| `test_api_e2e.py` (4), `test_stage13.py` & `test_stage14.py` (API subset) + RBAC tests | `backend/tests/timetable/test_api_routes.py` | T5 |
+| `test_importer.py` (28), `test_sample_import.py` (1), `test_stage12_importer.py` (5), plus importer subsets of `stage8/9/11/13/14`, `band_mode`, `consecutive_bands`, `real_sample` | `backend/tests/timetable/test_importer.py` | T4 |
+| `test_api_e2e.py` (4), API subsets of `stage13/14`, plus RBAC 401/403 & startup job-recovery tests | `backend/tests/timetable/test_api_routes.py` | T5 |
 | `test_manual_adjust.py` (5) | `backend/tests/timetable/test_manual_adjust.py` | T6 |
 | `test_exam_scheduling.py` (6) + 30-section benchmark | `backend/tests/timetable/test_exam_scheduling.py` | T7 |
-| `test_export.py` (8), `test_pdf_layout.py` (16), `test_stage7_fixes.py` (13), `test_stage8_completeness.py` (6), `test_stage9_1.py` (6) | `backend/tests/timetable/test_export.py` | T8 |
-| *(new)* Public read-only endpoints (draft hidden, 404 unpublished, no internal fields) | `backend/tests/timetable/test_public_api.py` | T9 |
+| `test_export.py` (8), `test_pdf_layout.py` (16), `test_stage7_fixes.py` (13), `test_stage8_completeness.py` (6), `test_stage9_1.py` (6), plus export subsets of `stage8/9`, `consecutive_bands`, `real_sample` | `backend/tests/timetable/test_export.py` | T8 |
+| *(new)* Public read-only endpoints (draft hidden, 404 unpublished, department filter via `section.department_id`, no internal fields) | `backend/tests/timetable/test_public_api.py` | T9 |
 
 ---
 
@@ -264,5 +281,4 @@ Additional fixed soft penalties inside `_add_objective` (candidates for future `
 1. **Fixed 10-period day (`docs/rules/timetable.md`)**: Marked `(TO CONFIRM: ten-period day)`. The engine computes periods/bands dynamically from `TimeBlock` rows, so changing the day structure requires only data changes, not solver changes — but BDU's default template assumes 5 morning + lunch + 5 afternoon (2+3 / 2+3 bands).
 2. **Lab rooms and projectors (`docs/rules/timetable.md` & `README_real_data.md`)**: Marked `(TO CONFIRM: lab rooms and projectors)`. Real sample data assumes 60-seat lab rooms and projectors in all lecture halls until BDU confirms its inventory.
 3. **Public teacher view (T9)**: `docs/rules/timetable.md` and `README.md` mention public read-only timetable **by section** only; they do not explicitly allow a public teacher timetable view. Until confirmed, T9 will expose only department/section public endpoints (`TODO(rule): confirm whether public teacher view is permitted`).
-4. **Department-scoped vs faculty-wide versions (T3/T5)**: BDU's real dataset schedules 30 sections across multiple departments sharing common lecture halls and lecturers. `tt_versions` supports `department_id` (nullable for faculty-wide solves) with the 10-version cap and single-published constraint scoped per `(term_id, department_id, schedule_type)`. Confirm whether officers publish one faculty-wide timetable or one per department.
-5. **Core interfaces needed before T3**: `backend/app/core/` is currently empty (Stage 0 has not landed yet). T1 and T2 have zero `core` dependencies and can proceed immediately; T3 will pause until `core` provides `Base`, DB session dependency/factory, and Alembic setup.
+4. **Core interfaces needed before T3**: `backend/app/core/` and `backend/alembic/` are currently empty (Stage 0 has not landed yet). T1 and T2 are complete; T3 is paused until `core` provides `Base`, DB session dependency/factory, `settings`, and Alembic setup.
