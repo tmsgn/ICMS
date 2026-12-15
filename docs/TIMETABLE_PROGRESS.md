@@ -13,7 +13,7 @@ Last updated: 2026-12-15
 
 ## Blocked / Pending Tasks
 **UNBLOCKED — `core` has landed on `feat/core-foundation` (all required interfaces verified by `tests/core/test_timetable_contract.py`).**
-- [ ] **T3**: Database models, Alembic migration, and `repository.py` — **READY TO START**.
+- [x] **T3**: Added SQLAlchemy 2.x models (`backend/app/modules/timetable/models.py`, 20 `tt_*` tables with term-wide versions/jobs, join tables, optional `tt_teachers.staff_id`, portable partial unique indexes), Alembic migration `0003_timetable_tables`, `repository.py` (round-trip loader/saver, 10-version cap protecting published versions, single-published enforcement, startup `running -> failed` recovery), and `backend/tests/timetable/test_repository.py` (5 tests).
 - [ ] **T4**: Excel imports using `core` preview-then-commit framework — **READY (core imports landed)**.
 - [ ] **T5**: API routes with permissions and background solver jobs — **READY (core auth/roles/audit landed)**.
 - [ ] **T6**: Manual review and adjust (DB/API layer; pure logic done in T6a).
