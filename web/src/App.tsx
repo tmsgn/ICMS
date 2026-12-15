@@ -5,6 +5,7 @@ import { AppShell } from "./components/Layout";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { ForbiddenPage, StaffHomePage, UnauthorizedPage } from "./pages/ErrorPages";
 import { LoginPage } from "./pages/LoginPage";
+import { TermsImportsPage } from "./pages/TermsImportsPage";
 import { UserRole } from "./api/client";
 
 const TIMETABLE_ROLES: UserRole[] = ["admin", "timetable_officer"];
@@ -39,7 +40,7 @@ export function AppRoutes() {
           path="timetable/terms"
           element={
             <ProtectedRoute allowedRoles={TIMETABLE_ROLES}>
-              <Placeholder title="Terms & Imports" />
+              <TermsImportsPage />
             </ProtectedRoute>
           }
         />

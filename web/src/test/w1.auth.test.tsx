@@ -29,16 +29,23 @@ describe("W1: Auth, shell, and role protection", () => {
   });
 
   it("logs in successfully as timetable_officer and shows role-aware sidebar with placeholders", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          access_token: "jwt-abc",
-          token_type: "bearer",
-          user: { id: 1, username: "tt_officer", role: "timetable_officer" },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      )
-    );
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/login")) {
+        return new Response(
+          JSON.stringify({
+            access_token: "jwt-abc",
+            token_type: "bearer",
+            user: { id: 1, username: "tt_officer", role: "timetable_officer" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
 
     renderApp(["/login"]);
     await userEvent.type(screen.getByLabelText("Username"), "tt_officer");
@@ -51,7 +58,10 @@ describe("W1: Auth, shell, and role protection", () => {
     expect(screen.getByText("Dormitory")).toBeInTheDocument();
     expect(screen.getByText("Cafeteria")).toBeInTheDocument();
     expect(screen.getAllByText(/coming soon/i)).toHaveLength(2);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/auth\/login$/),
+      expect.objectContaining({ method: "POST" })
+    );
   });
 
   it("shows clear error banner on login failure", async () => {
