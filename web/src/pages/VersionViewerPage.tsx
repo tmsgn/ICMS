@@ -2,22 +2,37 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowLeftRight,
+  Building2,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  Globe,
+  Move,
+  UserCheck,
+  Users,
+} from "lucide-react";
+import {
   api,
   ApiError,
   ClassPlacement,
   ExamPlacement,
+  OfficerGridEntry,
   ViolationItem,
 } from "../api/client";
 import {
   BDU_DAYS,
   BDU_TEACHING_BLOCKS,
-  BduPlacementGrid,
+  BduOfficerGrid,
   blockCodeForStartMinute,
-  placementKey,
+  entryKey,
 } from "../components/BduGrid";
+import { EmptyState, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
 
-type ViewMode = "room" | "section" | "teacher";
+type ViewMode = "section" | "teacher" | "room";
 type AdjustTab = "move" | "swap";
 
 interface RejectedDetail {
@@ -46,21 +61,15 @@ function extractRejectInfo(err: unknown): {
   };
 }
 
-function matchesSection(sessionCode: string, sectionCode: string): boolean {
-  const sNorm = sessionCode.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const secNorm = sectionCode.toLowerCase().replace(/[^a-z0-9]/g, "");
-  return Boolean(secNorm) && sNorm.includes(secNorm);
-}
-
 export function VersionViewerPage() {
   const { versionId } = useParams();
   const numericId = Number(versionId);
   const queryClient = useQueryClient();
 
-  const [viewMode, setViewMode] = useState<ViewMode>("room");
-  const [selectedRoom, setSelectedRoom] = useState<string>("");
-  const [selectedSection, setSelectedSection] = useState<string>("");
-  const [searchFilter, setSearchFilter] = useState("");
+  const [viewMode, setViewMode] = useState<ViewMode>("section");
+  const [selectedSectionKey, setSelectedSectionKey] = useState<string>("");
+  const [selectedTeacherKey, setSelectedTeacherKey] = useState<string>("");
+  const [selectedRoomKey, setSelectedRoomKey] = useState<string>("");
 
   // Manual adjust state
   const [adjustTab, setAdjustTab] = useState<AdjustTab>("move");
@@ -76,7 +85,10 @@ export function VersionViewerPage() {
     kinds: string[];
     violations: ViolationItem[];
   } | null>(null);
-  const [actionBanner, setActionBanner] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [actionBanner, setActionBanner] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
 
   const versionQuery = useQuery({
     queryKey: ["timetable", "version", numericId],
@@ -86,6 +98,54 @@ export function VersionViewerPage() {
 
   const version = versionQuery.data;
   const isExam = version?.schedule_type === "exam";
+
+  useDocumentTitle(
+    version
+      ? `${isExam ? "Exam" : "Class"} Timetable v${version.version_number}`
+      : "Timetable Viewer"
+  );
+
+  const resourcesQuery = useQuery({
+    queryKey: ["timetable", "version", numericId, "resources"],
+    queryFn: () => api.getVersionResources(numericId),
+    enabled: Boolean(version && !isExam),
+  });
+
+  const sections = resourcesQuery.data?.sections ?? [];
+  const teachers = resourcesQuery.data?.teachers ?? [];
+  const rooms = resourcesQuery.data?.rooms ?? [];
+
+  useEffect(() => {
+    if (sections.length > 0 && (!selectedSectionKey || !sections.some((s) => s.key === selectedSectionKey))) {
+      setSelectedSectionKey(sections[0].key);
+    }
+  }, [sections, selectedSectionKey]);
+
+  useEffect(() => {
+    if (teachers.length > 0 && (!selectedTeacherKey || !teachers.some((t) => t.key === selectedTeacherKey))) {
+      setSelectedTeacherKey(teachers[0].key);
+    }
+  }, [teachers, selectedTeacherKey]);
+
+  useEffect(() => {
+    if (rooms.length > 0 && (!selectedRoomKey || !rooms.some((r) => r.key === selectedRoomKey))) {
+      setSelectedRoomKey(rooms[0].key);
+    }
+  }, [rooms, selectedRoomKey]);
+
+  const activeResourceKey =
+    viewMode === "section"
+      ? selectedSectionKey
+      : viewMode === "teacher"
+        ? selectedTeacherKey
+        : selectedRoomKey;
+
+  const gridQuery = useQuery({
+    queryKey: ["timetable", "version", numericId, "grid", viewMode, activeResourceKey],
+    queryFn: () => api.getVersionGrid(numericId, viewMode, activeResourceKey),
+    enabled: Boolean(version && !isExam && activeResourceKey),
+  });
+
   const classPlacements = useMemo(
     () => (version && !isExam ? (version.placements as ClassPlacement[]) : []),
     [version, isExam]
@@ -95,47 +155,30 @@ export function VersionViewerPage() {
     [version, isExam]
   );
 
-  const rooms = useMemo(
-    () => Array.from(new Set(classPlacements.map((p) => p.room_code))).sort(),
-    [classPlacements]
-  );
-
-  const sections = useMemo(() => {
-    const fromMetrics = (version?.metrics.rooms_per_section ?? []).map((r) => ({
-      code: r.section,
-      label: r.display_name || r.section,
-      rooms: r.rooms,
-    }));
-    return fromMetrics;
-  }, [version]);
-
-  useEffect(() => {
-    if (rooms.length > 0 && (!selectedRoom || !rooms.includes(selectedRoom))) {
-      setSelectedRoom(rooms[0]);
-    }
-  }, [rooms, selectedRoom]);
-
-  useEffect(() => {
-    if (sections.length > 0 && (!selectedSection || !sections.some((s) => s.code === selectedSection))) {
-      setSelectedSection(sections[0].code);
-    }
-  }, [sections, selectedSection]);
-
   useEffect(() => {
     if (classPlacements.length > 0 && !selectedPlacementKey) {
       const first = classPlacements[0];
-      setSelectedPlacementKey(placementKey(first));
+      setSelectedPlacementKey(entryKey(first));
       setMoveDay(first.day);
       setMoveStartBlock(blockCodeForStartMinute(first.start));
       setMoveRoom(first.room_code);
     }
     if (classPlacements.length > 1 && !swapSecondKey) {
-      setSwapSecondKey(placementKey(classPlacements[1]));
+      setSwapSecondKey(entryKey(classPlacements[1]));
     }
   }, [classPlacements, selectedPlacementKey, swapSecondKey]);
 
+  const handleSelectGridEntry = (entry: OfficerGridEntry) => {
+    setSelectedPlacementKey(entryKey(entry));
+    setMoveDay(entry.day);
+    setMoveStartBlock(entry.start_block || blockCodeForStartMinute(entry.start));
+    setMoveRoom(entry.room);
+    setAdjustError(null);
+    setAdjustSuccess(null);
+  };
+
   const handleSelectPlacement = (p: ClassPlacement) => {
-    setSelectedPlacementKey(placementKey(p));
+    setSelectedPlacementKey(entryKey(p));
     setMoveDay(p.day);
     setMoveStartBlock(blockCodeForStartMinute(p.start));
     setMoveRoom(p.room_code);
@@ -144,12 +187,12 @@ export function VersionViewerPage() {
   };
 
   const selectedPlacement = useMemo(
-    () => classPlacements.find((p) => placementKey(p) === selectedPlacementKey) ?? null,
+    () => classPlacements.find((p) => entryKey(p) === selectedPlacementKey) ?? null,
     [classPlacements, selectedPlacementKey]
   );
 
   const secondPlacement = useMemo(
-    () => classPlacements.find((p) => placementKey(p) === swapSecondKey) ?? null,
+    () => classPlacements.find((p) => entryKey(p) === swapSecondKey) ?? null,
     [classPlacements, swapSecondKey]
   );
 
@@ -205,7 +248,10 @@ export function VersionViewerPage() {
   const publishMutation = useMutation({
     mutationFn: () => api.publishVersion(numericId),
     onSuccess: () => {
-      setActionBanner({ kind: "success", text: "Version published. It is now visible on /timetable." });
+      setActionBanner({
+        kind: "success",
+        text: "Version published. It is now visible to students on the public timetable page.",
+      });
       queryClient.invalidateQueries({ queryKey: ["timetable", "version", numericId] });
       queryClient.invalidateQueries({ queryKey: ["timetable", "versions"] });
     },
@@ -255,10 +301,7 @@ export function VersionViewerPage() {
           `class_timetable_v${version.version_number}.${format === "pdf" ? "pdf" : "xlsx"}`
         );
       }
-      setActionBanner({
-        kind: "success",
-        text: `${format.toUpperCase()} export downloaded.`,
-      });
+      setActionBanner({ kind: "success", text: `${format.toUpperCase()} export downloaded.` });
     } catch (err) {
       setActionBanner({
         kind: "error",
@@ -270,7 +313,7 @@ export function VersionViewerPage() {
   if (versionQuery.isLoading) {
     return (
       <div className="card">
-        <p style={{ color: "var(--text-muted)" }}>Loading timetable version...</p>
+        <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading timetable version...</p>
       </div>
     );
   }
@@ -279,10 +322,12 @@ export function VersionViewerPage() {
     return (
       <div className="card">
         <div className="alert alert-error" role="alert">
-          Could not load version #{versionId}.
+          <AlertCircle size={16} />
+          <div className="alert-body">Could not load version #{versionId}.</div>
         </div>
-        <Link to="/staff/timetable/generate" className="btn">
-          &larr; Back to Generate &amp; Versions
+        <Link to="/staff/timetable/generate" className="btn btn-sm">
+          <ArrowLeft size={14} />
+          Back to Generate &amp; Versions
         </Link>
       </div>
     );
@@ -294,48 +339,43 @@ export function VersionViewerPage() {
     ? `Blocked: ${violations.length} violation(s) must be resolved first.`
     : undefined;
 
-  const filteredRoomPlacements = classPlacements.filter((p) => p.room_code === selectedRoom);
-  const filteredSectionPlacements = classPlacements.filter((p) =>
-    matchesSection(p.session_code, selectedSection)
-  );
-  const searchedPlacements = classPlacements.filter((p) => {
-    if (!searchFilter.trim()) return true;
-    const q = searchFilter.trim().toLowerCase();
-    return (
-      p.session_code.toLowerCase().includes(q) ||
-      p.room_code.toLowerCase().includes(q) ||
-      blockCodeForStartMinute(p.start).toLowerCase().includes(q)
-    );
-  });
-
-  // Exam grid calculations
   const examDays = Array.from(new Set(examPlacements.map((p) => p.day)));
   const examSlots = Array.from(new Set(examPlacements.map((p) => p.slot_code)));
+  const roomCodesForMove =
+    rooms.length > 0
+      ? rooms.map((r) => r.code)
+      : Array.from(new Set(classPlacements.map((p) => p.room_code))).sort();
 
   return (
     <div>
-      <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+      <div style={{ marginBottom: 8 }}>
+        <Link
+          to={isExam ? "/staff/timetable/exams" : "/staff/timetable/generate"}
+          className="btn btn-ghost btn-sm"
+          style={{ paddingLeft: 4 }}
+        >
+          <ArrowLeft size={14} />
+          Back to {isExam ? "Exam Schedule" : "Generate & Versions"}
+        </Link>
+      </div>
+
+      <div className="page-header">
         <div>
-          <Link
-            to={isExam ? "/staff/timetable/exams" : "/staff/timetable/generate"}
-            style={{ fontSize: "0.86rem" }}
-          >
-            &larr; Back to {isExam ? "Exam Schedule" : "Generate & Versions"}
-          </Link>
-          <h1 className="page-title" style={{ marginTop: 4 }}>
+          <h1 className="page-title">
             {isExam ? "Exam" : "Class"} Timetable — Version v{version.version_number}
           </h1>
-          <div className="row" style={{ fontSize: "0.86rem", color: "var(--text-muted)" }}>
+          <div className="row" style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
             <span
               className={`badge ${
                 version.status === "published" ? "badge-success" : "badge-neutral"
               }`}
             >
+              {version.status === "published" && <span className="status-dot" />}
               {version.status}
             </span>
-            <span>Solver: {version.solver_status}</span>
-            <span>Seed: {version.seed ?? "—"}</span>
-            <span>Objective: {version.objective_value ?? "—"}</span>
+            <span>Quality: {version.solver_status}</span>
+            <span className="mono">Seed: {version.seed ?? "—"}</span>
+            <span className="mono">Penalty: {version.objective_value ?? "—"}</span>
             {version.manually_edited && (
               <span className="badge badge-warning">Manually edited</span>
             )}
@@ -343,7 +383,7 @@ export function VersionViewerPage() {
         </div>
 
         {/* Publish & Export Actions */}
-        <div className="stack" style={{ alignItems: "flex-end" }}>
+        <div className="stack" style={{ alignItems: "flex-end", gap: 6 }}>
           <div className="row">
             {version.status === "published" ? (
               <button
@@ -362,6 +402,7 @@ export function VersionViewerPage() {
                 title={blockReason}
                 onClick={() => publishMutation.mutate()}
               >
+                <Globe size={14} />
                 {publishMutation.isPending ? "Publishing..." : "Publish"}
               </button>
             )}
@@ -373,6 +414,7 @@ export function VersionViewerPage() {
               title={blockReason}
               onClick={() => handleExport("pdf")}
             >
+              <Download size={14} />
               Export PDF
             </button>
             <button
@@ -382,12 +424,13 @@ export function VersionViewerPage() {
               title={blockReason}
               onClick={() => handleExport("excel")}
             >
+              <FileSpreadsheet size={14} />
               Export Excel
             </button>
           </div>
           {hasViolations && (
             <div
-              style={{ fontSize: "0.82rem", color: "var(--danger)", fontWeight: 600 }}
+              style={{ fontSize: "0.8rem", color: "var(--danger)", fontWeight: 600 }}
               data-testid="disabled-actions-reason"
             >
               Publish and Export are disabled while {violations.length} violation(s) exist.
@@ -401,31 +444,38 @@ export function VersionViewerPage() {
           className={`alert ${actionBanner.kind === "success" ? "alert-success" : "alert-error"}`}
           role={actionBanner.kind === "error" ? "alert" : "status"}
         >
-          {actionBanner.text}
+          {actionBanner.kind === "success" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          <div className="alert-body">{actionBanner.text}</div>
         </div>
       )}
 
-      {/* Violation Panel */}
+      {/* Validation Report */}
       <section className="card" aria-labelledby="violations-heading" data-testid="violation-panel">
         <div className="card-header">
           <h2 id="violations-heading" className="card-title">
-            Validation Report
+            Rule Validation Report
           </h2>
           <span className={`badge ${hasViolations ? "badge-danger" : "badge-success"}`}>
-            {violations.length} violations
+            {violations.length} {violations.length === 1 ? "violation" : "violations"}
           </span>
         </div>
 
         {!hasViolations ? (
           <div className="alert alert-success" style={{ marginBottom: 0 }}>
-            0 violations — this version satisfies all hard timetable constraints and can be
-            published or exported.
+            <CheckCircle2 size={16} />
+            <div className="alert-body">
+              0 violations — this version satisfies all hard timetable rules and is ready to publish
+              or export.
+            </div>
           </div>
         ) : (
           <div className="stack">
             <div className="alert alert-error" style={{ marginBottom: 0 }}>
-              {violations.length} constraint violation(s) detected. Resolve all violations before
-              publishing or exporting.
+              <AlertCircle size={16} />
+              <div className="alert-body">
+                {violations.length} rule violation(s) detected. Resolve all violations before
+                publishing or exporting.
+              </div>
             </div>
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               {violations.map((v, idx) => (
@@ -446,172 +496,157 @@ export function VersionViewerPage() {
         <>
           <section className="card" aria-labelledby="grid-viewer-heading">
             <div className="card-header">
-              <h2 id="grid-viewer-heading" className="card-title">
-                Timetable Grid (BDU 10-Period Layout)
-              </h2>
-              <div className="row" role="tablist" aria-label="Grid View Mode">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === "room"}
-                  className={`btn btn-sm ${viewMode === "room" ? "btn-primary" : ""}`}
-                  onClick={() => setViewMode("room")}
-                >
-                  By Room
-                </button>
+              <div>
+                <h2 id="grid-viewer-heading" className="card-title">
+                  Timetable Grid (BDU 10-Period Layout)
+                </h2>
+                <p className="card-desc">
+                  Inspect schedules by section, instructor, or room. Click any session cell to load
+                  it into Manual Adjust below.
+                </p>
+              </div>
+              <div className="tabs" role="tablist" aria-label="Grid View Mode">
                 <button
                   type="button"
                   role="tab"
                   aria-selected={viewMode === "section"}
-                  className={`btn btn-sm ${viewMode === "section" ? "btn-primary" : ""}`}
+                  className="tab-btn"
                   onClick={() => setViewMode("section")}
                 >
+                  <Users size={14} />
                   By Section
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={viewMode === "teacher"}
-                  className={`btn btn-sm ${viewMode === "teacher" ? "btn-primary" : ""}`}
+                  className="tab-btn"
                   onClick={() => setViewMode("teacher")}
                 >
+                  <UserCheck size={14} />
                   By Teacher
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === "room"}
+                  className="tab-btn"
+                  onClick={() => setViewMode("room")}
+                >
+                  <Building2 size={14} />
+                  By Room
                 </button>
               </div>
             </div>
 
-            {viewMode === "room" && (
+            {resourcesQuery.isLoading ? (
+              <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading schedule resources...</p>
+            ) : (
               <div className="stack">
-                {rooms.length === 0 ? (
-                  <p style={{ color: "var(--text-muted)", margin: 0 }}>
-                    No room placements in this version.
-                  </p>
-                ) : (
-                  <>
-                    <div className="field" style={{ maxWidth: 280 }}>
-                      <label htmlFor="room-picker">Select Room ({rooms.length})</label>
-                      <select
-                        id="room-picker"
-                        className="select"
-                        value={selectedRoom}
-                        onChange={(e) => setSelectedRoom(e.target.value)}
-                      >
-                        {rooms.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <BduPlacementGrid
-                      placements={filteredRoomPlacements}
-                      selectedKey={selectedPlacementKey}
-                      onSelectPlacement={handleSelectPlacement}
-                      title={`Room ${selectedRoom} — Click any session to load it into Manual Adjust`}
+                {viewMode === "section" &&
+                  (sections.length === 0 ? (
+                    <EmptyState
+                      icon={<Users size={18} />}
+                      title="No sections in this term"
+                      description="Import a workbook with sections to view section schedules."
                     />
-                  </>
-                )}
-              </div>
-            )}
-
-            {viewMode === "section" && (
-              <div className="stack">
-                {sections.length === 0 ? (
-                  <p style={{ color: "var(--text-muted)" }}>
-                    No section room metrics available for this version.
-                  </p>
-                ) : (
-                  <>
-                    <div className="field" style={{ maxWidth: 340 }}>
-                      <label htmlFor="section-picker">Select Section ({sections.length})</label>
+                  ) : (
+                    <div className="field" style={{ maxWidth: 360 }}>
+                      <label htmlFor="section-picker">Section ({sections.length})</label>
                       <select
                         id="section-picker"
                         className="select"
-                        value={selectedSection}
-                        onChange={(e) => setSelectedSection(e.target.value)}
+                        value={selectedSectionKey}
+                        onChange={(e) => setSelectedSectionKey(e.target.value)}
                       >
                         {sections.map((s) => (
-                          <option key={s.code} value={s.code}>
-                            {s.label} ({s.rooms.join(", ") || "no rooms"})
+                          <option key={s.key} value={s.key}>
+                            {s.display_name} — {s.department || s.program} (Year {s.year})
                           </option>
                         ))}
                       </select>
                     </div>
-                    {filteredSectionPlacements.length > 0 ? (
-                      <BduPlacementGrid
-                        placements={filteredSectionPlacements}
-                        selectedKey={selectedPlacementKey}
-                        onSelectPlacement={handleSelectPlacement}
-                        title={`Section ${selectedSection} — Matched from session codes`}
-                      />
-                    ) : (
-                      <div className="alert alert-info">
-                        No placements matched section code &ldquo;{selectedSection}&rdquo; by
-                        session code prefix. The officer version API returns raw placements without
-                        offering-to-section links; use <strong>By Room</strong> or{" "}
-                        <strong>Export PDF</strong> for full BDU section sheets.
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
+                  ))}
 
-            {viewMode === "teacher" && (
-              <div className="stack">
-                <div className="alert alert-info" style={{ marginBottom: 0 }}>
-                  Teacher-level grid filtering requires teacher metadata on{" "}
-                  <code>GET /timetable/versions/&#123;id&#125;</code> (currently returns{" "}
-                  <code>session_code</code>, <code>day</code>, <code>start</code>,{" "}
-                  <code>end</code>, <code>room_code</code> only). Use <strong>Export PDF</strong>{" "}
-                  for per-teacher pages or filter all placements below.
-                </div>
-                <div className="field" style={{ maxWidth: 320 }}>
-                  <label htmlFor="placement-search">Filter All Placements</label>
-                  <input
-                    id="placement-search"
-                    className="input"
-                    placeholder="Search session code, room, or period..."
-                    value={searchFilter}
-                    onChange={(e) => setSearchFilter(e.target.value)}
-                  />
-                </div>
-                <div className="table-wrap" style={{ maxHeight: 340, overflowY: "auto" }}>
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Session</th>
-                        <th>Occ</th>
-                        <th>Day</th>
-                        <th>Period</th>
-                        <th>Room</th>
-                        <th>Select</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {searchedPlacements.slice(0, 120).map((p) => (
-                        <tr key={placementKey(p)}>
-                          <td>
-                            <strong>{p.session_code}</strong>
-                          </td>
-                          <td>{p.occurrence}</td>
-                          <td>{BDU_DAYS.find((d) => d.num === p.day)?.name ?? `Day ${p.day}`}</td>
-                          <td>{blockCodeForStartMinute(p.start)}</td>
-                          <td>{p.room_code}</td>
-                          <td>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => handleSelectPlacement(p)}
-                            >
-                              Select
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                {viewMode === "teacher" &&
+                  (teachers.length === 0 ? (
+                    <EmptyState
+                      icon={<UserCheck size={18} />}
+                      title="No instructors in this term"
+                      description="Import a workbook with instructors to view teacher schedules."
+                    />
+                  ) : (
+                    <div className="field" style={{ maxWidth: 360 }}>
+                      <label htmlFor="teacher-picker">Instructor ({teachers.length})</label>
+                      <select
+                        id="teacher-picker"
+                        className="select"
+                        value={selectedTeacherKey}
+                        onChange={(e) => setSelectedTeacherKey(e.target.value)}
+                      >
+                        {teachers.map((t) => (
+                          <option key={t.key} value={t.key}>
+                            {t.title ? `${t.title} ${t.name}` : t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+
+                {viewMode === "room" &&
+                  (rooms.length === 0 ? (
+                    <EmptyState
+                      icon={<Building2 size={18} />}
+                      title="No rooms in this term"
+                      description="Import a workbook with rooms to view room occupancy schedules."
+                    />
+                  ) : (
+                    <div className="field" style={{ maxWidth: 360 }}>
+                      <label htmlFor="room-picker">Room ({rooms.length})</label>
+                      <select
+                        id="room-picker"
+                        className="select"
+                        value={selectedRoomKey}
+                        onChange={(e) => setSelectedRoomKey(e.target.value)}
+                      >
+                        {rooms.map((r) => (
+                          <option key={r.key} value={r.key}>
+                            {r.code}
+                            {r.display_name && r.display_name !== r.code
+                              ? ` — ${r.display_name}`
+                              : ""}{" "}
+                            ({r.room_type}, cap {r.capacity})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+
+                {activeResourceKey && gridQuery.isLoading && (
+                  <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading grid...</p>
+                )}
+
+                {activeResourceKey && gridQuery.isError && (
+                  <div className="alert alert-error" role="alert">
+                    <AlertCircle size={16} />
+                    <div className="alert-body">Could not load the selected timetable grid.</div>
+                  </div>
+                )}
+
+                {gridQuery.data &&
+                  (classPlacements.length === 0 ? (
+                    <EmptyState
+                      icon={<Building2 size={18} />}
+                      title="No sessions placed in this version"
+                      description="This version does not contain any placed sessions."
+                    />
+                  ) : (
+                    <BduOfficerGrid
+                      grid={gridQuery.data}
+                      selectedKey={selectedPlacementKey}
+                      onSelectEntry={handleSelectGridEntry}
+                    />
+                  ))}
               </div>
             )}
           </section>
@@ -619,30 +654,42 @@ export function VersionViewerPage() {
           {/* Manual Adjust Panel */}
           <section className="card" aria-labelledby="manual-adjust-heading">
             <div className="card-header">
-              <h2 id="manual-adjust-heading" className="card-title">
-                Manual Review &amp; Adjust
-              </h2>
-              <div className="row">
+              <div>
+                <h2 id="manual-adjust-heading" className="card-title">
+                  Manual Review &amp; Adjust
+                </h2>
+                <p className="card-desc">
+                  Every move or swap is re-validated against all hard constraints before saving.
+                  Invalid changes are rejected automatically.
+                </p>
+              </div>
+              <div className="tabs" role="tablist" aria-label="Adjustment Mode">
                 <button
                   type="button"
-                  className={`btn btn-sm ${adjustTab === "move" ? "btn-primary" : ""}`}
+                  role="tab"
+                  aria-selected={adjustTab === "move"}
+                  className="tab-btn"
                   onClick={() => {
                     setAdjustTab("move");
                     setAdjustError(null);
                     setAdjustSuccess(null);
                   }}
                 >
+                  <Move size={14} />
                   Move Session
                 </button>
                 <button
                   type="button"
-                  className={`btn btn-sm ${adjustTab === "swap" ? "btn-primary" : ""}`}
+                  role="tab"
+                  aria-selected={adjustTab === "swap"}
+                  className="tab-btn"
                   onClick={() => {
                     setAdjustTab("swap");
                     setAdjustError(null);
                     setAdjustSuccess(null);
                   }}
                 >
+                  <ArrowLeftRight size={14} />
                   Swap Sessions
                 </button>
               </div>
@@ -650,45 +697,53 @@ export function VersionViewerPage() {
 
             {adjustSuccess && (
               <div className="alert alert-success" role="status">
-                {adjustSuccess}
+                <CheckCircle2 size={16} />
+                <div className="alert-body">{adjustSuccess}</div>
               </div>
             )}
 
             {adjustError && (
               <div className="alert alert-error" role="alert" data-testid="adjust-error-banner">
-                <strong>{adjustError.message}</strong>
-                {adjustError.kinds.length > 0 && (
-                  <div
-                    style={{
-                      marginTop: 6,
-                      display: "flex",
-                      flexWrap: "wrap",
-                      alignItems: "center",
-                      gap: 6,
-                    }}
-                  >
-                    <span>Violated rule(s):</span>
-                    {adjustError.kinds.map((k, idx) => (
-                      <React.Fragment key={k}>
-                        <span className="badge badge-danger">{k}</span>
-                        {idx < adjustError.kinds.length - 1 ? " " : ""}
-                      </React.Fragment>
-                    ))}
-                  </div>
-                )}
-                {adjustError.violations.length > 0 && (
-                  <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                    {adjustError.violations.map((v, i) => (
-                      <li key={i}>
-                        <strong>{v.kind}</strong>: {v.message}
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div className="alert-body">
+                  <strong>{adjustError.message}</strong>
+                  {adjustError.kinds.length > 0 && (
+                    <div
+                      style={{
+                        marginTop: 6,
+                        display: "flex",
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                        gap: 6,
+                      }}
+                    >
+                      <span>Violated rule(s):</span>
+                      {adjustError.kinds.map((k, idx) => (
+                        <React.Fragment key={k}>
+                          <span className="badge badge-danger">{k}</span>
+                          {idx < adjustError.kinds.length - 1 ? " " : ""}
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  )}
+                  {adjustError.violations.length > 0 && (
+                    <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                      {adjustError.violations.map((v, i) => (
+                        <li key={i}>
+                          <strong>{v.kind}</strong>: {v.message}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
             )}
 
-            {adjustTab === "move" ? (
+            {classPlacements.length === 0 ? (
+              <p style={{ color: "var(--text-muted)", margin: 0 }}>
+                No placements available to adjust in this version.
+              </p>
+            ) : adjustTab === "move" ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -703,14 +758,12 @@ export function VersionViewerPage() {
                     className="select"
                     value={selectedPlacementKey}
                     onChange={(e) => {
-                      const found = classPlacements.find(
-                        (p) => placementKey(p) === e.target.value
-                      );
+                      const found = classPlacements.find((p) => entryKey(p) === e.target.value);
                       if (found) handleSelectPlacement(found);
                     }}
                   >
                     {classPlacements.map((p) => (
-                      <option key={placementKey(p)} value={placementKey(p)}>
+                      <option key={entryKey(p)} value={entryKey(p)}>
                         {p.session_code} (occ {p.occurrence}, Day {p.day}{" "}
                         {blockCodeForStartMinute(p.start)}, {p.room_code})
                       </option>
@@ -754,14 +807,14 @@ export function VersionViewerPage() {
                   <label htmlFor="move-room">Target Room</label>
                   <input
                     id="move-room"
-                    className="input"
+                    className="input mono"
                     list="available-rooms-list"
                     value={moveRoom}
                     onChange={(e) => setMoveRoom(e.target.value)}
                     required
                   />
                   <datalist id="available-rooms-list">
-                    {rooms.map((r) => (
+                    {roomCodesForMove.map((r) => (
                       <option key={r} value={r} />
                     ))}
                   </datalist>
@@ -792,7 +845,7 @@ export function VersionViewerPage() {
                     onChange={(e) => setSelectedPlacementKey(e.target.value)}
                   >
                     {classPlacements.map((p) => (
-                      <option key={placementKey(p)} value={placementKey(p)}>
+                      <option key={entryKey(p)} value={entryKey(p)}>
                         {p.session_code} (occ {p.occurrence}, Day {p.day}{" "}
                         {blockCodeForStartMinute(p.start)}, {p.room_code})
                       </option>
@@ -809,7 +862,7 @@ export function VersionViewerPage() {
                     onChange={(e) => setSwapSecondKey(e.target.value)}
                   >
                     {classPlacements.map((p) => (
-                      <option key={placementKey(p)} value={placementKey(p)}>
+                      <option key={entryKey(p)} value={entryKey(p)}>
                         {p.session_code} (occ {p.occurrence}, Day {p.day}{" "}
                         {blockCodeForStartMinute(p.start)}, {p.room_code})
                       </option>
@@ -843,7 +896,10 @@ export function VersionViewerPage() {
           </div>
 
           {examPlacements.length === 0 ? (
-            <p style={{ color: "var(--text-muted)" }}>No exam placements in this version.</p>
+            <EmptyState
+              title="No exam placements"
+              description="This exam version does not contain any placed exams."
+            />
           ) : (
             <div className="bdu-grid-wrap">
               <table className="bdu-grid" aria-label="Exam Schedule Grid">
@@ -864,11 +920,11 @@ export function VersionViewerPage() {
                           (p) => p.day === day && p.slot_code === slot
                         );
                         return (
-                          <td key={`${day}:${slot}`} className="bdu-cell-session">
+                          <td key={`${day}:${slot}`} className="bdu-cell-session bdu-cell-lec">
                             {cellExams.map((ex) => (
-                              <div key={ex.exam_code} style={{ marginBottom: 4 }}>
-                                <span className="bdu-cell-line-bold">{ex.exam_code}</span>{" "}
-                                <span style={{ fontSize: "0.8rem" }}>({ex.room_code})</span>
+                              <div key={ex.exam_code} className="cell-entry">
+                                <span className="cell-course">{ex.exam_code}</span>
+                                <span className="cell-room">{ex.room_code}</span>
                               </div>
                             ))}
                           </td>

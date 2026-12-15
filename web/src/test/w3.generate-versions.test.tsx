@@ -156,6 +156,8 @@ describe("W3: Generate & Versions", () => {
               objective_value: 15,
               manually_edited: false,
               published_at: "2026-12-15T10:00:00Z",
+              violations_count: 0,
+              metrics: { total_gaps: 2, group_days_over_8_periods: 0, sections_using_more_than_one_room: 0 },
             },
             {
               id: 10,
@@ -168,6 +170,8 @@ describe("W3: Generate & Versions", () => {
               objective_value: 40,
               manually_edited: false,
               published_at: null,
+              violations_count: 1,
+              metrics: { total_gaps: 5, group_days_over_8_periods: 2, sections_using_more_than_one_room: 1 },
             },
           ]),
           { status: 200 }
@@ -241,7 +245,7 @@ describe("W3: Generate & Versions", () => {
     expect(await screen.findByText("v2")).toBeInTheDocument();
     expect(screen.getByText("v1")).toBeInTheDocument();
     expect(await screen.findByText("0 violations")).toBeInTheDocument();
-    expect(await screen.findByText("1 violations")).toBeInTheDocument();
+    expect(await screen.findByText("1 violation")).toBeInTheDocument();
 
     // Comparison panel should render automatically for 2 versions (1 of 2 changed = 50%)
     const cmp = await screen.findByTestId("version-comparison-panel");

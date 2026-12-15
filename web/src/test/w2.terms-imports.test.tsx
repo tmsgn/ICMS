@@ -47,7 +47,7 @@ describe("W2: Terms & Workbook Imports", () => {
         terms = [created, ...terms];
         return new Response(JSON.stringify(created), { status: 201 });
       }
-      if (url.endsWith("/imports/timetable_workbook/batches")) {
+      if (url.includes("/import/batches")) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
       return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
@@ -76,8 +76,11 @@ describe("W2: Terms & Workbook Imports", () => {
           { status: 200 }
         );
       }
-      if (url.endsWith("/imports/timetable_workbook/batches")) {
+      if (url.includes("/import/batches")) {
         return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/7/import/42/cancel") && init?.method === "POST") {
+        return new Response(JSON.stringify({ batch_id: 42, term_id: 7, status: "cancelled" }), { status: 200 });
       }
       if (url.endsWith("/timetable/terms/7/import/preview") && init?.method === "POST") {
         return new Response(
@@ -146,8 +149,11 @@ describe("W2: Terms & Workbook Imports", () => {
           { status: 200 }
         );
       }
-      if (url.endsWith("/imports/timetable_workbook/batches")) {
+      if (url.includes("/import/batches")) {
         return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/7/import/42/cancel") && init?.method === "POST") {
+        return new Response(JSON.stringify({ batch_id: 42, term_id: 7, status: "cancelled" }), { status: 200 });
       }
       if (url.endsWith("/timetable/terms/7/import/preview") && init?.method === "POST") {
         return new Response(

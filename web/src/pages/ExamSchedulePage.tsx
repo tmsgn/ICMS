@@ -1,7 +1,19 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, VersionDetail } from "../api/client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  GraduationCap,
+  Info,
+  Play,
+  Settings2,
+  XCircle,
+} from "lucide-react";
+import { api, ApiError } from "../api/client";
+import { EmptyState, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
 
@@ -33,6 +45,8 @@ const SAMPLE_EXAM_SETUP = JSON.stringify(
 );
 
 export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: number }) {
+  useDocumentTitle("Exam Schedule");
+
   const queryClient = useQueryClient();
   const [selectedTermId, setSelectedTermId] = useState<number | null>(() => getSavedTermId());
   const [timeLimit, setTimeLimit] = useState("60");
@@ -62,23 +76,6 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   });
 
   const versionList = versionsQuery.data ?? [];
-
-  const detailQueries = useQueries({
-    queries: versionList.map((v) => ({
-      queryKey: ["timetable", "version", v.id],
-      queryFn: () => api.getVersion(v.id),
-      staleTime: 10_000,
-    })),
-  });
-
-  const detailById = useMemo(() => {
-    const m = new Map<number, VersionDetail>();
-    versionList.forEach((v, idx) => {
-      const d = detailQueries[idx]?.data;
-      if (d) m.set(v.id, d);
-    });
-    return m;
-  }, [versionList, detailQueries]);
 
   const jobQuery = useQuery({
     queryKey: ["timetable", "job", activeJobId],
@@ -114,7 +111,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
     onError: (err) => {
       setBanner({
         kind: "error",
-        text: err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Invalid exam setup JSON.",
+        text:
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : "Invalid exam setup JSON.",
       });
     },
   });
@@ -140,7 +142,11 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
     },
   });
 
-  const handleExport = async (versionId: number, versionNumber: number, format: "pdf" | "excel") => {
+  const handleExport = async (
+    versionId: number,
+    versionNumber: number,
+    format: "pdf" | "excel"
+  ) => {
     setBanner(null);
     try {
       const blob =
@@ -155,7 +161,10 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
     } catch (err) {
       setBanner({
         kind: "error",
-        text: err instanceof ApiError ? err.message : `Failed to export exam ${format.toUpperCase()}.`,
+        text:
+          err instanceof ApiError
+            ? err.message
+            : `Failed to export exam ${format.toUpperCase()}.`,
       });
     }
   };
@@ -166,15 +175,22 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
 
   return (
     <div>
-      <h1 className="page-title">Exam Schedule</h1>
-      <p className="page-subtitle">
-        Configure exam slots and invigilators on a term, generate conflict-free exam schedules, and
-        export exam PDF/Excel documents.
-      </p>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Exam Schedule</h1>
+          <p className="page-subtitle">
+            Configure exam slots and invigilators on a term, generate conflict-free exam schedules,
+            and export exam PDF or Excel documents.
+          </p>
+        </div>
+      </div>
 
       <div className="alert alert-info">
-        <strong>Documented scope limitation:</strong> Exams are scheduled per section; individual
-        students enrolled in courses across multiple sections are not tracked.
+        <Info size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+        <div className="alert-body">
+          <strong>Scheduling scope:</strong> Exams are scheduled per section; individual students
+          enrolled in courses across multiple sections are not tracked separately.
+        </div>
       </div>
 
       {banner && (
@@ -182,7 +198,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
           className={`alert ${banner.kind === "success" ? "alert-success" : "alert-error"}`}
           role={banner.kind === "error" ? "alert" : "status"}
         >
-          {banner.text}
+          {banner.kind === "success" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          <div className="alert-body">{banner.text}</div>
         </div>
       )}
 
@@ -190,22 +207,29 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
       <section className="card" aria-labelledby="exam-controls-heading">
         <div className="card-header">
           <h2 id="exam-controls-heading" className="card-title">
-            Exam Schedule Solver
+            Exam Schedule Generator
           </h2>
           <button
             type="button"
             className="btn btn-sm"
             onClick={() => setShowSetup((v) => !v)}
           >
-            {showSetup ? "Hide Exam Setup JSON" : "Configure Exam Setup"}
+            <Settings2 size={14} />
+            {showSetup ? "Hide Exam Setup" : "Configure Exam Setup"}
           </button>
         </div>
 
         {terms.length === 0 ? (
-          <p style={{ color: "var(--text-muted)" }}>
-            No terms found.{" "}
-            <Link to="/staff/timetable/terms">Create a term and import a workbook first.</Link>
-          </p>
+          <EmptyState
+            icon={<GraduationCap size={18} />}
+            title="No academic terms yet"
+            description="Create a term and import rooms and sections first before configuring exams."
+            action={
+              <Link to="/staff/timetable/terms" className="btn btn-primary btn-sm">
+                Go to Terms &amp; Imports
+              </Link>
+            }
+          />
         ) : (
           <div className="form-grid">
             <div className="field">
@@ -236,7 +260,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 type="number"
                 min={5}
                 max={600}
-                className="input"
+                className="input mono"
                 value={timeLimit}
                 onChange={(e) => setTimeLimit(e.target.value)}
               />
@@ -249,6 +273,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 disabled={!selectedTermId || generateMutation.isPending || isJobActive}
                 onClick={() => generateMutation.mutate()}
               >
+                <Play size={14} />
                 Generate Exam Schedule
               </button>
             </div>
@@ -258,12 +283,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         {showSetup && selectedTermId && (
           <div style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 14 }}>
             <div className="field">
-              <label htmlFor="exam-setup-json">Exam Setup Payload (JSON)</label>
+              <label htmlFor="exam-setup-json">Exam Setup Configuration (JSON)</label>
               <textarea
                 id="exam-setup-json"
-                className="input"
+                className="textarea mono"
                 rows={12}
-                style={{ fontFamily: "monospace", fontSize: "0.82rem" }}
+                style={{ fontSize: "0.8rem" }}
                 value={setupJson}
                 onChange={(e) => setSetupJson(e.target.value)}
               />
@@ -282,7 +307,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 className="btn btn-sm"
                 onClick={() => setSetupJson(SAMPLE_EXAM_SETUP)}
               >
-                Reset Sample
+                Load Sample Setup
               </button>
             </div>
           </div>
@@ -293,16 +318,16 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
             style={{
               marginTop: 16,
               padding: 14,
-              borderRadius: 6,
-              border: "1px solid var(--border)",
-              background: "var(--surface-alt)",
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border-strong)",
+              background: "var(--bg-canvas)",
             }}
             data-testid="exam-job-panel"
           >
             <div className="row" style={{ justifyContent: "space-between" }}>
               <div className="row">
-                <strong>Exam Job #{activeJobId}</strong>
-                <span className="badge badge-primary">{activeJob?.status ?? "loading"}</span>
+                <strong className="mono">Exam Job #{activeJobId}</strong>
+                <span className="badge badge-primary">{activeJob?.status ?? "starting"}</span>
               </div>
               <div className="row">
                 {isJobActive && (
@@ -311,6 +336,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                     className="btn btn-danger btn-sm"
                     onClick={() => cancelMutation.mutate(activeJobId)}
                   >
+                    <XCircle size={14} />
                     Cancel Job
                   </button>
                 )}
@@ -326,7 +352,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
             </div>
             {activeJob?.error_message && (
               <div className="alert alert-error" style={{ marginTop: 10, marginBottom: 0 }}>
-                {activeJob.error_message}
+                <AlertCircle size={16} />
+                <div className="alert-body">{activeJob.error_message}</div>
               </div>
             )}
           </div>
@@ -345,9 +372,11 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
           <p style={{ color: "var(--text-muted)" }}>Loading exam versions...</p>
         )}
         {!versionsQuery.isLoading && versionList.length === 0 && (
-          <p style={{ color: "var(--text-muted)" }}>
-            No exam schedule versions generated for this term yet.
-          </p>
+          <EmptyState
+            icon={<GraduationCap size={18} />}
+            title="No exam versions generated yet"
+            description="Configure exam days, slots, and invigilators above, then click Generate Exam Schedule."
+          />
         )}
 
         {versionList.length > 0 && (
@@ -357,16 +386,15 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 <tr>
                   <th>Version</th>
                   <th>Status</th>
-                  <th>Solver Status</th>
-                  <th>Violations</th>
+                  <th>Schedule Quality</th>
+                  <th>Rule Checks</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {versionList.map((v) => {
-                  const detail = detailById.get(v.id);
-                  const violationsCount = detail ? detail.violations.length : null;
-                  const blocked = violationsCount !== null && violationsCount > 0;
+                  const vCount = v.violations_count ?? 0;
+                  const blocked = vCount > 0;
                   return (
                     <tr key={v.id}>
                       <td>
@@ -383,17 +411,11 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                       </td>
                       <td>{v.solver_status}</td>
                       <td>
-                        {violationsCount === null ? (
-                          "…"
-                        ) : (
-                          <span
-                            className={`badge ${
-                              violationsCount === 0 ? "badge-success" : "badge-danger"
-                            }`}
-                          >
-                            {violationsCount} violations
-                          </span>
-                        )}
+                        <span
+                          className={`badge ${vCount === 0 ? "badge-success" : "badge-danger"}`}
+                        >
+                          {vCount} {vCount === 1 ? "violation" : "violations"}
+                        </span>
                       </td>
                       <td>
                         <div className="row">
@@ -409,11 +431,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                             disabled={blocked}
                             title={
                               blocked
-                                ? `Export disabled while ${violationsCount} violation(s) exist.`
+                                ? `Export disabled while ${vCount} violation(s) exist.`
                                 : undefined
                             }
                             onClick={() => handleExport(v.id, v.version_number, "pdf")}
                           >
+                            <Download size={13} />
                             Export PDF
                           </button>
                           <button
@@ -422,11 +445,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                             disabled={blocked}
                             title={
                               blocked
-                                ? `Export disabled while ${violationsCount} violation(s) exist.`
+                                ? `Export disabled while ${vCount} violation(s) exist.`
                                 : undefined
                             }
                             onClick={() => handleExport(v.id, v.version_number, "excel")}
                           >
+                            <FileSpreadsheet size={13} />
                             Export Excel
                           </button>
                         </div>

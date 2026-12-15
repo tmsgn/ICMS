@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "../auth/AuthContext";
 import { ExamSchedulePage } from "../pages/ExamSchedulePage";
+import { LandingPage } from "../pages/LandingPage";
 import { PublicTimetablePage } from "../pages/PublicTimetablePage";
 import { setToken } from "../api/client";
 
@@ -112,11 +113,12 @@ describe("W5: Public Timetable & Exam Schedule", () => {
 
     expect(await screen.findByText("Algorithms")).toBeInTheDocument();
     expect(screen.getByText("3:50-4:30")).toBeInTheDocument();
-    expect(screen.getByText(/6:30-7:30 — Lunch break/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Lunch break/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId("public-mobile-agenda")).toBeInTheDocument();
 
     // Switch section
     await user.selectOptions(screen.getByLabelText(/^Section$/i), "CS-3B");
-    expect(await screen.findByText("Operating Systems")).toBeInTheDocument();
+    expect(await screen.findAllByText("Operating Systems")).not.toHaveLength(0);
 
     // Strictly public routes only, no Authorization header
     for (const [url, init] of fetchMock.mock.calls) {
@@ -156,6 +158,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
               objective_value: 0,
               manually_edited: false,
               published_at: null,
+              violations_count: 0,
             },
             {
               id: 72,
@@ -168,6 +171,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
               objective_value: 5,
               manually_edited: false,
               published_at: null,
+              violations_count: 1,
             },
           ]),
           { status: 200 }
@@ -220,10 +224,23 @@ describe("W5: Public Timetable & Exam Schedule", () => {
 
     expect(await screen.findByText(/Exams are scheduled per section/i)).toBeInTheDocument();
     expect(await screen.findByText("0 violations")).toBeInTheDocument();
-    expect(await screen.findByText("1 violations")).toBeInTheDocument();
+    expect(await screen.findByText("1 violation")).toBeInTheDocument();
 
     const pdfButtons = screen.getAllByRole("button", { name: /export pdf/i });
     expect(pdfButtons[0]).toBeEnabled();
     expect(pdfButtons[1]).toBeDisabled();
+  });
+
+  it("public landing page explains student and staff portals without requiring login", () => {
+    wrap(<LandingPage />);
+    expect(
+      screen.getByRole("heading", { name: /Official class timetables and campus operations/i })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /View Published Timetable/i })).toHaveAttribute(
+      "href",
+      "/timetable"
+    );
+    expect(screen.getByText(/Dormitory Allocation/i)).toBeInTheDocument();
+    expect(screen.getByText(/Cafeteria Gate Check-In/i)).toBeInTheDocument();
   });
 });

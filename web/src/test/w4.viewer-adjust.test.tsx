@@ -37,22 +37,86 @@ const CLEAN_VERSION = {
     total_gaps: 0,
     group_days_over_8_periods: 0,
     sections_using_more_than_one_room: 0,
-    rooms_per_section: [
-      {
-        section: "CS-3A",
-        display_name: "CS Year 3 A",
-        rooms: ["R101"],
-        distinct_rooms: 1,
-        home_room: "R101",
-        uses_home_room: true,
-      },
-    ],
   },
   placements: [
     { session_code: "CS-3A-LEC1", occurrence: 0, day: 1, start: 480, end: 600, room_code: "R101" },
     { session_code: "CS-3A-LEC2", occurrence: 0, day: 2, start: 600, end: 720, room_code: "R101" },
   ],
   violations: [],
+};
+
+const SAMPLE_RESOURCES = {
+  version_id: 42,
+  term_id: 1,
+  sections: [
+    { key: "CS-3A", code: "CS-3A", display_name: "CS Year 3 A", department: "CS", program: "BSc CS", year: 3 },
+  ],
+  teachers: [{ key: "Dr. Abebe", name: "Dr. Abebe", title: "Dr." }],
+  rooms: [{ key: "R101", code: "R101", display_name: "Hall 101", building: "Main", room_type: "lecture_hall", capacity: 80 }],
+};
+
+const SAMPLE_GRID = {
+  version_id: 42,
+  term_id: 1,
+  term_name: "2019 EC Semester I",
+  version_number: 1,
+  status: "draft",
+  manually_edited: false,
+  kind: "section",
+  key: "CS-3A",
+  label: "CS Year 3 A",
+  days: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+  rows: [
+    [
+      { type: "time", code: "P1", label: "2:00-2:50" },
+      {
+        type: "session",
+        rowspan: 2,
+        colspan: 1,
+        lines: ["Database Systems", "Lec", "Dr. Abebe", "R101"],
+        entries: [
+          {
+            session_code: "CS-3A-LEC1",
+            occurrence: 0,
+            day: 1,
+            day_name: "Monday",
+            start: 480,
+            end: 600,
+            start_block: "P1",
+            end_block: "P2",
+            start_label: "2:00-2:50",
+            end_label: "2:55-3:45",
+            rowspan: 2,
+            course_code: "CS301",
+            course_name: "Database Systems",
+            session_type: "Lec",
+            group: null,
+            teachers: ["Dr. Abebe"],
+            sections: ["CS Year 3 A"],
+            section_codes: ["CS-3A"],
+            room: "R101",
+            room_display: "Hall 101",
+            lines: ["Database Systems", "Lec", "Dr. Abebe", "R101"],
+            manually_edited: false,
+          },
+        ],
+      },
+      { type: "empty" },
+      { type: "empty" },
+      { type: "empty" },
+      { type: "empty" },
+    ],
+    [
+      { type: "time", code: "P3", label: "3:50-4:30" },
+      { type: "empty" },
+      { type: "empty" },
+      { type: "empty" },
+      { type: "empty" },
+      { type: "empty" },
+    ],
+    [{ type: "lunch", colspan: 6, label: "Lunch break", time: "6:30-7:30" }],
+  ],
+  cells: [],
 };
 
 describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
@@ -63,8 +127,15 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
   });
 
   it("renders violation panel and disables Publish and Export with explicit reason when violations exist", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/timetable/versions/42/resources")) {
+        return new Response(JSON.stringify(SAMPLE_RESOURCES), { status: 200 });
+      }
+      if (url.includes("/timetable/versions/42/grid")) {
+        return new Response(JSON.stringify(SAMPLE_GRID), { status: 200 });
+      }
+      return new Response(
         JSON.stringify({
           ...CLEAN_VERSION,
           violations: [
@@ -73,8 +144,8 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
           ],
         }),
         { status: 200 }
-      )
-    );
+      );
+    });
 
     renderViewer("42");
 
@@ -91,16 +162,24 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
     );
   });
 
-  it("renders BDU grid with exact 3:50-4:30 label and enables Publish/Export when 0 violations", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify(CLEAN_VERSION), { status: 200 })
-    );
+  it("renders officer BDU grid with course names, teacher names, 3:50-4:30 label, and enables Publish/Export", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/timetable/versions/42/resources")) {
+        return new Response(JSON.stringify(SAMPLE_RESOURCES), { status: 200 });
+      }
+      if (url.includes("/timetable/versions/42/grid")) {
+        return new Response(JSON.stringify(SAMPLE_GRID), { status: 200 });
+      }
+      return new Response(JSON.stringify(CLEAN_VERSION), { status: 200 });
+    });
 
     renderViewer("42");
 
-    expect(await screen.findByText("3:50-4:30")).toBeInTheDocument();
-    expect(screen.getByText("Lunch Break")).toBeInTheDocument();
-    expect(screen.getByText("CS-3A-LEC1")).toBeInTheDocument();
+    expect(await screen.findByText("Database Systems")).toBeInTheDocument();
+    expect(screen.getByText("Dr. Abebe")).toBeInTheDocument();
+    expect(screen.getByText("3:50-4:30")).toBeInTheDocument();
+    expect(screen.getByText(/6:30-7:30 — Lunch break/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^publish$/i })).toBeEnabled();
     expect(screen.getByRole("button", { name: /export pdf/i })).toBeEnabled();
     expect(screen.getByRole("button", { name: /export excel/i })).toBeEnabled();
@@ -109,6 +188,12 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
   it("shows violated rule kind on rejected manual move and keeps stored grid unchanged", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
+      if (url.endsWith("/timetable/versions/42/resources")) {
+        return new Response(JSON.stringify(SAMPLE_RESOURCES), { status: 200 });
+      }
+      if (url.includes("/timetable/versions/42/grid")) {
+        return new Response(JSON.stringify(SAMPLE_GRID), { status: 200 });
+      }
       if (url.endsWith("/timetable/versions/42")) {
         return new Response(JSON.stringify(CLEAN_VERSION), { status: 200 });
       }
@@ -130,7 +215,7 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
     const user = userEvent.setup();
     renderViewer("42");
 
-    await screen.findByText("CS-3A-LEC1");
+    await screen.findByText("Database Systems");
     await user.selectOptions(screen.getByLabelText(/target day/i), "2");
     await user.selectOptions(screen.getByLabelText(/target start period/i), "P3");
     await user.click(screen.getByRole("button", { name: /apply move/i }));
@@ -138,14 +223,21 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
     const errBanner = await screen.findByTestId("adjust-error-banner");
     expect(errBanner).toHaveTextContent("room_clash");
     expect(errBanner).toHaveTextContent("stored timetable unchanged");
-    // Original session remains in grid
-    expect(screen.getByText("CS-3A-LEC1")).toBeInTheDocument();
+    expect(screen.getByText("Database Systems")).toBeInTheDocument();
   });
 
   it("applies a valid manual move and refreshes the grid", async () => {
     let moved = false;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
+      if (url.endsWith("/timetable/versions/42/resources")) {
+        return new Response(JSON.stringify(SAMPLE_RESOURCES), { status: 200 });
+      }
+      if (url.includes("/timetable/versions/42/grid")) {
+        return new Response(JSON.stringify({ ...SAMPLE_GRID, manually_edited: moved }), {
+          status: 200,
+        });
+      }
       if (url.endsWith("/timetable/versions/42")) {
         const placements = moved
           ? [
@@ -171,7 +263,7 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
     const user = userEvent.setup();
     renderViewer("42");
 
-    await screen.findByText("CS-3A-LEC1");
+    await screen.findByText("Database Systems");
     await user.selectOptions(screen.getByLabelText(/target day/i), "3");
     await user.selectOptions(screen.getByLabelText(/target start period/i), "P6");
     await user.click(screen.getByRole("button", { name: /apply move/i }));

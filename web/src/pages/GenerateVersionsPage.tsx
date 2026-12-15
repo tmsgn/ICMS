@@ -1,6 +1,15 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  ArrowRight,
+  GitCompareArrows,
+  Play,
+  RefreshCw,
+  SlidersHorizontal,
+  XCircle,
+} from "lucide-react";
 import {
   api,
   ApiError,
@@ -8,6 +17,7 @@ import {
   JobStatusResponse,
   VersionDetail,
 } from "../api/client";
+import { EmptyState, HelpTip, useDocumentTitle } from "../components/ui";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
 
 function jobBadgeClass(status: JobStatusResponse["status"]): string {
@@ -22,6 +32,14 @@ function jobBadgeClass(status: JobStatusResponse["status"]): string {
     case "failed":
       return "badge-danger";
   }
+}
+
+function qualityLabel(solverStatus: string): string {
+  const s = solverStatus.toUpperCase();
+  if (s === "OPTIMAL") return "Optimal";
+  if (s === "FEASIBLE") return "Feasible";
+  if (s === "INFEASIBLE") return "No valid fit";
+  return solverStatus;
 }
 
 function placementSignature(p: ClassPlacement): string {
@@ -83,6 +101,8 @@ export function computeVersionComparison(a: VersionDetail, b: VersionDetail) {
 }
 
 export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs?: number }) {
+  useDocumentTitle("Generate & Versions");
+
   const queryClient = useQueryClient();
   const [selectedTermId, setSelectedTermId] = useState<number | null>(() => getSavedTermId());
   const [timeLimit, setTimeLimit] = useState("60");
@@ -114,24 +134,6 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
 
   const versionList = versionsQuery.data ?? [];
 
-  const versionDetailQueries = useQueries({
-    queries: versionList.map((v) => ({
-      queryKey: ["timetable", "version", v.id],
-      queryFn: () => api.getVersion(v.id),
-      staleTime: 10_000,
-    })),
-  });
-
-  const detailById = useMemo(() => {
-    const map = new Map<number, VersionDetail>();
-    versionList.forEach((v, idx) => {
-      const data = versionDetailQueries[idx]?.data;
-      if (data) map.set(v.id, data);
-    });
-    return map;
-  }, [versionList, versionDetailQueries]);
-
-  // Default compare selectors when >= 2 versions exist
   useEffect(() => {
     if (versionList.length >= 2) {
       if (!compareAId || !versionList.some((v) => v.id === compareAId)) {
@@ -142,6 +144,21 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
       }
     }
   }, [versionList, compareAId, compareBId]);
+
+  // Only fetch full details for the 2 versions selected in Compare
+  const compareAQuery = useQuery({
+    queryKey: ["timetable", "version", compareAId],
+    queryFn: () => api.getVersion(compareAId!),
+    enabled: Boolean(compareAId && compareBId && compareAId !== compareBId),
+    staleTime: 10_000,
+  });
+
+  const compareBQuery = useQuery({
+    queryKey: ["timetable", "version", compareBId],
+    queryFn: () => api.getVersion(compareBId!),
+    enabled: Boolean(compareAId && compareBId && compareAId !== compareBId),
+    staleTime: 10_000,
+  });
 
   const jobQuery = useQuery({
     queryKey: ["timetable", "job", activeJobId],
@@ -156,7 +173,6 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
     },
   });
 
-  // Refresh version list once a polled job reaches a terminal state
   useEffect(() => {
     const st = jobQuery.data?.status;
     if (st === "done" || st === "failed" || st === "cancelled") {
@@ -209,8 +225,8 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
   const activeJob = jobQuery.data;
   const isJobActive = activeJob?.status === "queued" || activeJob?.status === "running";
 
-  const detailA = compareAId ? detailById.get(compareAId) : undefined;
-  const detailB = compareBId ? detailById.get(compareBId) : undefined;
+  const detailA = compareAQuery.data;
+  const detailB = compareBQuery.data;
   const comparison =
     detailA && detailB && detailA.id !== detailB.id
       ? computeVersionComparison(detailA, detailB)
@@ -218,31 +234,48 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
 
   return (
     <div>
-      <h1 className="page-title">Generate &amp; Versions</h1>
-      <p className="page-subtitle">
-        Run CP-SAT class timetable generation in the background, monitor job status, compare up to
-        10 versions per term, and open any version for review or publishing.
-      </p>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Generate &amp; Versions</h1>
+          <p className="page-subtitle">
+            Generate clash-free class timetables in the background, compare up to 10 saved versions
+            per term, and open any version to review, adjust, export, or publish.
+          </p>
+        </div>
+      </div>
 
-      {/* Term Selector & Generation Controls */}
+      {/* Generation Controls */}
       <section className="card" aria-labelledby="generate-controls-heading">
         <div className="card-header">
-          <h2 id="generate-controls-heading" className="card-title">
-            Class Timetable Solver
-          </h2>
+          <div>
+            <h2 id="generate-controls-heading" className="card-title">
+              Class Timetable Generator
+            </h2>
+            <p className="card-desc">
+              Runs in the background without blocking the dashboard. Use Regenerate to explore an
+              alternative layout with a fresh random seed.
+            </p>
+          </div>
         </div>
 
         {actionError && (
           <div className="alert alert-error" role="alert">
-            {actionError}
+            <AlertCircle size={16} />
+            <div className="alert-body">{actionError}</div>
           </div>
         )}
 
         {terms.length === 0 ? (
-          <p style={{ color: "var(--text-muted)" }}>
-            No terms found.{" "}
-            <Link to="/staff/timetable/terms">Create a term and import a workbook first.</Link>
-          </p>
+          <EmptyState
+            icon={<SlidersHorizontal size={18} />}
+            title="No academic terms yet"
+            description="Create a term and import a timetable workbook before generating schedules."
+            action={
+              <Link to="/staff/timetable/terms" className="btn btn-primary btn-sm">
+                Go to Terms &amp; Imports
+              </Link>
+            }
+          />
         ) : (
           <div className="form-grid">
             <div className="field">
@@ -269,25 +302,37 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
             </div>
 
             <div className="field">
-              <label htmlFor="gen-time-limit">Time Limit (seconds)</label>
+              <label htmlFor="gen-time-limit">
+                Time Limit (seconds)
+                <HelpTip
+                  label="Time Limit"
+                  text="Maximum time the scheduler spends searching for a lower-penalty layout. Larger faculties typically need 20–60 seconds."
+                />
+              </label>
               <input
                 id="gen-time-limit"
                 type="number"
                 min={5}
                 max={600}
-                className="input"
+                className="input mono"
                 value={timeLimit}
                 onChange={(e) => setTimeLimit(e.target.value)}
               />
             </div>
 
             <div className="field">
-              <label htmlFor="gen-seed">Optional Seed (blank = auto)</label>
+              <label htmlFor="gen-seed">
+                Random Seed (optional)
+                <HelpTip
+                  label="Random Seed"
+                  text="Leave blank to pick a fresh seed automatically, or enter a number to reproduce a previous layout."
+                />
+              </label>
               <input
                 id="gen-seed"
                 type="number"
-                className="input"
-                placeholder="Auto seed"
+                className="input mono"
+                placeholder="Auto"
                 value={seedInput}
                 onChange={(e) => setSeedInput(e.target.value)}
               />
@@ -305,6 +350,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                 }
                 onClick={() => generateMutation.mutate()}
               >
+                <Play size={14} />
                 Generate
               </button>
               <button
@@ -318,37 +364,38 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                 }
                 onClick={() => regenerateMutation.mutate()}
               >
-                Regenerate (Fresh Seed)
+                <RefreshCw size={14} />
+                Regenerate
               </button>
             </div>
           </div>
         )}
 
-        {/* Active Job Polling Banner */}
+        {/* Active Job Status */}
         {activeJobId && (
           <div
             style={{
               marginTop: 16,
               padding: 14,
-              borderRadius: 6,
-              border: "1px solid var(--border)",
-              background: "var(--surface-alt)",
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border-strong)",
+              background: "var(--bg-canvas)",
             }}
             data-testid="job-status-panel"
           >
             <div className="row" style={{ justifyContent: "space-between" }}>
               <div className="row">
-                <strong>Job #{activeJobId}</strong>
+                <strong className="mono">Job #{activeJobId}</strong>
                 {activeJob ? (
                   <span className={`badge ${jobBadgeClass(activeJob.status)}`}>
                     {activeJob.status}
                   </span>
                 ) : (
-                  <span className="badge badge-neutral">loading</span>
+                  <span className="badge badge-neutral">starting</span>
                 )}
                 {activeJob?.seed !== null && activeJob?.seed !== undefined && (
-                  <span style={{ fontSize: "0.84rem", color: "var(--text-muted)" }}>
-                    Seed: {activeJob.seed}
+                  <span className="mono" style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                    Seed {activeJob.seed}
                   </span>
                 )}
               </div>
@@ -361,6 +408,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                     disabled={cancelMutation.isPending}
                     onClick={() => cancelMutation.mutate(activeJobId)}
                   >
+                    <XCircle size={14} />
                     Cancel Job
                   </button>
                 )}
@@ -370,6 +418,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                     className="btn btn-primary btn-sm"
                   >
                     Open Version #{activeJob.version_id}
+                    <ArrowRight size={14} />
                   </Link>
                 )}
               </div>
@@ -377,11 +426,12 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
 
             {activeJob?.error_message && (
               <div className="alert alert-error" style={{ marginTop: 10, marginBottom: 0 }}>
-                {activeJob.error_message}
+                <AlertCircle size={16} />
+                <div className="alert-body">{activeJob.error_message}</div>
               </div>
             )}
             {activeJob?.diagnostics && activeJob.diagnostics.length > 0 && (
-              <ul style={{ margin: "10px 0 0", paddingLeft: 18, fontSize: "0.86rem" }}>
+              <ul style={{ margin: "10px 0 0", paddingLeft: 18, fontSize: "0.84rem" }}>
                 {activeJob.diagnostics.map((d, idx) => (
                   <li key={idx}>{d}</li>
                 ))}
@@ -394,19 +444,25 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
       {/* Versions List */}
       <section className="card" aria-labelledby="versions-list-heading">
         <div className="card-header">
-          <h2 id="versions-list-heading" className="card-title">
-            Timetable Versions ({versionList.length} / 10 max)
-          </h2>
+          <div>
+            <h2 id="versions-list-heading" className="card-title">
+              Saved Versions ({versionList.length} / 10 max)
+            </h2>
+            <p className="card-desc">
+              Published versions are always protected when the 10-version cap trims older drafts.
+            </p>
+          </div>
         </div>
 
         {versionsQuery.isLoading && (
           <p style={{ color: "var(--text-muted)" }}>Loading versions...</p>
         )}
         {!versionsQuery.isLoading && versionList.length === 0 && (
-          <p style={{ color: "var(--text-muted)" }}>
-            No class timetable versions generated for this term yet. Click{" "}
-            <strong>Generate</strong> above to run the solver.
-          </p>
+          <EmptyState
+            icon={<SlidersHorizontal size={18} />}
+            title="No timetable versions yet"
+            description="Click Generate above to create your first class schedule for this term."
+          />
         )}
 
         {versionList.length > 0 && (
@@ -416,27 +472,56 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                 <tr>
                   <th>Version</th>
                   <th>Status</th>
-                  <th>Seed</th>
-                  <th>Solver Status</th>
-                  <th>Objective</th>
-                  <th>Violations</th>
-                  <th>Key Metrics</th>
+                  <th>
+                    Schedule Quality
+                    <HelpTip
+                      label="Schedule Quality"
+                      text="Optimal means the best possible score was proven; Feasible means a valid zero-clash schedule was found within the time limit."
+                    />
+                  </th>
+                  <th className="num">
+                    Penalty Score
+                    <HelpTip
+                      label="Penalty Score"
+                      text="Lower is better. Reflects soft preferences such as fewer idle periods and fewer room changes."
+                    />
+                  </th>
+                  <th>Rule Checks</th>
+                  <th className="num">
+                    Idle Periods
+                    <HelpTip
+                      label="Idle Periods"
+                      text="Total empty teaching periods between classes for a student group on the same day."
+                    />
+                  </th>
+                  <th className="num">
+                    Days &gt;8 Periods
+                    <HelpTip
+                      label="Days over 8 periods"
+                      text="Number of student group days with more than 8 teaching periods."
+                    />
+                  </th>
+                  <th className="num">
+                    Room Changes
+                    <HelpTip
+                      label="Room Changes"
+                      text="Number of sections assigned to more than one lecture room during the week."
+                    />
+                  </th>
+                  <th className="num">Seed</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {versionList.map((v) => {
-                  const detail = detailById.get(v.id);
-                  const violationsCount = detail ? detail.violations.length : null;
+                  const vCount = v.violations_count ?? 0;
+                  const m = v.metrics ?? {};
                   return (
                     <tr key={v.id}>
                       <td>
                         <strong>v{v.version_number}</strong>
                         {v.manually_edited && (
-                          <span
-                            className="badge badge-warning"
-                            style={{ marginLeft: 6 }}
-                          >
+                          <span className="badge badge-warning" style={{ marginLeft: 6 }}>
                             edited
                           </span>
                         )}
@@ -447,38 +532,38 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                             v.status === "published" ? "badge-success" : "badge-neutral"
                           }`}
                         >
+                          {v.status === "published" && <span className="status-dot" />}
                           {v.status}
                         </span>
                       </td>
-                      <td>{v.seed ?? "—"}</td>
-                      <td>{v.solver_status}</td>
-                      <td>{v.objective_value !== null ? v.objective_value : "—"}</td>
-                      <td>
-                        {violationsCount === null ? (
-                          <span style={{ color: "var(--text-muted)" }}>…</span>
-                        ) : (
-                          <span
-                            className={`badge ${
-                              violationsCount === 0 ? "badge-success" : "badge-danger"
-                            }`}
-                          >
-                            {violationsCount} violations
-                          </span>
-                        )}
+                      <td>{qualityLabel(v.solver_status)}</td>
+                      <td className="num mono">
+                        {v.objective_value !== null ? v.objective_value : "—"}
                       </td>
-                      <td style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
-                        {detail ? (
-                          <>
-                            Gaps: <strong>{detail.metrics.total_gaps ?? 0}</strong> · Long days:{" "}
-                            <strong>{detail.metrics.group_days_over_8_periods ?? 0}</strong> ·
-                            Multi-room:{" "}
-                            <strong>
-                              {detail.metrics.sections_using_more_than_one_room ?? 0}
-                            </strong>
-                          </>
-                        ) : (
-                          "Loading metrics…"
-                        )}
+                      <td>
+                        <span
+                          className={`badge ${
+                            vCount === 0 ? "badge-success" : "badge-danger"
+                          }`}
+                        >
+                          {vCount} {vCount === 1 ? "violation" : "violations"}
+                        </span>
+                      </td>
+                      <td className="num mono">
+                        {m.total_gaps !== undefined ? m.total_gaps : "—"}
+                      </td>
+                      <td className="num mono">
+                        {m.group_days_over_8_periods !== undefined
+                          ? m.group_days_over_8_periods
+                          : "—"}
+                      </td>
+                      <td className="num mono">
+                        {m.sections_using_more_than_one_room !== undefined
+                          ? m.sections_using_more_than_one_room
+                          : "—"}
+                      </td>
+                      <td className="num mono" style={{ color: "var(--text-muted)" }}>
+                        {v.seed ?? "—"}
                       </td>
                       <td>
                         <Link
@@ -501,9 +586,12 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
       {versionList.length >= 2 && (
         <section className="card" aria-labelledby="compare-versions-heading">
           <div className="card-header">
-            <h2 id="compare-versions-heading" className="card-title">
-              Compare Two Versions
-            </h2>
+            <div className="row" style={{ gap: 8 }}>
+              <GitCompareArrows size={18} />
+              <h2 id="compare-versions-heading" className="card-title">
+                Compare Two Versions
+              </h2>
+            </div>
           </div>
 
           <div className="form-grid" style={{ marginBottom: 14 }}>
@@ -540,8 +628,8 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
           </div>
 
           {compareAId === compareBId && (
-            <p style={{ color: "var(--text-muted)" }}>
-              Select two different versions to compare placements and metrics.
+            <p style={{ color: "var(--text-muted)", margin: 0 }}>
+              Select two different versions to compare changed sessions and quality metrics.
             </p>
           )}
 
@@ -556,21 +644,21 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   </div>
                 </div>
                 <div className="stat-box">
-                  <div className="stat-label">Long Days (&gt;8 periods)</div>
+                  <div className="stat-label">Days &gt;8 Periods</div>
                   <div className="stat-value">
                     v{detailA.version_number}: {comparison.longDaysA} vs v{detailB.version_number}:{" "}
                     {comparison.longDaysB}
                   </div>
                 </div>
                 <div className="stat-box">
-                  <div className="stat-label">Multi-Room Sections</div>
+                  <div className="stat-label">Room Changes</div>
                   <div className="stat-value">
                     v{detailA.version_number}: {comparison.multiRoomA} vs v{detailB.version_number}:{" "}
                     {comparison.multiRoomB}
                   </div>
                 </div>
                 <div className="stat-box">
-                  <div className="stat-label">Total Gaps</div>
+                  <div className="stat-label">Idle Periods</div>
                   <div className="stat-value">
                     v{detailA.version_number}: {comparison.gapsA} vs v{detailB.version_number}:{" "}
                     {comparison.gapsB}
@@ -579,7 +667,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
               </div>
 
               {comparison.roomRows.length > 0 && (
-                <div className="table-wrap">
+                <div className="table-wrap" style={{ maxHeight: 320 }}>
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -594,10 +682,10 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                           <td>
                             <strong>{row.section}</strong>
                           </td>
-                          <td>
+                          <td className="mono">
                             {row.roomsA} ({row.countA})
                           </td>
-                          <td>
+                          <td className="mono">
                             {row.roomsB} ({row.countB})
                           </td>
                         </tr>
