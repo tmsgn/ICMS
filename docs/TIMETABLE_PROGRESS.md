@@ -1,6 +1,6 @@
 # Timetable Module Progress
 
-Branch: `main` (`feat/timetable-database` merged into `main` directly via terminal on 2026-12-15 by owner authorization (GitHub web was down).)
+Branch: `feat/web-timetable` (branched from `main`; `feat/timetable-database` merged into `main` directly via terminal on 2026-12-15 by owner authorization (GitHub web was down).)
 Last updated: 2026-12-15
 
 ## Completed Tasks
@@ -49,5 +49,12 @@ Last updated: 2026-12-15
 - `TODO(rule)`: Confirm real lab room inventory and projector availability (`docs/rules/timetable.md`).
 - `TODO(rule)`: Confirm whether public read-only timetable (T9) is section-only or also allows teacher view (default: section-only).
 
+## Web Dashboard (`feat/web-timetable`)
+- [x] **W1**: React + Vite + TypeScript shell, `openapi-typescript` generated schema (`web/src/api/schema.d.ts`) from `/openapi.json`, typed API client (`VITE_API_URL`, memory + `sessionStorage` JWT, 401 redirect), light/dark CSS theme, role-aware sidebar with Dormitory & Cafeteria placeholders, Login/401/403 pages, protected routes (`npm test`: 5 passed, `npm run build`: green).
+- [ ] **W2**: Terms and workbook import preview/confirm.
+- [ ] **W3**: Generation polling, version list, and version comparison.
+- [ ] **W4**: BDU grid viewer, violation panel, manual move/swap, publish/unpublish, PDF/Excel export.
+- [ ] **W5**: Exam mode, public `/timetable` page, `web/README.md`, Playwright E2E smoke test & screenshots.
+
 ## Exact Next Step
-Resume at **T3**: create `backend/app/modules/timetable/models.py` (following the amended `0002-timetable-port-plan.md`), generate the timetable Alembic migration, implement `backend/app/modules/timetable/repository.py`, and add round-trip / 10-version-cap / single-published tests in `backend/tests/timetable/test_repository.py`.
+Build **W2**: Terms list/create, blank template download, Excel preview/confirm/cancel, and import history.
