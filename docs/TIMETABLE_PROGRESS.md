@@ -6,6 +6,7 @@ Last updated: 2026-12-15
 ## Completed Tasks
 - [x] **T1**: Studied the prototype (`C:\Users\hp\Desktop\TimetableApp`) end to end and wrote `docs/decisions/0002-timetable-port-plan.md` (amended: term-wide versions/jobs per `(term_id, schedule_type)`, public view filtered by `section.department_id`, `tt_exam_sections` + `tt_exam_invigilator_links` join tables, optional unique `tt_teachers.staff_id`, removed deprecated `regen_*` keys from model, startup recovery for `running` jobs, and full prototype-to-ported engine test audit table).
 - [x] **T2**: Ported the pure-Python engine (`backend/app/modules/timetable/engine/`: `keys.py`, `models.py`, `rules.py`, `solver.py`, `validator.py`, `seeding.py`, `labels.py`, `versions.py`) with zero FastAPI/SQLAlchemy/database/openpyxl imports. Copied and anonymised `sample_input_real.xlsx` (136 instructors anonymised to `Instructor 001`..`Instructor 136`) into `docs/sample_data/sample_input_real.xlsx`. Ported all pure-engine tests and real-data benchmark into `backend/tests/timetable/engine/` (0 pure-engine coverage lost).
+- [x] **T6a**: Added pure manual adjust helpers (`backend/app/modules/timetable/engine/adjust.py`: `AdjustResult`, `move_session`, `swap_sessions`, `can_export`) and unit tests in `backend/tests/timetable/engine/test_manual_adjust.py` (8 tests).
 
 ## Blocked / Pending Tasks
 - [ ] **T3**: Database models, Alembic migration, and `repository.py` — **STOPPED HERE: waiting on `backend/app/core/` (DB `Base`, session factory/dependency, Alembic `env.py`)**.
@@ -17,7 +18,7 @@ Last updated: 2026-12-15
 - [ ] **T9**: Public read-only timetable.
 
 ## Tests Passing
-- **72 passed in 39.32s** (0 failed, 0 skipped, 0 deselected) via `python -m pytest -q` from `backend/` (using `C:\Users\hp\Desktop\TimetableApp\.venv\Scripts\python.exe`, Python 3.13.13, OR-Tools 9.15.6755):
+- **80 passed in 50.40s** (0 failed, 0 skipped, 0 deselected) via `python -m pytest -q` from `backend/` (using `C:\Users\hp\Desktop\TimetableApp\.venv\Scripts\python.exe`, Python 3.13.13, OR-Tools 9.15.6755):
   - `tests/timetable/engine/test_solver_validator.py` (21 tests)
   - `tests/timetable/engine/test_band_mode.py` (7 tests)
   - `tests/timetable/engine/test_consecutive_bands.py` (3 tests)
@@ -26,6 +27,7 @@ Last updated: 2026-12-15
   - `tests/timetable/engine/test_pairs_and_home_room.py` (17 tests)
   - `tests/timetable/engine/test_versions_and_seeding.py` (9 tests)
   - `tests/timetable/engine/test_real_sample_solve.py` (3 tests: 386 sessions / 30 sections / 136 teachers / 39 rooms, 0 violations, deliberately broken real timetable caught by validator)
+  - `tests/timetable/engine/test_manual_adjust.py` (8 tests: valid move, invalid move naming rule kinds, room rule, move-and-revalidate consistency, immutable undo/reset, valid/invalid swap, `can_export` gate)
 
 ## What Was NOT Tested
 - Database models, Alembic migrations, repository round-trip, max-10 DB cap per `(term_id, schedule_type)`, single-published DB constraint (T3 — blocked on `core`).

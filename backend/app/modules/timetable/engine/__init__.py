@@ -3,6 +3,7 @@
 No FastAPI, SQLAlchemy, or database imports belong in this package.
 """
 
+from .adjust import AdjustResult, can_export, move_session, swap_sessions
 from .keys import normalize_key
 from .labels import version_detail, version_display
 from .models import (
@@ -61,6 +62,7 @@ from .versions import (
 )
 
 __all__ = [
+    "AdjustResult",
     "Course",
     "DAY_NAMES",
     "ImportData",
@@ -85,6 +87,7 @@ __all__ = [
     "band_aligned",
     "band_starts",
     "bands",
+    "can_export",
     "changed_percent",
     "count_changed_placements",
     "day_name",
@@ -99,6 +102,7 @@ __all__ = [
     "lab_half_day_blocks",
     "lab_half_day_metrics",
     "lab_mix_details",
+    "move_session",
     "next_cli_seed",
     "normalize_key",
     "occupied_group_keys",
@@ -109,6 +113,7 @@ __all__ = [
     "section_lab_block_counts",
     "select_version_to_drop",
     "solve",
+    "swap_sessions",
     "teacher_allows",
     "total_gaps",
     "total_half_days",
