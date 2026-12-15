@@ -10,6 +10,7 @@ from sqlalchemy import engine_from_config, pool
 from app.core.config import settings
 from app.core.db import Base
 import app.core.models  # noqa: F401 — register all core ORM models on Base.metadata
+import app.modules.timetable.models  # noqa: F401 — register timetable ORM models
 
 config = context.config
 

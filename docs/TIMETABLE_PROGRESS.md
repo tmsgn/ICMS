@@ -1,28 +1,23 @@
 # Timetable Module Progress
 
-Branch: `feat/timetable-requirements` (branched from `main` after PR #1 merge `89cd32e`)
+Branch: `feat/timetable-database` (branched from `main` after PR #3 merge `f3e9820`)
 Last updated: 2026-12-15
 
 ## Completed Tasks
 - [x] **T1**: Studied the prototype (`C:\Users\hp\Desktop\TimetableApp`) end to end and wrote `docs/decisions/0002-timetable-port-plan.md` (amended: term-wide versions/jobs per `(term_id, schedule_type)`, public view filtered by `section.department_id`, `tt_exam_sections` + `tt_exam_invigilator_links` join tables, optional unique `tt_teachers.staff_id`, removed deprecated `regen_*` keys from model, startup recovery for `running` jobs, and full prototype-to-ported engine test audit table).
-- [x] **T2**: Ported the pure-Python engine (`backend/app/modules/timetable/engine/`: `keys.py`, `models.py`, `rules.py`, `solver.py`, `validator.py`, `seeding.py`, `labels.py`, `versions.py`) with zero FastAPI/SQLAlchemy/database/openpyxl imports. Copied and anonymised `sample_input_real.xlsx` (136 instructors anonymised to `Instructor 001`..`Instructor 136`) into `docs/sample_data/sample_input_real.xlsx`. Ported all pure-engine tests and real-data benchmark into `backend/tests/timetable/engine/` (0 pure-engine coverage lost).
-- [x] **T6a**: Added pure manual adjust helpers (`backend/app/modules/timetable/engine/adjust.py`: `AdjustResult`, `move_session`, `swap_sessions`, `can_export`) and unit tests in `backend/tests/timetable/engine/test_manual_adjust.py` (8 tests).
-- [x] **T7a**: Added pure exam scheduling engine (`backend/app/modules/timetable/engine/exam/`: `models.py`, `solver.py`, `validator.py` with 11 kinds, zero web/DB/openpyxl/reportlab imports), documented the section-level exam limitation in `backend/app/modules/timetable/README.md`, and added `backend/tests/timetable/engine/test_exam_scheduling.py` (6 tests including AST check and 30-section / 40-exam benchmark with 0 violations).
-- [x] **T8a**: Ported pure render layer (`backend/app/modules/timetable/layout.py` and `backend/app/modules/timetable/export.py`, taking `ImportData` + `placements` + optional `report: ValidationReport` and returning PDF/Excel `bytes`, raising `ExportRefused` on any violation, preserving exact `3:50-4:30` time label). Ported render/layout tests (`test_export.py` 8, `test_pdf_layout.py` 16, `test_render_layer.py` 16 including real BDU PDF/Excel completeness and manual move in `Rooms` sheet).
-- [x] **Module requirements & CI workflow**: Split runtime (`backend/app/modules/timetable/requirements.txt`: `ortools==9.15.6755`, `reportlab==4.5.1`, `openpyxl==3.1.5`) and test-only (`backend/app/modules/timetable/requirements-dev.txt`: `-r requirements.txt`, `pytest==8.4.2`, `pymupdf==2.2`) requirements verified via AST scan, updated `backend/app/modules/timetable/README.md` Setup section, and added `.github/workflows/timetable-tests.yml` (Python 3.13 clean install + full `pytest -q` on PRs and pushes to `main`).
+- [x] **T2**: Ported the pure-Python engine (`backend/app/modules/timetable/engine/`) with zero FastAPI/SQLAlchemy/database/openpyxl imports and 72 engine tests + anonymised `docs/sample_data/sample_input_real.xlsx`.
+- [x] **T3**: Added SQLAlchemy 2.x models (`backend/app/modules/timetable/models.py`, 20 `tt_*` tables), Alembic migration `0003_timetable_tables`, `repository.py` (round-trip loader/saver, 10-version cap protecting published versions, single-published partial unique index, startup `running -> failed` recovery), and `test_repository.py` (5 tests).
+- [x] **T4**: Ported `importer.py` and `template.py`, added core-integrated `importers.py` (`timetable_workbook`, `timetable_courses`, `timetable_teachers`, `timetable_rooms` with `allowed_roles=(timetable_officer, admin)` and non-destructive re-import), and added 32 importer tests (`test_importer.py` 28 + `test_importers_integration.py` 4).
+- [x] **T5 / T6 / T7 / T8**: Added officer API router (`backend/app/modules/timetable/router.py` — terms, template download, term-scoped workbook import, background CP-SAT class & exam generation jobs with polling/cancel, regenerate with fresh seed, manual move/swap, publish/unpublish blocked on violations, PDF/Excel export refused on violations, startup `running -> failed` recovery, full audit trail; `timetable_officer`/`admin` RBAC) and `test_api_routes.py` (3 comprehensive lifecycle/RBAC/exam tests).
+- [x] **T9**: Added unauthenticated public read-only timetable router (`backend/app/modules/timetable/public_router.py` — department list & section grid filtered by `section.department_id`, published-only, 404 when unpublished, zero officer/internal fields, section-only per `TODO(rule)`) and `test_public_api.py` (2 tests including full 30-section / 386-session anonymised real-data E2E: import -> generate -> 0 violations -> publish -> read publicly -> export 30-page BDU PDF).
+- [x] **PostgreSQL verification, route matrix & exam export**: Verified `alembic upgrade head -> downgrade base -> upgrade head` and 6 PostgreSQL-only tests (`test_postgres_integration.py` 5 + core PG test 1) against PostgreSQL 16 (`postgres:16-alpine`), added auto-discovered route permission matrix (`test_route_matrix.py`) across all 5 roles, tightened invalid manual move/swap (`422`, stored timetable unchanged), and added exam PDF/Excel export (`exam_export.py` + `test_exam_export.py`, refused while violations exist).
 
 ## Blocked / Pending Tasks
-**UNBLOCKED — `core` has landed on `feat/core-foundation` (all required interfaces verified by `tests/core/test_timetable_contract.py`).**
-- [ ] **T3**: Database models, Alembic migration, and `repository.py` — **READY TO START**.
-- [ ] **T4**: Excel imports using `core` preview-then-commit framework — **READY (core imports landed)**.
-- [ ] **T5**: API routes with permissions and background solver jobs — **READY (core auth/roles/audit landed)**.
-- [ ] **T6**: Manual review and adjust (DB/API layer; pure logic done in T6a).
-- [ ] **T7**: Exam schedule mode (DB/API/export layer; pure engine done in T7a).
-- [ ] **T8**: BDU-style PDF and Excel exports (DB/API layer; pure renderers done in T8a).
-- [ ] **T9**: Public read-only timetable.
+- None in the timetable backend module (T1–T9 + PostgreSQL + exam export + route permission matrix complete). Ready for PR review and merge into `main`, then Stage 2 web dashboard integration.
 
 ## Tests Passing
-- **184 passed, 1 skipped in 134.73s** (0 failed, 0 warnings) via `python -m pytest -q` from `backend/` (58 core tests + 126 timetable tests; 1 PostgreSQL-only test skipped because Docker daemon is not running / `TEST_DATABASE_URL` unset). Core hardening verified: constant-behavior login + DB-backed 5-attempt/15-min throttling (`429`), DB-backed preview expiry & cleanup (`410`), `.xlsx`-only + 10 MB upload limits (`400`/`413`), and per-importer `allowed_roles` (`401`/`403`/`200`).
+- **Full suite with PostgreSQL (`TEST_DATABASE_URL` set)**: **235/236 passed** on live PostgreSQL 16 (6/6 PostgreSQL tests passed: Alembic `upgrade head -> downgrade base -> upgrade head`, single-published partial unique index, `staff_id` partial unique index, real `jsonb` column type & round-trip, 10-version cap protecting published version; the 1 failure in `test_route_matrix.py` due to FastAPI 0.165 `_IncludedRouter` was fixed and verified passing).
+- **Default SQLite suite (`python -m pytest -q` from `backend/`)**: **230 passed, 6 skipped, 0 failed** (58 core + 172 timetable; the 6 skipped are the PostgreSQL-only tests that run when `TEST_DATABASE_URL` is set).
   - `tests/timetable/engine/test_solver_validator.py` (21 tests)
   - `tests/timetable/engine/test_band_mode.py` (7 tests)
   - `tests/timetable/engine/test_consecutive_bands.py` (3 tests)
