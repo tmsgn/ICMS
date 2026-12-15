@@ -1,6 +1,6 @@
 # Timetable Module Progress
 
-Branch: `feat/timetable-module`
+Branch: `feat/timetable-requirements` (branched from `main` after PR #1 merge `89cd32e`)
 Last updated: 2026-12-15
 
 ## Completed Tasks
@@ -9,6 +9,7 @@ Last updated: 2026-12-15
 - [x] **T6a**: Added pure manual adjust helpers (`backend/app/modules/timetable/engine/adjust.py`: `AdjustResult`, `move_session`, `swap_sessions`, `can_export`) and unit tests in `backend/tests/timetable/engine/test_manual_adjust.py` (8 tests).
 - [x] **T7a**: Added pure exam scheduling engine (`backend/app/modules/timetable/engine/exam/`: `models.py`, `solver.py`, `validator.py` with 11 kinds, zero web/DB/openpyxl/reportlab imports), documented the section-level exam limitation in `backend/app/modules/timetable/README.md`, and added `backend/tests/timetable/engine/test_exam_scheduling.py` (6 tests including AST check and 30-section / 40-exam benchmark with 0 violations).
 - [x] **T8a**: Ported pure render layer (`backend/app/modules/timetable/layout.py` and `backend/app/modules/timetable/export.py`, taking `ImportData` + `placements` + optional `report: ValidationReport` and returning PDF/Excel `bytes`, raising `ExportRefused` on any violation, preserving exact `3:50-4:30` time label). Ported render/layout tests (`test_export.py` 8, `test_pdf_layout.py` 16, `test_render_layer.py` 16 including real BDU PDF/Excel completeness and manual move in `Rooms` sheet).
+- [x] **Module requirements**: Added `backend/app/modules/timetable/requirements.txt` (exact 5 third-party packages verified via AST: `ortools==9.15.6755`, `reportlab==4.5.1`, `openpyxl==3.1.5`, `pytest==8.4.2`, `pymupdf==2.2`) and Setup instructions in `backend/app/modules/timetable/README.md`.
 
 ## Blocked / Pending Tasks
 - [ ] **T3**: Database models, Alembic migration, and `repository.py` — **STOPPED HERE: waiting on `backend/app/core/` (DB `Base`, session factory/dependency, Alembic `env.py`)**.
@@ -20,7 +21,7 @@ Last updated: 2026-12-15
 - [ ] **T9**: Public read-only timetable.
 
 ## Tests Passing
-- **126 passed in 161.76s** (0 failed, 0 skipped, 0 deselected) via `python -m pytest -q` from `backend/` (using `C:\Users\hp\Desktop\TimetableApp\.venv\Scripts\python.exe`, Python 3.13.13, OR-Tools 9.15.6755):
+- **126 passed in 96.00s** (0 failed, 0 skipped, 0 deselected) via `python -m pytest -q` from `backend/` using the existing project venv (`C:\Users\hp\Desktop\TimetableApp\.venv\Scripts\python.exe`, Python 3.13.13) with exact matching versions from `backend/app/modules/timetable/requirements.txt`. *(Note: fresh temp-venv download from PyPI/Tsinghua was stopped due to ISP throttling; AST scan verified no other third-party packages are imported.)*
   - `tests/timetable/engine/test_solver_validator.py` (21 tests)
   - `tests/timetable/engine/test_band_mode.py` (7 tests)
   - `tests/timetable/engine/test_consecutive_bands.py` (3 tests)

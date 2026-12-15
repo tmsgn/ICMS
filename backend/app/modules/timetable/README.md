@@ -8,6 +8,27 @@ Class and exam timetable generation, independent validation, manual adjustment, 
 - `engine/exam/` — Pure-Python exam schedule solver (OR-Tools CP-SAT) and 11-kind independent validator. Zero importer, export, web, or database imports.
 - `layout.py` / `export.py` — Pure rendering layer (grid span builder, BDU-style ReportLab PDF and openpyxl Excel exporters). Refuses export whenever the independent validator finds any violation.
 
+## Setup
+
+Create a fresh virtual environment, install only this module's requirements, and run the test suite from `backend/`:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r app/modules/timetable/requirements.txt
+$env:PYTHONPATH = "."
+python -m pytest -q
+```
+
+On macOS/Linux:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r app/modules/timetable/requirements.txt
+PYTHONPATH=. python -m pytest -q
+```
+
 ## Known Limitations
 
 - **Exam scheduling per section (cross-section students not tracked)**: Exams are scheduled at the **section** level (at most one exam per section per day; common courses synchronized across sections). Individual students taking courses from multiple sections (for example, retaking a course or taking an add/drop course with another section) are not individually tracked for same-day exam conflicts.
