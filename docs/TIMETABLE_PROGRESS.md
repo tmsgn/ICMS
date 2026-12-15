@@ -54,7 +54,7 @@ Last updated: 2026-12-15
 - [x] **W2**: Terms list/create, blank `.xlsx` template download, term-scoped workbook upload with preview report (errors, warnings, duplicates, changed values, counts), Confirm/Cancel, and import history (`npm test`: 8 passed, `npm run build`: green).
 - [x] **W3**: Class generation with configurable time limit & optional seed, job polling (`queued`/`running`/`done`/`failed`/`cancelled`) + cancel, version list with seed/status/solver status/objective/violations/metrics, regenerate, and version comparison (`npm test`: 11 passed, `npm run build`: green).
 - [x] **W4**: BDU 10-period grid viewer (exact `3:50-4:30` Ethiopian clock labels & lunch row, Room/Section/Teacher views), violation panel, manual move & swap with 422 rule-kind feedback, publish/unpublish and class/exam PDF & Excel export disabled with reason while violations exist (`npm test`: 15 passed, `npm run build`: green).
-- [ ] **W5**: Exam mode, public `/timetable` page, `web/README.md`, Playwright E2E smoke test & screenshots.
+- [x] **W5**: Exam schedule page (setup, generate, job polling, versions, PDF/Excel export, documented section-level limitation), public no-login `/timetable` page (department + section picker, print-friendly & mobile-friendly BDU grid), and `web/README.md` (`npm test`: 18 passed, `npm run build`: green).
 
 ## Exact Next Step
-Build **W5**: Exam schedule page (setup, generate, poll, versions, PDF/Excel export), public no-login `/timetable` page (departments -> section picker -> print-friendly BDU grid), `web/README.md`, and Playwright E2E smoke test + screenshots.
+Run live interactive browser verification against the seeded local backend + Vite dev server (all user flows, light/dark theme, desktop & phone width, screenshots under `docs/screenshots/`), run Playwright smoke test, and run final backend suite verification.

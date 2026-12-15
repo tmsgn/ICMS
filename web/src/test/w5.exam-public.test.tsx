@@ -1,0 +1,229 @@
+import React from "react";
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AuthProvider } from "../auth/AuthContext";
+import { ExamSchedulePage } from "../pages/ExamSchedulePage";
+import { PublicTimetablePage } from "../pages/PublicTimetablePage";
+import { setToken } from "../api/client";
+
+function wrap(ui: React.ReactElement) {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <AuthProvider>{ui}</AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+
+describe("W5: Public Timetable & Exam Schedule", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    setToken(null);
+    vi.restoreAllMocks();
+  });
+
+  it("public page shows empty state when no timetable is published (404) and never calls officer routes", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ detail: "No published timetable is available." }), {
+        status: 404,
+      })
+    );
+
+    wrap(<PublicTimetablePage />);
+
+    expect(await screen.findByTestId("public-empty-state")).toHaveTextContent(
+      /No Published Timetable Yet/i
+    );
+    for (const call of fetchMock.mock.calls) {
+      expect(String(call[0])).toContain("/public/timetable/");
+    }
+  });
+
+  it("public page lists published departments and renders read-only section grid without login", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/public/timetable/departments")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              code: "CS",
+              name: "Computer Science",
+              sections: [
+                { code: "CS-3A", display_name: "CS Year 3 A", program: "BSc CS", year: 3 },
+                { code: "CS-3B", display_name: "CS Year 3 B", program: "BSc CS", year: 3 },
+              ],
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/public/timetable/departments/CS/sections/CS-3A")) {
+        return new Response(
+          JSON.stringify({
+            term_name: "2019 EC Semester I",
+            department: { code: "CS", name: "Computer Science" },
+            section: { code: "CS-3A", display_name: "CS Year 3 A", program: "BSc CS", year: 3 },
+            days: ["Monday", "Tuesday"],
+            rows: [
+              [
+                { type: "time", label: "3:50-4:30" },
+                { type: "session", rowspan: 1, colspan: 1, lines: ["Algorithms", "Dr. Abebe", "R101"] },
+                { type: "empty" },
+              ],
+              [{ type: "lunch", colspan: 3, label: "Lunch break", time: "6:30-7:30" }],
+            ],
+            published_at: "2026-12-15T12:00:00Z",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/public/timetable/departments/CS/sections/CS-3B")) {
+        return new Response(
+          JSON.stringify({
+            term_name: "2019 EC Semester I",
+            department: { code: "CS", name: "Computer Science" },
+            section: { code: "CS-3B", display_name: "CS Year 3 B", program: "BSc CS", year: 3 },
+            days: ["Monday", "Tuesday"],
+            rows: [
+              [
+                { type: "time", label: "3:50-4:30" },
+                { type: "empty" },
+                { type: "session", rowspan: 1, colspan: 1, lines: ["Operating Systems", "R102"] },
+              ],
+            ],
+            published_at: "2026-12-15T12:00:00Z",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    wrap(<PublicTimetablePage />);
+
+    expect(await screen.findByText("Algorithms")).toBeInTheDocument();
+    expect(screen.getByText("3:50-4:30")).toBeInTheDocument();
+    expect(screen.getByText(/6:30-7:30 — Lunch break/i)).toBeInTheDocument();
+
+    // Switch section
+    await user.selectOptions(screen.getByLabelText(/^Section$/i), "CS-3B");
+    expect(await screen.findByText("Operating Systems")).toBeInTheDocument();
+
+    // Strictly public routes only, no Authorization header
+    for (const [url, init] of fetchMock.mock.calls) {
+      expect(String(url)).toContain("/public/timetable/");
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      expect(headers["Authorization"]).toBeUndefined();
+    }
+  });
+
+  it("exam schedule page lists exam versions and disables export when violations exist", async () => {
+    setToken("officer-token");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(
+          JSON.stringify({ id: 1, username: "tt", role: "timetable_officer" }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([{ id: 1, name: "2019 Sem I", academic_year: "2019", semester: "I", working_days: [1, 2, 3, 4, 5] }]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/1/versions?schedule_type=exam")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 71,
+              term_id: 1,
+              schedule_type: "exam",
+              version_number: 1,
+              status: "draft",
+              seed: 1,
+              solver_status: "OPTIMAL",
+              objective_value: 0,
+              manually_edited: false,
+              published_at: null,
+            },
+            {
+              id: 72,
+              term_id: 1,
+              schedule_type: "exam",
+              version_number: 2,
+              status: "draft",
+              seed: 2,
+              solver_status: "FEASIBLE",
+              objective_value: 5,
+              manually_edited: false,
+              published_at: null,
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/versions/71")) {
+        return new Response(
+          JSON.stringify({
+            id: 71,
+            term_id: 1,
+            schedule_type: "exam",
+            version_number: 1,
+            status: "draft",
+            seed: 1,
+            solver_status: "OPTIMAL",
+            objective_value: 0,
+            manually_edited: false,
+            published_at: null,
+            metrics: {},
+            placements: [{ exam_code: "EX-01", day: "Day 1", slot_code: "AM", room_code: "R101" }],
+            violations: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/versions/72")) {
+        return new Response(
+          JSON.stringify({
+            id: 72,
+            term_id: 1,
+            schedule_type: "exam",
+            version_number: 2,
+            status: "draft",
+            seed: 2,
+            solver_status: "FEASIBLE",
+            objective_value: 5,
+            manually_edited: false,
+            published_at: null,
+            metrics: {},
+            placements: [],
+            violations: [{ kind: "exam_room_clash", message: "Room overlap" }],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    wrap(<ExamSchedulePage pollIntervalMs={30} />);
+
+    expect(await screen.findByText(/Exams are scheduled per section/i)).toBeInTheDocument();
+    expect(await screen.findByText("0 violations")).toBeInTheDocument();
+    expect(await screen.findByText("1 violations")).toBeInTheDocument();
+
+    const pdfButtons = screen.getAllByRole("button", { name: /export pdf/i });
+    expect(pdfButtons[0]).toBeEnabled();
+    expect(pdfButtons[1]).toBeDisabled();
+  });
+});

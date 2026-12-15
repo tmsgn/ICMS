@@ -4,21 +4,15 @@ import { AuthProvider } from "./auth/AuthContext";
 import { AppShell } from "./components/Layout";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { ForbiddenPage, StaffHomePage, UnauthorizedPage } from "./pages/ErrorPages";
+import { ExamSchedulePage } from "./pages/ExamSchedulePage";
 import { GenerateVersionsPage } from "./pages/GenerateVersionsPage";
 import { LoginPage } from "./pages/LoginPage";
+import { PublicTimetablePage } from "./pages/PublicTimetablePage";
 import { TermsImportsPage } from "./pages/TermsImportsPage";
 import { VersionViewerPage } from "./pages/VersionViewerPage";
 import { UserRole } from "./api/client";
 
 const TIMETABLE_ROLES: UserRole[] = ["admin", "timetable_officer"];
-
-function Placeholder({ title }: { title: string }) {
-  return (
-    <div className="card">
-      <h1 className="page-title">{title}</h1>
-    </div>
-  );
-}
 
 export function AppRoutes() {
   return (
@@ -27,7 +21,7 @@ export function AppRoutes() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/401" element={<UnauthorizedPage />} />
       <Route path="/403" element={<ForbiddenPage />} />
-      <Route path="/timetable" element={<Placeholder title="Public Timetable" />} />
+      <Route path="/timetable" element={<PublicTimetablePage />} />
 
       <Route
         path="/staff"
@@ -66,7 +60,7 @@ export function AppRoutes() {
           path="timetable/exams"
           element={
             <ProtectedRoute allowedRoles={TIMETABLE_ROLES}>
-              <Placeholder title="Exam Schedule" />
+              <ExamSchedulePage />
             </ProtectedRoute>
           }
         />

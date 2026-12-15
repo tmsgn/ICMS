@@ -201,9 +201,7 @@ export function BduPublicGrid({ timetable }: { timetable: PublicSectionTimetable
           <tr>
             <th className="bdu-time-col">Time</th>
             {timetable.days.map((day) => (
-              <th key={day} colSpan={2}>
-                {day}
-              </th>
+              <th key={day}>{day}</th>
             ))}
           </tr>
         </thead>
@@ -221,9 +219,12 @@ export function BduPublicGrid({ timetable }: { timetable: PublicSectionTimetable
                     );
                   }
                   if (cell.type === "lunch") {
+                    const text = cell.time
+                      ? `${cell.time} — ${cell.label || "Lunch break"}`
+                      : cell.label || "Lunch break";
                     return (
-                      <td key={cIdx} colSpan={cell.colspan ?? timetable.days.length * 2}>
-                        {cell.label || "Lunch Break"}
+                      <td key={cIdx} colSpan={cell.colspan ?? timetable.days.length + 1}>
+                        {text}
                       </td>
                     );
                   }
@@ -235,14 +236,25 @@ export function BduPublicGrid({ timetable }: { timetable: PublicSectionTimetable
                         colSpan={cell.colspan ?? 1}
                         className="bdu-cell-session"
                       >
-                        {(cell.lines ?? []).map((line, lIdx) => (
-                          <div
-                            key={lIdx}
-                            className={lIdx === 0 ? "bdu-cell-line-bold" : undefined}
-                          >
-                            {line}
-                          </div>
-                        ))}
+                        {(cell.lines ?? []).map((line, lIdx) =>
+                          line === "" ? (
+                            <hr
+                              key={lIdx}
+                              style={{
+                                border: 0,
+                                borderTop: "1px dashed var(--border)",
+                                margin: "4px 0",
+                              }}
+                            />
+                          ) : (
+                            <div
+                              key={lIdx}
+                              className={lIdx === 0 ? "bdu-cell-line-bold" : undefined}
+                            >
+                              {line}
+                            </div>
+                          )
+                        )}
                       </td>
                     );
                   }
