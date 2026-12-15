@@ -54,7 +54,49 @@ Last updated: 2026-12-15
 - [x] **W2**: Terms list/create, blank `.xlsx` template download, term-scoped workbook upload with preview report (errors, warnings, duplicates, changed values, counts), Confirm/Cancel, and import history (`npm test`: 8 passed, `npm run build`: green).
 - [x] **W3**: Class generation with configurable time limit & optional seed, job polling (`queued`/`running`/`done`/`failed`/`cancelled`) + cancel, version list with seed/status/solver status/objective/violations/metrics, regenerate, and version comparison (`npm test`: 11 passed, `npm run build`: green).
 - [x] **W4**: BDU 10-period grid viewer (exact `3:50-4:30` Ethiopian clock labels & lunch row, Room/Section/Teacher views), violation panel, manual move & swap with 422 rule-kind feedback, publish/unpublish and class/exam PDF & Excel export disabled with reason while violations exist (`npm test`: 15 passed, `npm run build`: green).
-- [x] **W5**: Exam schedule page (setup, generate, job polling, versions, PDF/Excel export, documented section-level limitation), public no-login `/timetable` page (department + section picker, print-friendly & mobile-friendly BDU grid), and `web/README.md` (`npm test`: 18 passed, `npm run build`: green).
+- [x] **W5**: Exam schedule page (setup, generate, job polling, versions, PDF/Excel export, documented section-level limitation), public no-login `/timetable` page (department + section picker, print-friendly & mobile-friendly BDU grid), `web/README.md`, and Playwright E2E smoke test `web/e2e/smoke_timetable.py` (`npm test`: 18 passed, `npm run build`: green, Playwright smoke: 1/1 passed).
+
+### Live Browser QA Walkthrough (against seeded SQLite backend + Vite dev server)
+Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://127.0.0.1:8010`, 0 console/page errors):
+1. **Unauthenticated `/timetable` before publish**: Confirmed `"No Published Timetable Yet"` empty state renders cleanly in Light and Dark mode.
+2. **Wrong password login**: Submitted `timetable_officer` / `WrongPassword!` -> red alert `"Invalid username or password."`.
+3. **Wrong-role authorization (`cafeteria_officer`)**: Landed on `/staff/home` without Timetable sidebar items; direct navigation to `/staff/timetable/terms` returned `403 — Access denied`. Logged out cleanly.
+4. **Expired/invalid session**: Verified unauthenticated `/staff/timetable/terms` redirect to `/login` and `/login?expired=1` banner in interactive browser; verified actual invalid JWT in `sessionStorage` -> `401` -> `/login?expired=1` redirect in Playwright E2E (`smoke_timetable.py`).
+5. **Timetable officer login & shell**: Logged in as `timetable_officer`, verified role-aware sidebar + non-clickable Dormitory/Cafeteria `"coming soon"` placeholders in Light & Dark mode.
+6. **Create term**: Created `BDU FC 2019 Sem I` (`2019 EC`, `Semester I`, Mon–Fri) -> selected automatically.
+7. **Template download**: Downloaded `timetable_template.xlsx` (14,499 bytes) cleanly.
+8. **Workbook import preview & confirm**: Uploaded `docs/sample_data/sample_input_real.xlsx` -> Preview Report showed `30` sections, `118` courses, `136` teachers, `39` rooms, `386` offerings, `0` errors, `0` warnings -> Confirmed -> committed banner displayed.
+9. **Generate & Versions**: Generated with 30s time limit -> Job `#1` polled to `done`, version `v1` appeared (`FEASIBLE`, `0 violations`, metrics displayed), and `Compare Two Versions` panel verified with `v1` vs `v2`.
+10. **Viewer (`By Room`, `By Section`, `By Teacher`)**: Verified BDU 10-period grid with `3:50-4:30` and `6:30-7:30 Lunch Break` in Light & Dark mode.
+11. **Manual adjust (invalid + valid)**:
+    - Invalid move (`CS-2B-FPI-LAB` onto occupied Tuesday P1 `APG-1`) rejected with HTTP `422`, naming `room_clash` & `group_clash`, stored timetable unchanged.
+    - Valid move (`CS-2A-I-LEC` Thursday P1 `NDA-2` -> `NDA-3`) succeeded with `0 violations` and `Manually edited` badge.
+12. **Blocked vs enabled Publish & Export**:
+    - On seeded draft `v2` (`2 violations`: `teacher_clash`, `room_clash`), confirmed `Publish`, `Export PDF`, and `Export Excel` are all disabled with `"Publish and Export are disabled while 2 violation(s) exist."`.
+    - On clean `v1` (`0 violations`), confirmed `Export PDF` (`class_timetable_v1.pdf`, 424 KB), `Export Excel` (`class_timetable_v1.xlsx`, 88 KB), and `Publish` all succeeded.
+13. **Public `/timetable` (Desktop Light, Desktop Dark, Phone `375x812`)**: Logged out, opened `/timetable`, saw all 6 departments (`CS`, `CYB`, `IS`, `IT`, `ITE`, `SE`) and section grid reflecting the manually moved `Inclusiveness` lecture in `NDA-3`, with `3:50-4:30` and `6:30-7:30 — Lunch break`. Verified zero page overflow at `375x812` phone width with smooth horizontal scroll on the timetable table.
+
+### Bugs Found in Live Browser QA & Fixed
+1. **Desktop sidebar stacked above content at 150% Windows DPI (`~853px` CSS width)**: Lowered stacking breakpoint in `web/src/styles/theme.css` from `900px` to `720px` (with a compact `210px` sidebar for `721px–1024px`), verified side-by-side layout in browser.
+2. **Dark Mode primary button contrast & light native file input/scrollbars**: Added `color-scheme: light` / `color-scheme: dark` and dedicated `--primary-btn: #2563eb` in dark mode in `web/src/styles/theme.css`, verified crisp contrast in browser.
+3. **Concatenated violated rule badge text (`room_clashgroup_clash`)**: Wrapped violated rule badges in a `display: flex; gap: 6px` container with explicit space separators in `web/src/pages/VersionViewerPage.tsx`, verified in browser.
+4. **Empty room dropdown when a version has 0 placements**: Added explicit empty-state message `"No room placements in this version."` in `web/src/pages/VersionViewerPage.tsx`.
+
+### Screenshots Saved (`docs/screenshots/`)
+- `docs/screenshots/01-login.png`
+- `docs/screenshots/02-import-preview.png`
+- `docs/screenshots/03-version-list.png`
+- `docs/screenshots/04-timetable-grid.png`
+- `docs/screenshots/05-public-page.png`
+- `docs/screenshots/06-public-dark.png`
+- `docs/screenshots/07-public-phone.png`
+- `docs/screenshots/08-violations-blocked.png`
+
+### Backend API Gaps Identified (No Backend Code Changed)
+1. `GET /timetable/versions/{version_id}` returns raw placements (`session_code`, `occurrence`, `day`, `start`, `end`, `room_code`) without teacher names, course names, or offering-to-section links. Adding an officer grid endpoint (e.g. `GET /timetable/versions/{id}/grid?kind=section|teacher|room&key=...`) or enriching placements would enable full per-teacher and exact per-section grids in the officer UI.
+2. No `GET /timetable/terms/{term_id}/import/batches` endpoint for term-scoped workbook import history (`GET /imports/timetable_workbook/batches` only lists generic `timetable_workbook` batches, whereas term imports use `kind="timetable_term_workbook"`).
+3. No `POST /timetable/terms/{term_id}/import/{batch_id}/cancel` endpoint for server-side cancellation of a term-scoped preview batch (currently cancelled client-side; expired previews clean up server-side after TTL).
+4. `GET /timetable/terms/{term_id}/versions` omits `violations_count` and summary `metrics`, requiring the UI to fetch `GET /timetable/versions/{id}` per version for list badges and metrics.
 
 ## Exact Next Step
-Run live interactive browser verification against the seeded local backend + Vite dev server (all user flows, light/dark theme, desktop & phone width, screenshots under `docs/screenshots/`), run Playwright smoke test, and run final backend suite verification.
+Review and merge PR for `feat/web-timetable` into `main` (`https://github.com/tmsgn/ICMS/pull/new/feat/web-timetable`).

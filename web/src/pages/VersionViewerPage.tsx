@@ -482,27 +482,35 @@ export function VersionViewerPage() {
 
             {viewMode === "room" && (
               <div className="stack">
-                <div className="field" style={{ maxWidth: 280 }}>
-                  <label htmlFor="room-picker">Select Room ({rooms.length})</label>
-                  <select
-                    id="room-picker"
-                    className="select"
-                    value={selectedRoom}
-                    onChange={(e) => setSelectedRoom(e.target.value)}
-                  >
-                    {rooms.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <BduPlacementGrid
-                  placements={filteredRoomPlacements}
-                  selectedKey={selectedPlacementKey}
-                  onSelectPlacement={handleSelectPlacement}
-                  title={`Room ${selectedRoom} — Click any session to load it into Manual Adjust`}
-                />
+                {rooms.length === 0 ? (
+                  <p style={{ color: "var(--text-muted)", margin: 0 }}>
+                    No room placements in this version.
+                  </p>
+                ) : (
+                  <>
+                    <div className="field" style={{ maxWidth: 280 }}>
+                      <label htmlFor="room-picker">Select Room ({rooms.length})</label>
+                      <select
+                        id="room-picker"
+                        className="select"
+                        value={selectedRoom}
+                        onChange={(e) => setSelectedRoom(e.target.value)}
+                      >
+                        {rooms.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <BduPlacementGrid
+                      placements={filteredRoomPlacements}
+                      selectedKey={selectedPlacementKey}
+                      onSelectPlacement={handleSelectPlacement}
+                      title={`Room ${selectedRoom} — Click any session to load it into Manual Adjust`}
+                    />
+                  </>
+                )}
               </div>
             )}
 
@@ -650,16 +658,21 @@ export function VersionViewerPage() {
               <div className="alert alert-error" role="alert" data-testid="adjust-error-banner">
                 <strong>{adjustError.message}</strong>
                 {adjustError.kinds.length > 0 && (
-                  <div style={{ marginTop: 6 }}>
-                    Violated rule(s):{" "}
-                    {adjustError.kinds.map((k) => (
-                      <span
-                        key={k}
-                        className="badge badge-danger"
-                        style={{ marginRight: 6 }}
-                      >
-                        {k}
-                      </span>
+                  <div
+                    style={{
+                      marginTop: 6,
+                      display: "flex",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      gap: 6,
+                    }}
+                  >
+                    <span>Violated rule(s):</span>
+                    {adjustError.kinds.map((k, idx) => (
+                      <React.Fragment key={k}>
+                        <span className="badge badge-danger">{k}</span>
+                        {idx < adjustError.kinds.length - 1 ? " " : ""}
+                      </React.Fragment>
                     ))}
                   </div>
                 )}

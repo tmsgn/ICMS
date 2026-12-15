@@ -30,6 +30,10 @@ npm install
 - **Run component tests**: `npm test`
 - **Production build & type-check**: `npm run build`
 - **Preview production build**: `npm run preview`
+- **End-to-end Playwright smoke test** (requires backend Python venv with `playwright` installed):
+  ```bash
+  python web/e2e/smoke_timetable.py
+  ```
 - **Regenerate OpenAPI types** (after updating `web/openapi.json` from the running backend's `/openapi.json`):
   ```bash
   npm run gen:api
