@@ -141,6 +141,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/timetable/terms/{term_id}/import/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Term Import Batches
+         * @description List per-term workbook import batches (preview, committed, cancelled, expired).
+         */
+        get: operations["list_term_import_batches_timetable_terms__term_id__import_batches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/timetable/terms/{term_id}/import/preview": {
         parameters: {
             query?: never;
@@ -169,6 +189,26 @@ export interface paths {
         put?: never;
         /** Confirm Term Workbook */
         post: operations["confirm_term_workbook_timetable_terms__term_id__import__batch_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/import/{batch_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Term Workbook
+         * @description Cancel a pending term-scoped workbook import preview server-side.
+         */
+        post: operations["cancel_term_workbook_timetable_terms__term_id__import__batch_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -269,6 +309,46 @@ export interface paths {
         };
         /** Get Version */
         get: operations["get_version_timetable_versions__version_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/versions/{version_id}/resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Version Resources
+         * @description List available section, teacher, and room keys for officer grid dropdowns.
+         */
+        get: operations["get_version_resources_timetable_versions__version_id__resources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/versions/{version_id}/grid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Version Grid
+         * @description Return an officer BDU grid (same days/rows model as public grid) plus structured cells.
+         */
+        get: operations["get_version_grid_timetable_versions__version_id__grid_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -959,6 +1039,39 @@ export interface operations {
             };
         };
     };
+    list_term_import_batches_timetable_terms__term_id__import_batches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     preview_term_workbook_timetable_terms__term_id__import_preview_post: {
         parameters: {
             query?: never;
@@ -1001,6 +1114,40 @@ export interface operations {
             query?: {
                 allow_delete?: boolean;
             };
+            header?: never;
+            path: {
+                term_id: number;
+                batch_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_term_workbook_timetable_terms__term_id__import__batch_id__cancel_post: {
+        parameters: {
+            query?: never;
             header?: never;
             path: {
                 term_id: number;
@@ -1210,6 +1357,75 @@ export interface operations {
     get_version_timetable_versions__version_id__get: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_version_resources_timetable_versions__version_id__resources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_version_grid_timetable_versions__version_id__grid_get: {
+        parameters: {
+            query?: {
+                kind?: string;
+                key?: string;
+            };
             header?: never;
             path: {
                 version_id: number;

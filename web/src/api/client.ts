@@ -215,6 +215,18 @@ export interface JobStatusResponse {
   finished_at: string | null;
 }
 
+export interface VersionSummaryMetrics {
+  group_days_over_8_periods?: number;
+  days_starting_after_first_band?: number;
+  group_days_with_L_5?: number;
+  total_gaps?: number;
+  total_leading_empty_periods?: number;
+  group_days_with_2plus_afternoon_nonlab?: number;
+  group_days_with_exactly_1_afternoon_nonlab?: number;
+  sections_using_more_than_one_room?: number;
+  section_half_days_with_multiple_lab_blocks?: number;
+}
+
 export interface VersionSummary {
   id: number;
   term_id: number;
@@ -226,6 +238,85 @@ export interface VersionSummary {
   objective_value: number | null;
   manually_edited: boolean;
   published_at: string | null;
+  violations_count?: number;
+  metrics?: VersionSummaryMetrics;
+}
+
+export interface VersionResourcesResponse {
+  version_id: number;
+  term_id: number;
+  sections: Array<{
+    key: string;
+    code: string;
+    display_name: string;
+    department: string;
+    program: string;
+    year: number;
+  }>;
+  teachers: Array<{
+    key: string;
+    name: string;
+    title: string;
+  }>;
+  rooms: Array<{
+    key: string;
+    code: string;
+    display_name: string;
+    building: string;
+    room_type: string;
+    capacity: number;
+  }>;
+}
+
+export interface OfficerGridEntry {
+  session_code: string;
+  occurrence: number;
+  day: number;
+  day_name: string;
+  start: number;
+  end: number;
+  start_block: string | null;
+  end_block: string | null;
+  start_label: string;
+  end_label: string;
+  rowspan: number;
+  course_code: string;
+  course_name: string;
+  session_type: string;
+  group: string | null;
+  teachers: string[];
+  sections: string[];
+  section_codes: string[];
+  room: string;
+  room_display: string;
+  lines: string[];
+  manually_edited: boolean;
+}
+
+export interface OfficerGridCell {
+  type: "time" | "empty" | "lunch" | "session";
+  code?: string;
+  label?: string;
+  time?: string;
+  rowspan?: number;
+  colspan?: number;
+  lines?: string[];
+  entries?: OfficerGridEntry[];
+}
+
+export interface OfficerGridResponse {
+  version_id: number;
+  term_id: number;
+  term_name: string;
+  version_number: number;
+  status: "draft" | "published";
+  manually_edited: boolean;
+  kind: "section" | "teacher" | "room";
+  key: string;
+  label: string;
+  days: string[];
+  rows: OfficerGridCell[][];
+  cells: OfficerGridEntry[];
 }
 
 export interface ClassPlacement {
@@ -336,6 +427,17 @@ export const api = {
       { method: "POST" }
     ),
 
+  cancelTermWorkbook: (termId: number, batchId: number) =>
+    apiRequest<{ batch_id: number; term_id: number; status: string }>(
+      `/timetable/terms/${termId}/import/${batchId}/cancel`,
+      { method: "POST" }
+    ),
+
+  listTermImportBatches: (termId: number) =>
+    apiRequest<Array<ImportBatchItem & { term_id: number }>>(
+      `/timetable/terms/${termId}/import/batches`
+    ),
+
   listWorkbookBatches: () =>
     apiRequest<ImportBatchItem[]>("/imports/timetable_workbook/batches"),
 
@@ -374,6 +476,18 @@ export const api = {
 
   getVersion: (versionId: number) =>
     apiRequest<VersionDetail>(`/timetable/versions/${versionId}`),
+
+  getVersionResources: (versionId: number) =>
+    apiRequest<VersionResourcesResponse>(`/timetable/versions/${versionId}/resources`),
+
+  getVersionGrid: (
+    versionId: number,
+    kind: "section" | "teacher" | "room",
+    key: string
+  ) =>
+    apiRequest<OfficerGridResponse>(
+      `/timetable/versions/${versionId}/grid?kind=${encodeURIComponent(kind)}&key=${encodeURIComponent(key)}`
+    ),
 
   moveSession: (
     versionId: number,
