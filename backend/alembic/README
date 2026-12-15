@@ -1,0 +1,31 @@
+# ICMS Database Migrations (Alembic)
+
+All schema changes go through Alembic migrations (never edit the database schema by hand).
+
+## Running migrations
+
+From `backend/`:
+
+```bash
+python -m alembic upgrade head
+```
+
+To roll back one revision:
+
+```bash
+python -m alembic downgrade -1
+```
+
+## How module migrations are added
+
+1. Define your module's SQLAlchemy 2.x models inheriting from `app.core.db.Base` (e.g. `backend/app/modules/timetable/models.py`).
+   - Use `app.core.db.JSONBVariant` for portable JSON/JSONB columns.
+   - Specify both `postgresql_where=...` and `sqlite_where=...` on any partial unique indexes so tests run on SQLite while production targets PostgreSQL.
+2. Import your module's models in `backend/alembic/env.py` right below `import app.core.models` so Alembic autogenerate sees them on `Base.metadata`.
+3. Generate a new migration from `backend/`:
+   ```bash
+   python -m alembic revision --autogenerate -m "add timetable tables"
+   ```
+4. Review the generated file in `backend/alembic/versions/` carefully:
+   - Ensure `upgrade()` and `downgrade()` are both complete and tested on SQLite (`upgrade head` -> `downgrade base` -> `upgrade head`).
+   - Keep one migration per logical change. If two PRs both add a migration, the second PR rebases and updates `down_revision` before merging.
