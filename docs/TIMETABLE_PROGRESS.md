@@ -8,6 +8,7 @@ Last updated: 2026-12-15
 - [x] **T2**: Ported the pure-Python engine (`backend/app/modules/timetable/engine/`: `keys.py`, `models.py`, `rules.py`, `solver.py`, `validator.py`, `seeding.py`, `labels.py`, `versions.py`) with zero FastAPI/SQLAlchemy/database/openpyxl imports. Copied and anonymised `sample_input_real.xlsx` (136 instructors anonymised to `Instructor 001`..`Instructor 136`) into `docs/sample_data/sample_input_real.xlsx`. Ported all pure-engine tests and real-data benchmark into `backend/tests/timetable/engine/` (0 pure-engine coverage lost).
 - [x] **T6a**: Added pure manual adjust helpers (`backend/app/modules/timetable/engine/adjust.py`: `AdjustResult`, `move_session`, `swap_sessions`, `can_export`) and unit tests in `backend/tests/timetable/engine/test_manual_adjust.py` (8 tests).
 - [x] **T7a**: Added pure exam scheduling engine (`backend/app/modules/timetable/engine/exam/`: `models.py`, `solver.py`, `validator.py` with 11 kinds, zero web/DB/openpyxl/reportlab imports), documented the section-level exam limitation in `backend/app/modules/timetable/README.md`, and added `backend/tests/timetable/engine/test_exam_scheduling.py` (6 tests including AST check and 30-section / 40-exam benchmark with 0 violations).
+- [x] **T8a**: Ported pure render layer (`backend/app/modules/timetable/layout.py` and `backend/app/modules/timetable/export.py`, taking `ImportData` + `placements` + optional `report: ValidationReport` and returning PDF/Excel `bytes`, raising `ExportRefused` on any violation, preserving exact `3:50-4:30` time label). Ported render/layout tests (`test_export.py` 8, `test_pdf_layout.py` 16, `test_render_layer.py` 16 including real BDU PDF/Excel completeness and manual move in `Rooms` sheet).
 
 ## Blocked / Pending Tasks
 - [ ] **T3**: Database models, Alembic migration, and `repository.py` — **STOPPED HERE: waiting on `backend/app/core/` (DB `Base`, session factory/dependency, Alembic `env.py`)**.
@@ -19,7 +20,7 @@ Last updated: 2026-12-15
 - [ ] **T9**: Public read-only timetable.
 
 ## Tests Passing
-- **86 passed in 56.39s** (0 failed, 0 skipped, 0 deselected) via `python -m pytest -q` from `backend/` (using `C:\Users\hp\Desktop\TimetableApp\.venv\Scripts\python.exe`, Python 3.13.13, OR-Tools 9.15.6755):
+- **126 passed in 161.76s** (0 failed, 0 skipped, 0 deselected) via `python -m pytest -q` from `backend/` (using `C:\Users\hp\Desktop\TimetableApp\.venv\Scripts\python.exe`, Python 3.13.13, OR-Tools 9.15.6755):
   - `tests/timetable/engine/test_solver_validator.py` (21 tests)
   - `tests/timetable/engine/test_band_mode.py` (7 tests)
   - `tests/timetable/engine/test_consecutive_bands.py` (3 tests)
@@ -30,6 +31,9 @@ Last updated: 2026-12-15
   - `tests/timetable/engine/test_real_sample_solve.py` (3 tests: 386 sessions / 30 sections / 136 teachers / 39 rooms, 0 violations, deliberately broken real timetable caught by validator)
   - `tests/timetable/engine/test_manual_adjust.py` (8 tests)
   - `tests/timetable/engine/test_exam_scheduling.py` (6 tests: AST isolation, 11 kinds, small solve + common-course sync, all 11 violations caught, infeasibility diagnostics, 30-section / 40-exam / 4-common-group benchmark with 0 violations)
+  - `tests/timetable/test_export.py` (8 tests)
+  - `tests/timetable/test_pdf_layout.py` (16 tests)
+  - `tests/timetable/test_render_layer.py` (16 tests: AST isolation, 11 stage-7 fixes, Excel row floor, explicit failing report `ExportRefused`, manual move in `Rooms` sheet + PDF `Version 1` footer, real BDU PDF/Excel page counts + exact `3:50-4:30` label)
 
 ## What Was NOT Tested
 - Database models, Alembic migrations, repository round-trip, max-10 DB cap per `(term_id, schedule_type)`, single-published DB constraint (T3 — blocked on `core`).
