@@ -22,7 +22,7 @@ Last updated: 2026-12-15
 - [ ] **T9**: Public read-only timetable.
 
 ## Tests Passing
-- **126 passed in 128.45s** (0 failed, 0 skipped, 0 deselected) via `python -m pytest -q` from `backend/` using the existing project venv (`C:\Users\hp\Desktop\TimetableApp\.venv\Scripts\python.exe`, Python 3.13.13). `.github/workflows/timetable-tests.yml` validated with PyYAML and proves the clean install on GitHub Actions.
+- **184 passed, 1 skipped in 134.73s** (0 failed, 0 warnings) via `python -m pytest -q` from `backend/` (58 core tests + 126 timetable tests; 1 PostgreSQL-only test skipped because Docker daemon is not running / `TEST_DATABASE_URL` unset). Core hardening verified: constant-behavior login + DB-backed 5-attempt/15-min throttling (`429`), DB-backed preview expiry & cleanup (`410`), `.xlsx`-only + 10 MB upload limits (`400`/`413`), and per-importer `allowed_roles` (`401`/`403`/`200`).
   - `tests/timetable/engine/test_solver_validator.py` (21 tests)
   - `tests/timetable/engine/test_band_mode.py` (7 tests)
   - `tests/timetable/engine/test_consecutive_bands.py` (3 tests)

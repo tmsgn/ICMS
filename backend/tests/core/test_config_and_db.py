@@ -64,7 +64,9 @@ def test_alembic_upgrade_and_downgrade_on_sqlite(tmp_path: Path) -> None:
     try:
         inspector = inspect(eng)
         tables = set(inspector.get_table_names())
-        assert {"users", "audit_log", "students", "import_batches"}.issubset(tables)
+        assert {"users", "audit_log", "students", "import_batches", "login_attempts"}.issubset(tables)
+        batch_cols = {col["name"] for col in inspector.get_columns("import_batches")}
+        assert "expires_at" in batch_cols
 
         # Verify partial unique index allows multiple NULL emails but rejects duplicate non-NULL emails
         with eng.begin() as conn:
