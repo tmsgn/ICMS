@@ -1,0 +1,123 @@
+"""Part 2 route permission matrix: auto-discovers every registered timetable route on FastAPI."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.routing import APIRoute
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.db import Base, build_engine, get_db
+import app.core.models  # noqa: F401
+from app.core.roles import ALL_ROLES, ROLE_ADMIN, ROLE_TIMETABLE_OFFICER
+from app.core.security import User, create_access_token, hash_password
+from app.main import create_app
+
+from tests.core.conftest import SyncASGIClient
+
+EXPLICIT_PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/public/timetable/departments"),
+        ("GET", "/public/timetable/departments/{department_code}/sections/{section_code}"),
+    }
+)
+
+
+@pytest.fixture
+def matrix_env(tmp_path: Path):
+    db_file = tmp_path / "tt_matrix.db"
+    eng = build_engine(f"sqlite:///{db_file.as_posix()}")
+    Base.metadata.create_all(bind=eng)
+    Local = sessionmaker(bind=eng, autocommit=False, autoflush=False, expire_on_commit=False)
+    application = create_app()
+
+    def _override():
+        s: Session = Local()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    application.dependency_overrides[get_db] = _override
+    db = Local()
+    try:
+        yield application, db, SyncASGIClient(application)
+    finally:
+        db.close()
+        eng.dispose()
+
+
+def _concrete_path(path: str) -> str:
+    return (
+        path.replace("{term_id}", "9999")
+        .replace("{batch_id}", "9999")
+        .replace("{job_id}", "9999")
+        .replace("{version_id}", "9999")
+        .replace("{department_code}", "COMPUTING")
+        .replace("{section_code}", "SE-3A")
+    )
+
+
+def test_every_timetable_route_enforces_auth_and_all_five_roles(matrix_env) -> None:
+    """Discover all registered timetable routes and assert 401/403/auth-pass across all 5 roles."""
+    application, db, client = matrix_env
+
+    # Create one user per role
+    tokens: dict[str, dict[str, str]] = {}
+    for role in ALL_ROLES:
+        u = User(
+            username=f"mat_{role}",
+            email=None,
+            password_hash=hash_password("Pass!123"),
+            role=role,
+            is_active=True,
+        )
+        db.add(u)
+        db.commit()
+        db.refresh(u)
+        tokens[role] = {"Authorization": f"Bearer {create_access_token(u)}"}
+
+    discovered_officer: list[tuple[str, str]] = []
+    discovered_public: list[tuple[str, str]] = []
+
+    schema = application.openapi()
+    for path, methods_dict in schema.get("paths", {}).items():
+        if not (path.startswith("/timetable") or path.startswith("/public/timetable")):
+            continue
+        for method_lower in sorted(methods_dict.keys()):
+            method = method_lower.upper()
+            if method in {"HEAD", "OPTIONS"}:
+                continue
+            key = (method, path)
+            if key in EXPLICIT_PUBLIC_ROUTES:
+                discovered_public.append(key)
+            else:
+                discovered_officer.append(key)
+
+    assert set(discovered_public) == EXPLICIT_PUBLIC_ROUTES
+    # Expect all 18 officer endpoints discovered
+    assert len(discovered_officer) >= 18, discovered_officer
+
+    # 1. Public routes must NOT return 401/403 when unauthenticated (404 because nothing published)
+    for method, path in discovered_public:
+        resp = client.request(method, _concrete_path(path))
+        assert resp.status_code == 404, (method, path, resp.status_code)
+
+    # 2. EVERY officer route must return 401 anonymous, 403 for non-timetable roles,
+    #    and NOT 401/403 for timetable_officer and admin.
+    for method, path in discovered_officer:
+        url = _concrete_path(path)
+        anon = client.request(method, url)
+        assert anon.status_code == 401, f"Route {method} {path} missing auth check (got {anon.status_code})"
+
+        for role, headers in tokens.items():
+            resp = client.request(method, url, headers=headers)
+            if role in {ROLE_TIMETABLE_OFFICER, ROLE_ADMIN}:
+                assert resp.status_code not in {401, 403}, (
+                    f"Allowed role {role} blocked on {method} {path}: {resp.status_code}"
+                )
+            else:
+                assert resp.status_code == 403, (
+                    f"Disallowed role {role} not 403 on {method} {path}: {resp.status_code}"
+                )

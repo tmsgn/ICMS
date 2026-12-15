@@ -137,8 +137,9 @@ def test_full_officer_lifecycle_generate_regenerate_move_publish_export_and_audi
     assert v1["violations"] == []
     assert len(v1["placements"]) == 3
 
-    # 6. Manual invalid move (wrong room type: move lecture into LAB-1) -> blocks publish & export
+    # 6. Manual invalid move (wrong room type: move lecture into LAB-1) -> 422, rule named, stored timetable UNCHANGED
     lec = next(p for p in v1["placements"] if p["session_code"] == "SE301-LEC")
+    placements_before = v1["placements"]
     bad_move = client.post(
         f"/timetable/versions/{v1_id}/move",
         headers=hdr,
@@ -150,16 +151,27 @@ def test_full_officer_lifecycle_generate_regenerate_move_publish_export_and_audi
             "room_code": "LAB-1",
         },
     )
-    assert bad_move.status_code == 200
-    assert bad_move.json()["ok"] is False
-    assert "room_type" in bad_move.json()["violation_kinds"]
+    assert bad_move.status_code == 422
+    detail = bad_move.json()["detail"]
+    assert "room_type" in detail["violation_kinds"]
+    # Stored timetable must be completely unchanged
+    v1_after_bad = client.get(f"/timetable/versions/{v1_id}", headers=hdr).json()
+    assert v1_after_bad["placements"] == placements_before
+    assert v1_after_bad["violations"] == []
 
-    # Publish and exports strictly refused (409) while violations exist
+    # 6b. Stored violation blocks publish (409) and both PDF & Excel export (409)
+    from app.modules.timetable.models import TTViolation
+
+    viol = TTViolation(version_id=v1_id, kind="room_clash", message="Injected clash")
+    db.add(viol)
+    db.commit()
     assert client.post(f"/timetable/versions/{v1_id}/publish", headers=hdr).status_code == 409
     assert client.get(f"/timetable/versions/{v1_id}/export/pdf", headers=hdr).status_code == 409
     assert client.get(f"/timetable/versions/{v1_id}/export/excel", headers=hdr).status_code == 409
+    db.delete(viol)
+    db.commit()
 
-    # 7. Fix with valid move back to LH-1 -> 0 violations -> publish + PDF/Excel export succeed
+    # 7. Valid move -> 0 violations -> publish + PDF/Excel export succeed
     fix_move = client.post(
         f"/timetable/versions/{v1_id}/move",
         headers=hdr,
@@ -176,6 +188,14 @@ def test_full_officer_lifecycle_generate_regenerate_move_publish_export_and_audi
 
     pub = client.post(f"/timetable/versions/{v1_id}/publish", headers=hdr)
     assert pub.status_code == 200 and pub.json()["status"] == "published"
+
+    # Second published version replaces the first cleanly via unpublish/publish
+    v2_id = done2["version_id"]
+    pub2 = client.post(f"/timetable/versions/{v2_id}/publish", headers=hdr)
+    assert pub2.status_code == 200 and pub2.json()["status"] == "published"
+    assert client.get(f"/timetable/versions/{v1_id}", headers=hdr).json()["status"] == "draft"
+    # Publish v1 back for export check
+    assert client.post(f"/timetable/versions/{v1_id}/publish", headers=hdr).status_code == 200
 
     pdf_resp = client.get(f"/timetable/versions/{v1_id}/export/pdf?sections=true&teachers=true&rooms=true", headers=hdr)
     assert pdf_resp.status_code == 200
@@ -264,3 +284,76 @@ def test_exam_schedule_endpoints_on_same_term(api_env) -> None:
         v["placements"][1]["day"],
         v["placements"][1]["slot_code"],
     )
+
+
+def test_cancel_running_job_and_startup_recovery(api_env) -> None:
+    from app.modules.timetable.models import TTGenerationJob
+    from app.modules.timetable.repository import mark_running_jobs_failed
+
+    db, client = api_env
+    hdr = _make_headers(db, ROLE_TIMETABLE_OFFICER, "tt_cancel")
+    term_id = client.post("/timetable/terms", headers=hdr, json={"name": "Cancel Term"}).json()["id"]
+
+    # Create a running job and cancel it via API
+    job = TTGenerationJob(term_id=term_id, schedule_type="class", status="running")
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    cancel_resp = client.post(f"/timetable/jobs/{job.id}/cancel", headers=hdr)
+    assert cancel_resp.status_code == 200
+    assert cancel_resp.json()["status"] == "cancelled"
+
+    # Startup recovery marks orphaned running jobs as failed
+    orphan = TTGenerationJob(term_id=term_id, schedule_type="class", status="running")
+    db.add(orphan)
+    db.commit()
+    db.refresh(orphan)
+    assert mark_running_jobs_failed(db) == 1
+    db.commit()
+    assert client.get(f"/timetable/jobs/{orphan.id}", headers=hdr).json()["status"] == "failed"
+
+
+def test_regenerate_respects_10_version_cap_and_protects_published(api_env) -> None:
+    from app.modules.timetable.models import TTVersion
+
+    db, client = api_env
+    hdr = _make_headers(db, ROLE_TIMETABLE_OFFICER, "tt_cap")
+    term_id = client.post("/timetable/terms", headers=hdr, json={"name": "Cap Term"}).json()["id"]
+    files = {"file": ("t.xlsx", template_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
+    bid = client.post(f"/timetable/terms/{term_id}/import/preview", headers=hdr, files=files).json()["batch_id"]
+    client.post(f"/timetable/terms/{term_id}/import/{bid}/confirm", headers=hdr)
+
+    # Generate v1 and publish it with artificially high objective so it would be worst if unprotected
+    gen = client.post(f"/timetable/terms/{term_id}/generate", headers=hdr, json={"time_limit_seconds": 5, "random_seed": 1}).json()
+    v1_id = _poll_job(client, gen["job_id"], hdr)["version_id"]
+    v1_obj = db.get(TTVersion, v1_id)
+    v1_obj.objective_value = 99999.0
+    db.commit()
+    assert client.post(f"/timetable/versions/{v1_id}/publish", headers=hdr).status_code == 200
+
+    # Add 9 draft versions directly to reach 10, then regenerate an 11th via API
+    for i in range(2, 11):
+        db.add(
+            TTVersion(
+                term_id=term_id,
+                schedule_type="class",
+                version_number=i,
+                status="draft",
+                seed=i,
+                solver_status="FEASIBLE",
+                objective_value=float(i * 100),
+                settings_json={},
+                metrics_json={},
+            )
+        )
+    db.commit()
+
+    regen = client.post(f"/timetable/terms/{term_id}/regenerate", headers=hdr, json={"time_limit_seconds": 5}).json()
+    assert regen["seed"] not in set(range(1, 11))
+    done = _poll_job(client, regen["job_id"], hdr)
+    assert done["status"] == "done"
+
+    versions = client.get(f"/timetable/terms/{term_id}/versions", headers=hdr).json()
+    assert len(versions) == 10
+    assert any(v["id"] == v1_id and v["status"] == "published" for v in versions)
