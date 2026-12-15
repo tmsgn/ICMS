@@ -12,12 +12,13 @@ Last updated: 2026-12-15
 - [x] **Module requirements & CI workflow**: Split runtime (`backend/app/modules/timetable/requirements.txt`: `ortools==9.15.6755`, `reportlab==4.5.1`, `openpyxl==3.1.5`) and test-only (`backend/app/modules/timetable/requirements-dev.txt`: `-r requirements.txt`, `pytest==8.4.2`, `pymupdf==2.2`) requirements verified via AST scan, updated `backend/app/modules/timetable/README.md` Setup section, and added `.github/workflows/timetable-tests.yml` (Python 3.13 clean install + full `pytest -q` on PRs and pushes to `main`).
 
 ## Blocked / Pending Tasks
-- [ ] **T3**: Database models, Alembic migration, and `repository.py` — **STOPPED HERE: waiting on `backend/app/core/` (DB `Base`, session factory/dependency, Alembic `env.py`)**.
-- [ ] **T4**: Excel imports using `core` preview-then-commit framework — waiting on `core` import framework.
-- [ ] **T5**: API routes with permissions and background solver jobs — waiting on `core` auth/roles/audit log.
-- [ ] **T6**: Manual review and adjust.
-- [ ] **T7**: Exam schedule mode.
-- [ ] **T8**: BDU-style PDF and Excel exports.
+**UNBLOCKED — `core` has landed on `feat/core-foundation` (all required interfaces verified by `tests/core/test_timetable_contract.py`).**
+- [ ] **T3**: Database models, Alembic migration, and `repository.py` — **READY TO START**.
+- [ ] **T4**: Excel imports using `core` preview-then-commit framework — **READY (core imports landed)**.
+- [ ] **T5**: API routes with permissions and background solver jobs — **READY (core auth/roles/audit landed)**.
+- [ ] **T6**: Manual review and adjust (DB/API layer; pure logic done in T6a).
+- [ ] **T7**: Exam schedule mode (DB/API/export layer; pure engine done in T7a).
+- [ ] **T8**: BDU-style PDF and Excel exports (DB/API layer; pure renderers done in T8a).
 - [ ] **T9**: Public read-only timetable.
 
 ## Tests Passing
@@ -43,17 +44,10 @@ Last updated: 2026-12-15
 - Manual move/swap API, exam schedule mode, PDF/Excel exports, public read-only API (T6–T9).
 
 ## `core` Interfaces Needed to Unblock T3 (and T4–T5)
-`backend/app/core/` and `backend/alembic/` currently contain only `.gitkeep`.
-1. **For T3 (immediate blocker)**:
-   - `app.core.db.Base` (`DeclarativeBase` subclass)
-   - `app.core.db.SessionLocal` / `get_db() -> Generator[Session, None, None]` (confirm sync vs async SQLAlchemy 2.x)
-   - `backend/alembic/env.py` + `alembic.ini` configured to discover `Base.metadata`
-   - `app.core.config.settings` (with `DATABASE_URL` and solver timeout env settings)
-2. **For T4**:
-   - `app.core.imports` preview-then-commit framework (upload -> row-by-row preview report -> confirm commit -> `import_batches` table / FK id + logging who, when, file, counts)
-3. **For T5**:
-   - `app.core.security` / `app.core.roles`: `require_roles(*roles: str)` FastAPI dependency returning authenticated `CurrentUser` (`id`, `role`, `username`/`email`), enforcing 401 anonymous and 403 wrong role
-   - `app.core.audit.log_audit(db, *, actor_id, action, entity_type, entity_id, details=None)` for import commit, publish, unpublish, etc.
+**All `core` interfaces have landed (verified by `backend/tests/core/test_timetable_contract.py`):**
+1. **T3 (DB & Alembic)**: `app.core.db.Base`, `SessionLocal`, `get_db`, `JSONBVariant`; `app.core.config.settings`; `backend/alembic/env.py` + `alembic.ini` + `0001_core_tables` migration.
+2. **T4 (Imports)**: `app.core.imports` (`ImportBatch`, `Importer`, `ImportIssue`, `register_importer`, `get_importer`, `create_preview`, `confirm_preview`, `cancel_preview`).
+3. **T5 (Auth, Roles, Audit)**: `app.core.security.CurrentUser`, `app.core.roles.require_roles`, `app.core.audit.log_audit`.
 
 ## Open Questions & `TODO(rule)`
 - `TODO(rule)`: Confirm fixed 10-period day (2+3 morning + lunch + 2+3 afternoon) with BDU timetable office (`docs/rules/timetable.md`).
@@ -61,4 +55,4 @@ Last updated: 2026-12-15
 - `TODO(rule)`: Confirm whether public read-only timetable (T9) is section-only or also allows teacher view (default: section-only).
 
 ## Exact Next Step
-Once Stage 0 lands `backend/app/core/` (`Base`, `get_db`/`SessionLocal`, `alembic/` setup), resume at **T3**: create `backend/app/modules/timetable/models.py` (following the amended `0002-timetable-port-plan.md`), generate the timetable Alembic migration, implement `backend/app/modules/timetable/repository.py`, and add round-trip / 10-version-cap / single-published tests in `backend/tests/timetable/test_repository.py`.
+Resume at **T3**: create `backend/app/modules/timetable/models.py` (following the amended `0002-timetable-port-plan.md`), generate the timetable Alembic migration, implement `backend/app/modules/timetable/repository.py`, and add round-trip / 10-version-cap / single-published tests in `backend/tests/timetable/test_repository.py`.
