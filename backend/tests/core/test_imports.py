@@ -236,3 +236,149 @@ def test_cancel_preview_and_admin_only_permissions(sqlite_db, test_app) -> None:
     assert cancel.json()["status"] == "cancelled"
     assert db.get(ImportBatch, preview["batch_id"]).status == "cancelled"
     assert list(db.scalars(select(Student))) == []
+
+
+def test_upload_limits_reject_non_xlsx_and_oversized_files(sqlite_db, test_app, monkeypatch) -> None:
+    db, _LocalSession, _eng = sqlite_db
+    _app, client = test_app
+    headers = _admin_headers(db)
+
+    # Non-.xlsx file rejected with 400
+    bad_ext = client.post(
+        "/imports/students/preview",
+        headers=headers,
+        files={"file": ("students.csv", b"student_id\nBDU1602534\n", "text/csv")},
+    )
+    assert bad_ext.status_code == 400
+    assert ".xlsx" in bad_ext.json()["detail"]
+
+    # Oversized file rejected with 413
+    monkeypatch.setattr("app.core.imports.settings.MAX_UPLOAD_BYTES", 64)
+    raw = _xlsx_bytes([["student_id"], ["BDU1602534"]])
+    assert len(raw) > 64
+    too_big = client.post(
+        "/imports/students/preview",
+        headers=headers,
+        files={"file": ("big.xlsx", raw, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert too_big.status_code == 413
+    assert "too large" in too_big.json()["detail"].lower()
+
+
+def test_preview_expiry_and_cleanup_in_database(sqlite_db, test_app) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from app.core.imports import cleanup_expired_previews
+
+    db, LocalSession, _eng = sqlite_db
+    _app, client = test_app
+    headers = _admin_headers(db)
+
+    raw = _xlsx_bytes([["student_id"], ["BDU1602534"]])
+    preview = client.post(
+        "/imports/students/preview",
+        headers=headers,
+        files={"file": ("exp.xlsx", raw, "application/octet-stream")},
+    ).json()
+    batch_id = preview["batch_id"]
+    assert preview["expires_at"] is not None
+
+    # Verify stored in DB (readable from a brand-new session)
+    with LocalSession() as fresh_db:
+        stored = fresh_db.get(ImportBatch, batch_id)
+        assert stored is not None
+        assert stored.preview_payload is not None
+        # Force expiry into the past
+        stored.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+        fresh_db.commit()
+
+    # Confirming expired preview returns 410 Gone
+    resp = client.post(f"/imports/students/{batch_id}/confirm", headers=headers)
+    assert resp.status_code == 410
+    assert "expired" in resp.json()["detail"].lower()
+
+    # Second preview cleaned up by cleanup_expired_previews()
+    preview2 = client.post(
+        "/imports/students/preview",
+        headers=headers,
+        files={"file": ("exp2.xlsx", raw, "application/octet-stream")},
+    ).json()
+    with LocalSession() as fresh_db:
+        b2 = fresh_db.get(ImportBatch, preview2["batch_id"])
+        b2.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        fresh_db.commit()
+        cleaned = cleanup_expired_previews(fresh_db)
+        fresh_db.commit()
+        assert cleaned == 1
+        assert fresh_db.get(ImportBatch, preview2["batch_id"]).status == "expired"
+        assert fresh_db.get(ImportBatch, preview2["batch_id"]).preview_payload is None
+
+
+def test_per_importer_allowed_roles_enforced_on_preview_confirm_cancel(sqlite_db, test_app) -> None:
+    from app.core.imports import ImportIssue, register_importer, unregister_importer
+    from app.core.roles import ROLE_DORM_OFFICER, ROLE_TIMETABLE_OFFICER
+
+    class _DummyTimetableImporter:
+        kind = "dummy_tt_test"
+        allowed_roles = (ROLE_TIMETABLE_OFFICER, ROLE_ADMIN)
+
+        def parse(self, file_bytes: bytes, filename: str):
+            return [{"_row": 2, "code": "CS101"}]
+
+        def validate(self, row: dict) -> list[ImportIssue]:
+            return []
+
+        def apply(self, db, rows, batch, *, allow_delete: bool = False) -> dict[str, int]:
+            return {"created": len(rows)}
+
+    db, _LocalSession, _eng = sqlite_db
+    _app, client = test_app
+    register_importer(_DummyTimetableImporter())
+    try:
+        tt_user = User(
+            username="tt_imp",
+            email=None,
+            password_hash=hash_password("Pass!123"),
+            role=ROLE_TIMETABLE_OFFICER,
+            is_active=True,
+        )
+        dorm_user = User(
+            username="dorm_imp",
+            email=None,
+            password_hash=hash_password("Pass!123"),
+            role=ROLE_DORM_OFFICER,
+            is_active=True,
+        )
+        db.add_all([tt_user, dorm_user])
+        db.commit()
+        tt_hdr = {"Authorization": f"Bearer {create_access_token(tt_user)}"}
+        dorm_hdr = {"Authorization": f"Bearer {create_access_token(dorm_user)}"}
+        admin_hdr = _admin_headers(db)
+
+        raw = _xlsx_bytes([["code"], ["CS101"]])
+        files = {"file": ("tt.xlsx", raw, "application/octet-stream")}
+
+        # Anonymous -> 401
+        assert client.post("/imports/dummy_tt_test/preview", files=files).status_code == 401
+        # Dorm officer -> 403
+        assert client.post("/imports/dummy_tt_test/preview", headers=dorm_hdr, files=files).status_code == 403
+        # Timetable officer -> 200 preview + 200 confirm
+        p_tt = client.post("/imports/dummy_tt_test/preview", headers=tt_hdr, files=files)
+        assert p_tt.status_code == 200
+        bid = p_tt.json()["batch_id"]
+        # Dorm officer cannot confirm or cancel timetable batch -> 403
+        assert client.post(f"/imports/dummy_tt_test/{bid}/confirm", headers=dorm_hdr).status_code == 403
+        assert client.post(f"/imports/dummy_tt_test/{bid}/cancel", headers=dorm_hdr).status_code == 403
+        assert client.post(f"/imports/dummy_tt_test/{bid}/confirm", headers=tt_hdr).status_code == 200
+
+        # Admin -> 200 preview + 200 cancel
+        p_adm = client.post("/imports/dummy_tt_test/preview", headers=admin_hdr, files=files)
+        assert p_adm.status_code == 200
+        assert (
+            client.post(
+                f"/imports/dummy_tt_test/{p_adm.json()['batch_id']}/cancel", headers=admin_hdr
+            ).status_code
+            == 200
+        )
+    finally:
+        unregister_importer("dummy_tt_test")

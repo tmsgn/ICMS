@@ -1,17 +1,17 @@
 """Generic preview-then-commit import framework (AGENTS.md rule 6).
 
-Modules register an importer implementing ``parse``, ``validate``, and ``apply``.
-Uploading a file creates an ``import_batches`` row in ``preview`` status with a
-row-by-row report (errors, duplicates, changed values, counts) stored server-side.
-Nothing is written to domain tables until ``confirm`` is called.
+Modules register an importer declaring ``kind``, ``allowed_roles``, ``parse``,
+``validate``, and ``apply``. Uploading a ``.xlsx`` file creates a database-backed
+``import_batches`` row in ``preview`` status with an ``expires_at`` TTL and a
+row-by-row report (errors, duplicates, changed values, counts). Nothing is
+written to domain tables until ``confirm`` is called.
 """
 
 from __future__ import annotations
 
-import csv
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from io import BytesIO, StringIO
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from typing import Any, Protocol, runtime_checkable
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
@@ -20,15 +20,30 @@ from sqlalchemy import DateTime, Integer, String, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .audit import log_audit
+from .config import settings
 from .db import Base, JSONBVariant, get_db
-from .roles import ROLE_ADMIN, require_roles
-from .security import CurrentUser
+from .roles import ALL_ROLES, ROLE_ADMIN
+from .security import CurrentUser, get_current_user
 from .student_id import normalise as normalise_student_id
 from .students import Student, StudentRepository
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _as_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+class PreviewExpiredError(ValueError):
+    """Raised when attempting to confirm a preview batch past its expires_at TTL."""
+
+
+class UploadLimitError(ValueError):
+    """Raised when an uploaded file exceeds MAX_UPLOAD_BYTES."""
 
 
 class ImportBatch(Base):
@@ -41,6 +56,9 @@ class ImportBatch(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="preview", index=True)
     counts: Mapped[dict[str, Any]] = mapped_column(JSONBVariant, nullable=False, default=dict)
     preview_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONBVariant, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
     )
@@ -62,6 +80,7 @@ class Importer(Protocol):
     """Contract implemented by every module importer registered with core."""
 
     kind: str
+    allowed_roles: tuple[str, ...]
 
     def parse(self, file_bytes: bytes, filename: str) -> list[dict[str, Any]]:
         """Parse uploaded bytes into raw row dicts (1-indexed ``_row`` optional)."""
@@ -87,11 +106,22 @@ _REGISTRY: dict[str, Importer] = {}
 
 
 def register_importer(importer: Importer) -> None:
-    """Register an importer by its ``kind`` identifier."""
+    """Register an importer by its ``kind`` identifier, validating ``allowed_roles``."""
     kind = importer.kind.strip().lower()
     if not kind:
         raise ValueError("Importer kind must be a non-empty string.")
+    roles = tuple(getattr(importer, "allowed_roles", ()))
+    if not roles:
+        raise ValueError(f"Importer {kind!r} must declare at least one allowed role.")
+    unknown = [r for r in roles if r not in ALL_ROLES]
+    if unknown:
+        raise ValueError(f"Importer {kind!r} has unknown allowed_roles: {unknown}")
     _REGISTRY[kind] = importer
+
+
+def unregister_importer(kind: str) -> None:
+    """Remove an importer from the registry (mainly for isolated tests)."""
+    _REGISTRY.pop(kind.strip().lower(), None)
 
 
 def get_importer(kind: str) -> Importer:
@@ -106,6 +136,48 @@ def list_importers() -> tuple[str, ...]:
     return tuple(sorted(_REGISTRY))
 
 
+def validate_upload(
+    file_bytes: bytes,
+    filename: str,
+    *,
+    max_bytes: int | None = None,
+) -> None:
+    """Enforce non-empty, ``.xlsx``-only, and configurable maximum upload size."""
+    if not file_bytes:
+        raise ValueError("Uploaded file is empty.")
+    limit = settings.MAX_UPLOAD_BYTES if max_bytes is None else int(max_bytes)
+    if len(file_bytes) > limit:
+        mb = limit / (1024 * 1024)
+        raise UploadLimitError(
+            f"Uploaded file is too large ({len(file_bytes)} bytes); "
+            f"maximum allowed size is {mb:.1f} MB ({limit} bytes)."
+        )
+    if not filename.strip().lower().endswith(".xlsx"):
+        raise ValueError("Only .xlsx Excel workbooks are accepted.")
+
+
+def cleanup_expired_previews(db: Session, *, now: datetime | None = None) -> int:
+    """Mark expired preview batches as ``expired`` and clear their stored payloads."""
+    current = _as_utc(now or _utcnow())
+    pending = list(
+        db.scalars(
+            select(ImportBatch).where(
+                ImportBatch.status == "preview",
+                ImportBatch.expires_at.is_not(None),
+            )
+        )
+    )
+    cleaned = 0
+    for batch in pending:
+        if batch.expires_at is not None and _as_utc(batch.expires_at) <= current:
+            batch.status = "expired"
+            batch.preview_payload = None
+            cleaned += 1
+    if cleaned:
+        db.flush()
+    return cleaned
+
+
 def create_preview(
     db: Session,
     *,
@@ -113,9 +185,14 @@ def create_preview(
     file_bytes: bytes,
     filename: str,
     uploaded_by: int | None,
+    ttl_minutes: int | None = None,
+    max_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Parse and validate an upload, persisting ONLY the preview batch (never domain rows)."""
     importer = get_importer(kind)
+    validate_upload(file_bytes, filename, max_bytes=max_bytes)
+    cleanup_expired_previews(db)
+
     raw_rows = importer.parse(file_bytes, filename)
 
     errors: list[dict[str, object]] = []
@@ -178,6 +255,9 @@ def create_preview(
         "unchanged": unchanged_count,
     }
 
+    ttl = settings.IMPORT_PREVIEW_TTL_MINUTES if ttl_minutes is None else int(ttl_minutes)
+    expires_at = _utcnow() + timedelta(minutes=ttl)
+
     batch = ImportBatch(
         kind=importer.kind,
         filename=filename,
@@ -185,6 +265,7 @@ def create_preview(
         status="preview",
         counts=counts,
         preview_payload={"valid_rows": valid_rows},
+        expires_at=expires_at,
     )
     db.add(batch)
     db.commit()
@@ -195,6 +276,7 @@ def create_preview(
         "kind": batch.kind,
         "filename": batch.filename,
         "status": batch.status,
+        "expires_at": batch.expires_at.isoformat() if batch.expires_at else None,
         "counts": counts,
         "errors": errors,
         "duplicates": duplicates,
@@ -208,11 +290,24 @@ def confirm_preview(
     batch_id: int,
     actor_id: int | None,
     allow_delete: bool = False,
+    expected_kind: str | None = None,
 ) -> dict[str, Any]:
     """Commit a previously created preview batch into domain tables and write an audit log."""
     batch = db.get(ImportBatch, batch_id)
-    if batch is None:
+    if batch is None or (expected_kind is not None and batch.kind != expected_kind):
         raise LookupError(f"Import batch {batch_id} not found.")
+    if batch.status == "preview" and batch.expires_at is not None:
+        if _as_utc(batch.expires_at) <= _utcnow():
+            batch.status = "expired"
+            batch.preview_payload = None
+            db.commit()
+            raise PreviewExpiredError(
+                f"Import preview {batch_id} has expired; please upload the file again."
+            )
+    if batch.status == "expired":
+        raise PreviewExpiredError(
+            f"Import preview {batch_id} has expired; please upload the file again."
+        )
     if batch.status != "preview":
         raise ValueError(
             f"Import batch {batch_id} cannot be confirmed (current status: {batch.status!r})."
@@ -258,10 +353,11 @@ def cancel_preview(
     *,
     batch_id: int,
     actor_id: int | None,
+    expected_kind: str | None = None,
 ) -> dict[str, Any]:
     """Cancel a pending preview batch without modifying domain tables."""
     batch = db.get(ImportBatch, batch_id)
-    if batch is None:
+    if batch is None or (expected_kind is not None and batch.kind != expected_kind):
         raise LookupError(f"Import batch {batch_id} not found.")
     if batch.status != "preview":
         raise ValueError(
@@ -293,28 +389,14 @@ class StudentListImporter:
     """First built-in user of ``core.imports``: imports the shared ``students`` table."""
 
     kind = "students"
+    allowed_roles: tuple[str, ...] = (ROLE_ADMIN,)
 
     def parse(self, file_bytes: bytes, filename: str) -> list[dict[str, Any]]:
-        lower = filename.lower()
-        if lower.endswith(".csv"):
-            return self._parse_csv(file_bytes)
-        if lower.endswith(".xlsx"):
-            return self._parse_xlsx(file_bytes)
-        raise ValueError("Unsupported file type: upload a .xlsx or .csv file.")
-
-    def _parse_csv(self, file_bytes: bytes) -> list[dict[str, Any]]:
-        text = file_bytes.decode("utf-8-sig")
-        reader = csv.reader(StringIO(text))
-        all_rows = list(reader)
-        return self._rows_from_table(all_rows)
-
-    def _parse_xlsx(self, file_bytes: bytes) -> list[dict[str, Any]]:
+        if not filename.strip().lower().endswith(".xlsx"):
+            raise ValueError("Only .xlsx Excel workbooks are accepted.")
         wb = load_workbook(BytesIO(file_bytes), data_only=True)
         ws = wb.active
         all_rows = [list(row) for row in ws.iter_rows(values_only=True)]
-        return self._rows_from_table(all_rows)
-
-    def _rows_from_table(self, all_rows: list[list[Any]]) -> list[dict[str, Any]]:
         if not all_rows:
             return []
         headers = [_clean_header(cell) for cell in all_rows[0]]
@@ -350,9 +432,7 @@ class StudentListImporter:
         return str(val) if val else None
 
     def diff(self, db: Session, rows: list[dict[str, Any]]) -> dict[str, Any]:
-        existing_map = {
-            s.student_id: s for s in db.scalars(select(Student))
-        }
+        existing_map = {s.student_id: s for s in db.scalars(select(Student))}
         changed_values: list[dict[str, Any]] = []
         new_count = 0
         updated_count = 0
@@ -391,7 +471,7 @@ class StudentListImporter:
         *,
         allow_delete: bool = False,
     ) -> dict[str, int]:
-        del batch  # reserved for modules linking entities to import_batch_id
+        del batch
         created = 0
         updated = 0
         unchanged = 0
@@ -429,31 +509,49 @@ class StudentListImporter:
 
 register_importer(StudentListImporter())
 
-# ------------------------------------------------------------------ admin-only student import routes
+# ------------------------------------------------------------------ per-importer role-enforced routes
 
 router = APIRouter(prefix="/imports", tags=["imports"])
 
 
-@router.post("/students/preview")
-async def preview_students_import(
+def _authorize_importer(kind: str, user: CurrentUser) -> Importer:
+    try:
+        importer = get_importer(kind)
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown import kind '{kind}'.",
+        ) from exc
+    if user.role not in importer.allowed_roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Role '{user.role}' is not permitted to import '{importer.kind}'.",
+        )
+    return importer
+
+
+@router.post("/{kind}/preview")
+async def preview_import(
+    kind: str,
     file: UploadFile = File(...),
-    user: CurrentUser = Depends(require_roles(ROLE_ADMIN)),
+    user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    importer = _authorize_importer(kind, user)
     raw = await file.read()
-    if not raw:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file is empty.",
-        )
     try:
         return create_preview(
             db,
-            kind="students",
+            kind=importer.kind,
             file_bytes=raw,
-            filename=file.filename or "upload.xlsx",
+            filename=file.filename or "",
             uploaded_by=user.id,
         )
+    except UploadLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(exc),
+        ) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -461,19 +559,45 @@ async def preview_students_import(
         ) from exc
 
 
-@router.post("/students/{batch_id}/confirm")
-def confirm_students_import(
+@router.post("/{kind}/{batch_id}/confirm")
+def confirm_import(
+    kind: str,
     batch_id: int,
     allow_delete: bool = Query(default=False),
-    user: CurrentUser = Depends(require_roles(ROLE_ADMIN)),
+    user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    importer = _authorize_importer(kind, user)
     try:
         return confirm_preview(
             db,
             batch_id=batch_id,
             actor_id=user.id,
             allow_delete=allow_delete,
+            expected_kind=importer.kind,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PreviewExpiredError as exc:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.post("/{kind}/{batch_id}/cancel")
+def cancel_import(
+    kind: str,
+    batch_id: int,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    importer = _authorize_importer(kind, user)
+    try:
+        return cancel_preview(
+            db,
+            batch_id=batch_id,
+            actor_id=user.id,
+            expected_kind=importer.kind,
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -481,28 +605,16 @@ def confirm_students_import(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-@router.post("/students/{batch_id}/cancel")
-def cancel_students_import(
-    batch_id: int,
-    user: CurrentUser = Depends(require_roles(ROLE_ADMIN)),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    try:
-        return cancel_preview(db, batch_id=batch_id, actor_id=user.id)
-    except LookupError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-
-
-@router.get("/students/batches")
-def list_student_import_batches(
-    _user: CurrentUser = Depends(require_roles(ROLE_ADMIN)),
+@router.get("/{kind}/batches")
+def list_import_batches(
+    kind: str,
+    user: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    importer = _authorize_importer(kind, user)
     batches = db.scalars(
         select(ImportBatch)
-        .where(ImportBatch.kind == "students")
+        .where(ImportBatch.kind == importer.kind)
         .order_by(ImportBatch.id.desc())
     )
     return [
@@ -513,6 +625,7 @@ def list_student_import_batches(
             "uploaded_by": b.uploaded_by,
             "status": b.status,
             "counts": b.counts,
+            "expires_at": b.expires_at.isoformat() if b.expires_at else None,
             "created_at": b.created_at.isoformat() if b.created_at else None,
             "committed_at": b.committed_at.isoformat() if b.committed_at else None,
         }
