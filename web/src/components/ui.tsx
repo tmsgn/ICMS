@@ -17,12 +17,13 @@ export function BrandMark({ size = 28 }: { size?: number }) {
       aria-hidden="true"
       style={{ flexShrink: 0 }}
     >
-      <rect width="32" height="32" rx="7" fill="var(--brand)" />
-      <rect x="6" y="7" width="20" height="4" rx="1.5" fill="#e2e8f0" />
-      <rect x="6" y="13.5" width="8.5" height="4.5" rx="1" fill="#60b4eb" />
-      <rect x="17.5" y="13.5" width="8.5" height="4.5" rx="1" fill="#cbd5e1" />
-      <rect x="6" y="20.5" width="8.5" height="4.5" rx="1" fill="#cbd5e1" />
-      <rect x="17.5" y="20.5" width="8.5" height="4.5" rx="1" fill="#4ade80" />
+      <rect width="32" height="32" rx="7" fill="#11435e" />
+      <path d="M7.5 10.5H24.5" stroke="#f8fafc" strokeWidth="1.75" strokeLinecap="round" />
+      <path d="M12.5 10.5V22.5" stroke="#f8fafc" strokeWidth="1.5" strokeOpacity="0.55" />
+      <rect x="7.5" y="13.5" width="3" height="2" rx="0.75" fill="#f8fafc" fillOpacity="0.7" />
+      <rect x="7.5" y="17.5" width="3" height="2" rx="0.75" fill="#f8fafc" fillOpacity="0.45" />
+      <rect x="15" y="13.5" width="9.5" height="3.5" rx="1.25" fill="#f8fafc" />
+      <rect x="15" y="19" width="6.25" height="3.25" rx="1.25" fill="#7cc0e6" />
     </svg>
   );
 }
@@ -44,7 +45,7 @@ export function HelpTip({ label, text }: { label: string; text: string }) {
         onClick={() => setOpen((v) => !v)}
         onBlur={() => setOpen(false)}
       >
-        <HelpCircle size={13} strokeWidth={1.9} />
+        <HelpCircle size={14} strokeWidth={1.5} aria-hidden="true" />
       </button>
       {open && (
         <span id={tipId} role="tooltip" className="help-tip-popover">
@@ -70,7 +71,11 @@ export function EmptyState({
 }) {
   return (
     <div className="empty-state" data-testid={testId}>
-      {icon && <div className="empty-state-icon">{icon}</div>}
+      {icon && (
+        <div className="empty-state-icon" aria-hidden="true">
+          {icon}
+        </div>
+      )}
       <h3 className="empty-state-title">{title}</h3>
       <p className="empty-state-desc">{description}</p>
       {action && <div className="empty-state-action">{action}</div>}
@@ -84,7 +89,7 @@ export function FileDropzone({
   accept = ".xlsx",
   file,
   onFileChange,
-  hint = "Excel workbooks (.xlsx) up to 10 MB",
+  hint = "Excel workbooks (.xlsx) up to 10\u00A0MB",
 }: {
   id: string;
   label: string;
@@ -126,11 +131,16 @@ export function FileDropzone({
         />
         {file ? (
           <div className="dropzone-selected" onClick={(e) => e.stopPropagation()}>
-            <FileSpreadsheet size={20} strokeWidth={1.75} className="dropzone-icon-accent" />
+            <FileSpreadsheet
+              size={18}
+              strokeWidth={1.5}
+              className="dropzone-icon-accent"
+              aria-hidden="true"
+            />
             <div className="dropzone-meta">
               <div className="dropzone-filename">{file.name}</div>
               <div className="dropzone-hint">
-                {(file.size / 1024).toFixed(1)} KB — click Upload &amp; Preview to validate
+                {(file.size / 1024).toFixed(1)} KB — ready to validate on preview
               </div>
             </div>
             <button
@@ -142,12 +152,12 @@ export function FileDropzone({
                 if (inputRef.current) inputRef.current.value = "";
               }}
             >
-              <X size={15} />
+              <X size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </div>
         ) : (
           <div className="dropzone-empty">
-            <Upload size={20} strokeWidth={1.75} className="dropzone-icon" />
+            <Upload size={18} strokeWidth={1.5} className="dropzone-icon" aria-hidden="true" />
             <div className="dropzone-meta">
               <div className="dropzone-prompt">
                 <strong>Choose a workbook</strong> or drag and drop here

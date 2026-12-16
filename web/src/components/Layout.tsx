@@ -1,9 +1,10 @@
 import React from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BedDouble,
   CalendarDays,
   CalendarRange,
+  ChevronRight,
   ExternalLink,
   GraduationCap,
   Home,
@@ -24,11 +25,30 @@ const ROLE_LABELS: Record<string, string> = {
   cafeteria_gate: "Cafeteria Gate",
 };
 
+function getWorkspaceBreadcrumb(pathname: string): { section: string; page: string } {
+  if (pathname.startsWith("/staff/timetable/terms")) {
+    return { section: "Timetable office", page: "Terms & Imports" };
+  }
+  if (pathname.startsWith("/staff/timetable/generate")) {
+    return { section: "Timetable office", page: "Generate & Versions" };
+  }
+  if (pathname.startsWith("/staff/timetable/versions/")) {
+    const id = pathname.split("/").pop();
+    return { section: "Timetable office", page: id ? `Schedule Viewer #${id}` : "Schedule Viewer" };
+  }
+  if (pathname.startsWith("/staff/timetable/exams")) {
+    return { section: "Timetable office", page: "Exam Schedule" };
+  }
+  return { section: "Workspace", page: "Overview" };
+}
+
 export function AppShell() {
   const { user, logout, theme, toggleTheme } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const canTimetable = user?.role === "admin" || user?.role === "timetable_officer";
+  const crumb = getWorkspaceBreadcrumb(location.pathname);
 
   const handleLogout = () => {
     logout();
@@ -37,121 +57,139 @@ export function AppShell() {
 
   return (
     <div className="shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       <aside className="sidebar no-print" aria-label="Primary navigation">
-        <Link to="/staff/home" className="brand" style={{ color: "inherit", textDecoration: "none" }}>
+        <Link to="/staff/home" className="brand">
           <BrandMark size={28} />
           <div>
-            <div className="brand-title">BDU ICMS</div>
-            <div className="brand-sub">Staff Operations Portal</div>
+            <div className="brand-title" translate="no">
+              BDU ICMS
+            </div>
+            <div className="brand-sub">Staff Operations</div>
           </div>
         </Link>
 
         {canTimetable && (
-          <div>
-            <div className="nav-section-label">Timetable Office</div>
+          <div className="nav-group">
+            <div className="nav-section-label">Timetable office</div>
             <nav className="nav-list" aria-label="Timetable module">
               <NavLink
                 to="/staff/timetable/terms"
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
               >
-                <CalendarRange size={16} strokeWidth={1.8} />
-                Terms &amp; Imports
+                <CalendarRange size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span>Terms &amp; Imports</span>
               </NavLink>
               <NavLink
                 to="/staff/timetable/generate"
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
               >
-                <SlidersHorizontal size={16} strokeWidth={1.8} />
-                Generate &amp; Versions
+                <SlidersHorizontal size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span>Generate &amp; Versions</span>
               </NavLink>
               <NavLink
                 to="/staff/timetable/exams"
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
               >
-                <GraduationCap size={16} strokeWidth={1.8} />
-                Exam Schedule
+                <GraduationCap size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span>Exam Schedule</span>
               </NavLink>
               <Link to="/timetable" className="nav-link">
-                <ExternalLink size={16} strokeWidth={1.8} />
-                Public Timetable
+                <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span>Public Timetable</span>
               </Link>
             </nav>
           </div>
         )}
 
         {!canTimetable && (
-          <div>
+          <div className="nav-group">
             <div className="nav-section-label">Workspace</div>
             <nav className="nav-list" aria-label="Staff navigation">
               <NavLink
                 to="/staff/home"
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
               >
-                <Home size={16} strokeWidth={1.8} />
-                Overview
+                <Home size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span>Overview</span>
               </NavLink>
               <Link to="/timetable" className="nav-link">
-                <CalendarDays size={16} strokeWidth={1.8} />
-                Public Timetable
+                <CalendarDays size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span>Public Timetable</span>
               </Link>
             </nav>
           </div>
         )}
 
-        <div>
-          <div className="nav-section-label">Other Campus Offices</div>
+        <div className="nav-group">
+          <div className="nav-section-label">Campus offices</div>
           <div className="nav-list">
             <div className="nav-placeholder" aria-disabled="true" title="Coming soon">
               <span className="nav-placeholder-left">
-                <BedDouble size={16} strokeWidth={1.75} />
-                Dormitory
+                <BedDouble size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span>Dormitory</span>
               </span>
-              <span className="badge badge-neutral">coming soon</span>
+              <span className="nav-placeholder-tag">coming soon</span>
             </div>
             <div className="nav-placeholder" aria-disabled="true" title="Coming soon">
               <span className="nav-placeholder-left">
-                <UtensilsCrossed size={16} strokeWidth={1.75} />
-                Cafeteria
+                <UtensilsCrossed size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span>Cafeteria</span>
               </span>
-              <span className="badge badge-neutral">coming soon</span>
+              <span className="nav-placeholder-tag">coming soon</span>
             </div>
           </div>
         </div>
 
         <div className="sidebar-footer">
-          Bahir Dar University · Faculty of Computing
+          <div>Bahir Dar University</div>
+          <div>Faculty of Computing</div>
         </div>
       </aside>
 
       <div className="main-area">
         <header className="topbar no-print">
-          <span className="topbar-title">Staff Dashboard</span>
+          <div className="topbar-crumb" aria-label="Current location">
+            <span>{crumb.section}</span>
+            <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" />
+            <span className="topbar-crumb-current">{crumb.page}</span>
+          </div>
+
           <div className="topbar-right">
             {user && (
-              <>
-                <span className="badge badge-primary" title={user.role}>
+              <div className="topbar-user">
+                <span className="topbar-username" translate="no">
+                  {user.username}
+                </span>
+                <span className="topbar-role" title={user.role}>
                   {ROLE_LABELS[user.role] ?? user.role}
                 </span>
-                <span style={{ fontSize: "0.84rem", fontWeight: 500 }}>{user.username}</span>
-              </>
+              </div>
             )}
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-sm btn-ghost"
               onClick={toggleTheme}
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             >
-              {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+              {theme === "dark" ? (
+                <Sun size={15} strokeWidth={1.5} aria-hidden="true" />
+              ) : (
+                <Moon size={15} strokeWidth={1.5} aria-hidden="true" />
+              )}
               <span>{theme === "dark" ? "Light" : "Dark"}</span>
             </button>
             <button type="button" className="btn btn-sm" onClick={handleLogout}>
-              <LogOut size={14} />
+              <LogOut size={15} strokeWidth={1.5} aria-hidden="true" />
               <span>Log out</span>
             </button>
           </div>
         </header>
 
-        <main className="content">
+        <main id="main-content" className="content">
           <Outlet />
         </main>
       </div>

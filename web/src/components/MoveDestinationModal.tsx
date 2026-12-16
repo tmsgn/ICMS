@@ -131,14 +131,14 @@ export function MoveDestinationModal({
             aria-label="Close destination picker"
             onClick={onClose}
           >
-            <X size={16} />
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
 
         <div className="modal-body">
           {feasibility?.unit_description && (
             <div className="alert alert-info" style={{ marginBottom: 0 }}>
-              <Info size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              <Info size={16} strokeWidth={1.5} aria-hidden="true" />
               <div className="alert-body">
                 <strong>{feasibility.unit_description}</strong>
               </div>
@@ -147,7 +147,7 @@ export function MoveDestinationModal({
 
           {loading && (
             <p style={{ color: "var(--text-muted)", margin: 0 }} role="status">
-              Checking valid destinations and room availability...
+              Checking valid destinations and room availability…
             </p>
           )}
 
@@ -168,7 +168,7 @@ export function MoveDestinationModal({
           {!loading && feasibility && !feasibility.locked && (
             <>
               <div>
-                <h3 style={{ margin: "0 0 8px", fontSize: "0.86rem", fontWeight: 700 }}>
+                <h3 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
                   Valid Destinations ({validDestinations.length})
                 </h3>
                 {validDestinations.length === 0 ? (
@@ -236,7 +236,7 @@ export function MoveDestinationModal({
                             <select
                               id={`picker-room-${k}`}
                               className="select"
-                              style={{ width: "100%", fontSize: "0.8rem", padding: "6px 8px" }}
+                              style={{ width: "100%", height: 32, fontSize: "0.8125rem", padding: "0 10px" }}
                               value={selectedRoom}
                               onChange={(e) =>
                                 setChosenRooms((prev) => ({ ...prev, [k]: e.target.value }))
@@ -258,8 +258,8 @@ export function MoveDestinationModal({
                             disabled={busy || !selectedRoom}
                             onClick={() => onConfirmMove(slot, selectedRoom)}
                           >
-                            <Move size={13} />
-                            Move here
+                            <Move size={14} strokeWidth={1.5} aria-hidden="true" />
+                            <span>Move here</span>
                           </button>
                         </div>
                       );
@@ -270,7 +270,7 @@ export function MoveDestinationModal({
 
               {swapOptions.length > 0 && (
                 <div>
-                  <h3 style={{ margin: "4px 0 8px", fontSize: "0.86rem", fontWeight: 700 }}>
+                  <h3 style={{ margin: "4px 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
                     Valid Swaps ({swapOptions.length})
                   </h3>
                   <div className="stack" style={{ gap: 8 }}>
@@ -312,8 +312,8 @@ export function MoveDestinationModal({
                           disabled={busy}
                           onClick={() => onConfirmSwap(sc)}
                         >
-                          <ArrowLeftRight size={13} />
-                          Swap
+                          <ArrowLeftRight size={14} strokeWidth={1.5} aria-hidden="true" />
+                          <span>Swap</span>
                         </button>
                       </div>
                     ))}

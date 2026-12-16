@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
-  ArrowRight,
   CalendarPlus,
   CheckCircle2,
   Download,
@@ -29,6 +28,20 @@ const DAY_LABELS: Array<{ num: number; name: string }> = [
   { num: 5, name: "Fri" },
   { num: 6, name: "Sat" },
 ];
+
+const DATE_TIME_FMT = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+function formatWorkingDays(days: number[]): string {
+  const sorted = [...days].sort((a, b) => a - b);
+  if (sorted.join(",") === "1,2,3,4,5") return "Mon–Fri";
+  if (sorted.join(",") === "1,2,3,4,5,6") return "Mon–Sat";
+  return sorted.map((d) => DAY_LABELS.find((x) => x.num === d)?.name ?? String(d)).join(", ");
+}
 
 export function TermsImportsPage() {
   useDocumentTitle("Terms & Imports");
@@ -159,7 +172,6 @@ export function TermsImportsPage() {
       });
     },
     onError: () => {
-      // Fallback: clear local preview even if batch already expired
       setPreview(null);
       setSelectedFile(null);
     },
@@ -221,539 +233,583 @@ export function TermsImportsPage() {
         <div>
           <h1 className="page-title">Terms &amp; Workbook Imports</h1>
           <p className="page-subtitle">
-            Create academic terms and import BDU timetable workbooks. Every upload is validated
-            first—nothing is saved until you confirm.
+            Manage academic terms and validate BDU Excel workbooks before saving changes
           </p>
         </div>
-        {activeTerm && (
-          <Link to="/staff/timetable/generate" className="btn btn-primary btn-sm">
-            Generate &amp; Versions
-            <ArrowRight size={14} />
-          </Link>
-        )}
+        <div className="row">
+          <button type="button" className="btn btn-sm" onClick={handleDownloadTemplate}>
+            <Download size={15} strokeWidth={1.5} aria-hidden="true" />
+            <span>Download Blank Excel Template (.xlsx)</span>
+          </button>
+          {activeTerm && (
+            <Link to="/staff/timetable/generate" className="btn btn-primary btn-sm">
+              Generate &amp; Versions
+            </Link>
+          )}
+        </div>
       </div>
 
-      {/* Create Term */}
-      <section className="card" aria-labelledby="create-term-heading">
-        <div className="card-header">
-          <div>
-            <h2 id="create-term-heading" className="card-title">
-              Create Academic Term
-            </h2>
-            <p className="card-desc">
-              Each term holds its own courses, sections, rooms, offerings, and timetable versions.
-            </p>
-          </div>
+      {templateError && (
+        <div className="alert alert-error" role="alert">
+          <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+          <div className="alert-body">{templateError}</div>
+        </div>
+      )}
+
+      <div className="workspace-split">
+        {/* Primary Column: Workbook Import + Preview + Import History */}
+        <div className="stack" style={{ gap: 20 }}>
+          <section
+            className="card"
+            style={{ marginBottom: 0 }}
+            aria-labelledby="workbook-import-heading"
+          >
+            <div className="card-header">
+              <div>
+                <h2 id="workbook-import-heading" className="card-title">
+                  Workbook Import {activeTerm ? `— ${activeTerm.name}` : ""}
+                </h2>
+                <p className="card-desc">
+                  Upload a BDU timetable workbook (.xlsx) to inspect counts, warnings, and errors
+                  before committing
+                </p>
+              </div>
+            </div>
+
+            {importError && (
+              <div className="alert alert-error" role="alert">
+                <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                <div className="alert-body">{importError}</div>
+              </div>
+            )}
+            {importSuccess && (
+              <div className="alert alert-success" role="status">
+                <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
+                <div className="alert-body">{importSuccess}</div>
+              </div>
+            )}
+
+            {!activeTerm ? (
+              <EmptyState
+                icon={<FileSpreadsheet size={18} strokeWidth={1.5} />}
+                title="Select an academic term"
+                description="Create or choose an active term on the right before uploading a workbook."
+              />
+            ) : (
+              <form onSubmit={handleUploadPreview} className="stack" style={{ gap: 16 }}>
+                <FileDropzone
+                  id="workbook-file"
+                  label="Timetable Excel Workbook (.xlsx)"
+                  file={selectedFile}
+                  onFileChange={(f) => {
+                    setSelectedFile(f);
+                    setImportError(null);
+                  }}
+                />
+                <div className="row">
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={!selectedFile || previewMutation.isPending}
+                  >
+                    <Upload size={15} strokeWidth={1.5} aria-hidden="true" />
+                    <span>
+                      {previewMutation.isPending ? "Validating workbook…" : "Upload & Preview"}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {preview && (
+              <div
+                style={{
+                  borderTop: "1px solid var(--border)",
+                  paddingTop: 20,
+                  marginTop: 20,
+                }}
+                data-testid="import-preview-panel"
+              >
+                <div className="card-header">
+                  <h3 className="card-title">Preview Report — Batch #{preview.batch_id}</h3>
+                  <span className={`badge ${preview.ok ? "badge-success" : "badge-danger"}`}>
+                    {preview.ok ? "Valid — Ready to Confirm" : "Blocked — Validation Errors"}
+                  </span>
+                </div>
+
+                <div className="stat-grid">
+                  <div className="stat-box">
+                    <div className="stat-label">Sections</div>
+                    <div className="stat-value">{preview.counts.sections}</div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Courses</div>
+                    <div className="stat-value">{preview.counts.courses}</div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Teachers</div>
+                    <div className="stat-value">{preview.counts.teachers}</div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Rooms</div>
+                    <div className="stat-value">{preview.counts.rooms}</div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Offerings</div>
+                    <div className="stat-value">{preview.counts.offerings}</div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Errors</div>
+                    <div
+                      className="stat-value"
+                      style={{
+                        color: preview.counts.errors > 0 ? "var(--danger)" : "var(--success)",
+                      }}
+                    >
+                      {preview.counts.errors}
+                    </div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Warnings</div>
+                    <div className="stat-value">{preview.counts.warnings}</div>
+                  </div>
+                </div>
+
+                {!preview.ok && (
+                  <div className="alert alert-error" role="alert">
+                    <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <div className="alert-body">
+                      Cannot commit this workbook while {preview.counts.errors} validation error(s)
+                      exist. Fix the rows listed below in Excel and upload again.
+                    </div>
+                  </div>
+                )}
+
+                {preview.errors.length > 0 && (
+                  <div style={{ marginBottom: 16 }}>
+                    <h4
+                      style={{
+                        margin: "0 0 8px",
+                        color: "var(--danger)",
+                        fontSize: "0.875rem",
+                        fontWeight: 600,
+                      }}
+                    >
+                      Errors ({preview.errors.length})
+                    </h4>
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Sheet</th>
+                            <th className="num">Row</th>
+                            <th>Column</th>
+                            <th>Message</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.errors.map((err, idx) => (
+                            <tr key={`err-${idx}`}>
+                              <td>{err.sheet || "—"}</td>
+                              <td className="num mono">{err.row}</td>
+                              <td className="mono">{err.column || "—"}</td>
+                              <td>{err.message}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {preview.warnings.length > 0 && (
+                  <div style={{ marginBottom: 16 }}>
+                    <h4
+                      style={{
+                        margin: "0 0 8px",
+                        color: "var(--warning)",
+                        fontSize: "0.875rem",
+                        fontWeight: 600,
+                      }}
+                    >
+                      Warnings ({preview.warnings.length})
+                    </h4>
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Sheet</th>
+                            <th className="num">Row</th>
+                            <th>Column</th>
+                            <th>Message</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.warnings.map((w, idx) => (
+                            <tr key={`warn-${idx}`}>
+                              <td>{w.sheet || "—"}</td>
+                              <td className="num mono">{w.row}</td>
+                              <td className="mono">{w.column || "—"}</td>
+                              <td>{w.message}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {preview.duplicates && preview.duplicates.length > 0 && (
+                  <div style={{ marginBottom: 16 }}>
+                    <h4 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
+                      Duplicates ({preview.duplicates.length})
+                    </h4>
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th className="num">Row</th>
+                            <th>Key</th>
+                            <th>Message</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.duplicates.map((d, idx) => (
+                            <tr key={`dup-${idx}`}>
+                              <td className="num mono">{d.row}</td>
+                              <td className="mono">{d.key}</td>
+                              <td>{d.message}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {preview.changed_values && preview.changed_values.length > 0 && (
+                  <div style={{ marginBottom: 16 }}>
+                    <h4 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
+                      Changed Values ({preview.changed_values.length})
+                    </h4>
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th className="num">Row</th>
+                            <th>Changes</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.changed_values.map((cv, idx) => (
+                            <tr key={`chg-${idx}`}>
+                              <td className="num mono">{cv.row}</td>
+                              <td>
+                                {Object.entries(cv.changes)
+                                  .map(([k, v]) => `${k}: ${String(v.old)} → ${String(v.new)}`)
+                                  .join("; ")}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                <div className="row" style={{ justifyContent: "space-between", marginTop: 16 }}>
+                  <label className="check-chip">
+                    <input
+                      type="checkbox"
+                      checked={allowDelete}
+                      onChange={(e) => setAllowDelete(e.target.checked)}
+                    />
+                    <span>
+                      Remove records missing from this workbook (re-imports update and add by
+                      default)
+                    </span>
+                  </label>
+
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={cancelMutation.isPending}
+                      onClick={handleCancelPreview}
+                    >
+                      {cancelMutation.isPending ? "Cancelling…" : "Cancel"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!preview.ok || confirmMutation.isPending}
+                      onClick={() =>
+                        confirmMutation.mutate({
+                          termId: preview.term_id,
+                          batchId: preview.batch_id,
+                          del: allowDelete,
+                        })
+                      }
+                    >
+                      <CheckCircle2 size={15} strokeWidth={1.5} aria-hidden="true" />
+                      <span>{confirmMutation.isPending ? "Committing…" : "Confirm Import"}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Per-Term Import History */}
+          <section
+            className="card"
+            style={{ marginBottom: 0 }}
+            aria-labelledby="import-history-heading"
+          >
+            <div className="card-header">
+              <h2 id="import-history-heading" className="card-title">
+                Import History {activeTerm ? `— ${activeTerm.name}` : ""}
+              </h2>
+            </div>
+
+            {!activeTerm ? (
+              <p style={{ color: "var(--text-muted)", margin: 0, fontSize: "0.875rem" }}>
+                Select a term to view its workbook import history.
+              </p>
+            ) : historyQuery.isLoading ? (
+              <p style={{ color: "var(--text-muted)", margin: 0, fontSize: "0.875rem" }}>
+                Loading import history…
+              </p>
+            ) : !historyQuery.data || historyQuery.data.length === 0 ? (
+              <EmptyState
+                icon={<History size={18} strokeWidth={1.5} />}
+                title="No imports recorded for this term"
+                description="Uploaded workbooks, previews, cancellations, and committed imports for this term will appear here."
+              />
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Batch</th>
+                      <th>Workbook</th>
+                      <th>Status</th>
+                      <th>Summary</th>
+                      <th>Recorded</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historyQuery.data.map((b) => (
+                      <tr key={b.batch_id}>
+                        <td className="mono">#{b.batch_id}</td>
+                        <td style={{ fontWeight: 500 }}>{b.filename || "workbook.xlsx"}</td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              b.status === "committed"
+                                ? "badge-success"
+                                : b.status === "cancelled"
+                                  ? "badge-neutral"
+                                  : "badge-warning"
+                            }`}
+                          >
+                            {b.status}
+                          </span>
+                        </td>
+                        <td style={{ color: "var(--text-muted)" }}>
+                          {Object.entries(b.counts || {})
+                            .filter(([k]) =>
+                              [
+                                "sections",
+                                "courses",
+                                "teachers",
+                                "rooms",
+                                "offerings",
+                                "errors",
+                              ].includes(k)
+                            )
+                            .map(([k, v]) => `${k}: ${v}`)
+                            .join(" · ") || "—"}
+                        </td>
+                        <td
+                          className="mono"
+                          style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}
+                        >
+                          {b.committed_at
+                            ? DATE_TIME_FMT.format(new Date(b.committed_at))
+                            : b.created_at
+                              ? DATE_TIME_FMT.format(new Date(b.created_at))
+                              : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </div>
 
-        {createError && (
-          <div className="alert alert-error" role="alert">
-            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-            <div className="alert-body">{createError}</div>
-          </div>
-        )}
+        {/* Secondary Column: Academic Terms Selector + Create Term */}
+        <div className="stack" style={{ gap: 20 }}>
+          <section
+            className="card"
+            style={{ marginBottom: 0 }}
+            aria-labelledby="terms-list-heading"
+          >
+            <div className="card-header">
+              <h2 id="terms-list-heading" className="card-title">
+                Academic Terms ({terms.length})
+              </h2>
+            </div>
 
-        <form onSubmit={handleCreateSubmit} className="stack">
-          <div className="form-grid">
-            <div className="field">
-              <label htmlFor="term-name">Term Name</label>
-              <input
-                id="term-name"
-                className="input"
-                placeholder="e.g. 2019 EC Semester I"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
+            {termsQuery.isLoading && (
+              <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading terms…</p>
+            )}
+            {termsQuery.isError && (
+              <div className="alert alert-error" role="alert">
+                <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                <div className="alert-body">Failed to load terms.</div>
+              </div>
+            )}
+            {!termsQuery.isLoading && terms.length === 0 && (
+              <EmptyState
+                icon={<CalendarPlus size={18} strokeWidth={1.5} />}
+                title="No academic terms yet"
+                description="Create your first academic term below to begin importing course offerings."
               />
-            </div>
-            <div className="field">
-              <label htmlFor="term-year">Academic Year</label>
-              <input
-                id="term-year"
-                className="input"
-                placeholder="e.g. 2019 EC"
-                value={academicYear}
-                onChange={(e) => setAcademicYear(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="term-semester">Semester</label>
-              <input
-                id="term-semester"
-                className="input"
-                placeholder="e.g. Semester I"
-                value={semester}
-                onChange={(e) => setSemester(e.target.value)}
-              />
-            </div>
-          </div>
+            )}
 
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <div className="row" style={{ gap: 12 }}>
-              <span style={{ fontSize: "0.82rem", color: "var(--text-secondary)", fontWeight: 600 }}>
-                Working days:
-              </span>
-              {DAY_LABELS.map((d) => (
-                <label key={d.num} className="row" style={{ gap: 5, fontSize: "0.84rem" }}>
-                  <input
-                    type="checkbox"
-                    checked={workingDays.includes(d.num)}
-                    onChange={() => toggleDay(d.num)}
-                  />
-                  {d.name}
-                </label>
-              ))}
-            </div>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={createTermMutation.isPending}
-            >
-              <CalendarPlus size={15} />
-              {createTermMutation.isPending ? "Creating..." : "Create Term"}
-            </button>
-          </div>
-        </form>
-      </section>
-
-      {/* Term List */}
-      <section className="card" aria-labelledby="terms-list-heading">
-        <div className="card-header">
-          <h2 id="terms-list-heading" className="card-title">
-            Academic Terms ({terms.length})
-          </h2>
-        </div>
-
-        {termsQuery.isLoading && <p style={{ color: "var(--text-muted)" }}>Loading terms...</p>}
-        {termsQuery.isError && (
-          <div className="alert alert-error" role="alert">
-            <AlertCircle size={16} />
-            <div className="alert-body">Failed to load terms.</div>
-          </div>
-        )}
-        {!termsQuery.isLoading && terms.length === 0 && (
-          <EmptyState
-            icon={<CalendarPlus size={18} />}
-            title="No academic terms yet"
-            description="Create your first academic term above to begin importing course offerings and generating schedules."
-          />
-        )}
-
-        {terms.length > 0 && (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Academic Year</th>
-                  <th>Semester</th>
-                  <th>Working Days</th>
-                  <th style={{ width: 140 }}>Status</th>
-                </tr>
-              </thead>
-              <tbody>
+            {terms.length > 0 && (
+              <div className="term-list">
                 {terms.map((t) => {
                   const isActive = t.id === selectedTermId;
+                  const daysStr = formatWorkingDays(t.working_days);
                   return (
-                    <tr key={t.id}>
-                      <td>
-                        <strong>{t.name}</strong>
-                      </td>
-                      <td>{t.academic_year || "—"}</td>
-                      <td>{t.semester || "—"}</td>
-                      <td>
-                        {t.working_days
-                          .map((d) => DAY_LABELS.find((x) => x.num === d)?.name ?? d)
-                          .join(", ")}
-                      </td>
-                      <td>
-                        {isActive ? (
-                          <span className="active-term-indicator" aria-label="Active term">
-                            <span className="status-dot" />
-                            Active term
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => handleSelectTerm(t.id)}
-                          >
-                            Use term
-                          </button>
-                        )}
-                      </td>
-                    </tr>
+                    <div
+                      key={t.id}
+                      className={`term-row${isActive ? " term-row-active" : ""}`}
+                    >
+                      <div className="term-row-info">
+                        <div className="term-row-name">{t.name}</div>
+                        <div className="term-row-meta">
+                          {[t.academic_year, t.semester, daysStr].filter(Boolean).join(" · ")}
+                        </div>
+                      </div>
+                      {isActive ? (
+                        <span className="active-term-indicator" aria-label="Active term">
+                          <span className="status-dot" />
+                          Active term
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => handleSelectTerm(t.id)}
+                        >
+                          Use term
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+              </div>
+            )}
+          </section>
 
-      {/* Workbook Import */}
-      <section className="card" aria-labelledby="workbook-import-heading">
-        <div className="card-header">
-          <div>
-            <h2 id="workbook-import-heading" className="card-title">
-              Workbook Import {activeTerm ? `— ${activeTerm.name}` : ""}
-            </h2>
-            <p className="card-desc">
-              Upload a BDU timetable workbook (.xlsx) to inspect counts and validation issues before
-              committing changes.
-            </p>
-          </div>
-          <button type="button" className="btn btn-sm" onClick={handleDownloadTemplate}>
-            <Download size={14} />
-            Download Blank Excel Template (.xlsx)
-          </button>
-        </div>
+          <section
+            className="card"
+            style={{ marginBottom: 0 }}
+            aria-labelledby="create-term-heading"
+          >
+            <div className="card-header">
+              <div>
+                <h2 id="create-term-heading" className="card-title">
+                  Create Academic Term
+                </h2>
+                <p className="card-desc">
+                  Each term isolates its own courses, sections, rooms, and timetable versions
+                </p>
+              </div>
+            </div>
 
-        {templateError && (
-          <div className="alert alert-error" role="alert">
-            <AlertCircle size={16} />
-            <div className="alert-body">{templateError}</div>
-          </div>
-        )}
-        {importError && (
-          <div className="alert alert-error" role="alert">
-            <AlertCircle size={16} />
-            <div className="alert-body">{importError}</div>
-          </div>
-        )}
-        {importSuccess && (
-          <div className="alert alert-success" role="status">
-            <CheckCircle2 size={16} />
-            <div className="alert-body">{importSuccess}</div>
-          </div>
-        )}
+            {createError && (
+              <div className="alert alert-error" role="alert">
+                <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                <div className="alert-body">{createError}</div>
+              </div>
+            )}
 
-        {!activeTerm ? (
-          <EmptyState
-            icon={<FileSpreadsheet size={18} />}
-            title="Select an academic term"
-            description="Create or choose an active term above before uploading a workbook."
-          />
-        ) : (
-          <form onSubmit={handleUploadPreview} className="stack">
-            <FileDropzone
-              id="workbook-file"
-              label="Timetable Excel Workbook (.xlsx)"
-              file={selectedFile}
-              onFileChange={(f) => {
-                setSelectedFile(f);
-                setImportError(null);
-              }}
-            />
-            <div>
+            <form onSubmit={handleCreateSubmit} className="stack" style={{ gap: 14 }}>
+              <div className="field">
+                <label htmlFor="term-name">Term Name</label>
+                <input
+                  id="term-name"
+                  className="input"
+                  autoComplete="off"
+                  placeholder="e.g. 2019 EC Semester I…"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-grid" style={{ gridTemplateColumns: "1fr 1fr" }}>
+                <div className="field">
+                  <label htmlFor="term-year">Academic Year</label>
+                  <input
+                    id="term-year"
+                    className="input"
+                    autoComplete="off"
+                    placeholder="e.g. 2019 EC…"
+                    value={academicYear}
+                    onChange={(e) => setAcademicYear(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="term-semester">Semester</label>
+                  <input
+                    id="term-semester"
+                    className="input"
+                    autoComplete="off"
+                    placeholder="e.g. Semester I…"
+                    value={semester}
+                    onChange={(e) => setSemester(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <span style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", fontWeight: 500 }}>
+                  Working days
+                </span>
+                <div className="row" style={{ gap: 6 }}>
+                  {DAY_LABELS.map((d) => (
+                    <label key={d.num} className="check-chip">
+                      <input
+                        type="checkbox"
+                        checked={workingDays.includes(d.num)}
+                        onChange={() => toggleDay(d.num)}
+                      />
+                      <span>{d.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={!selectedFile || previewMutation.isPending}
+                disabled={createTermMutation.isPending}
+                style={{ width: "100%" }}
               >
-                <Upload size={15} />
-                {previewMutation.isPending ? "Validating workbook..." : "Upload & Preview"}
+                <CalendarPlus size={15} strokeWidth={1.5} aria-hidden="true" />
+                <span>{createTermMutation.isPending ? "Creating…" : "Create Term"}</span>
               </button>
-            </div>
-          </form>
-        )}
-
-        {preview && (
-          <div
-            style={{
-              borderTop: "1px solid var(--border)",
-              paddingTop: 18,
-              marginTop: 18,
-            }}
-            data-testid="import-preview-panel"
-          >
-            <div className="card-header">
-              <h3 className="card-title">Preview Report — Batch #{preview.batch_id}</h3>
-              <span className={`badge ${preview.ok ? "badge-success" : "badge-danger"}`}>
-                {preview.ok ? "Valid — Ready to Confirm" : "Blocked — Validation Errors"}
-              </span>
-            </div>
-
-            <div className="stat-grid">
-              <div className="stat-box">
-                <div className="stat-label">Sections</div>
-                <div className="stat-value">{preview.counts.sections}</div>
-              </div>
-              <div className="stat-box">
-                <div className="stat-label">Courses</div>
-                <div className="stat-value">{preview.counts.courses}</div>
-              </div>
-              <div className="stat-box">
-                <div className="stat-label">Teachers</div>
-                <div className="stat-value">{preview.counts.teachers}</div>
-              </div>
-              <div className="stat-box">
-                <div className="stat-label">Rooms</div>
-                <div className="stat-value">{preview.counts.rooms}</div>
-              </div>
-              <div className="stat-box">
-                <div className="stat-label">Offerings</div>
-                <div className="stat-value">{preview.counts.offerings}</div>
-              </div>
-              <div className="stat-box">
-                <div className="stat-label">Errors</div>
-                <div
-                  className="stat-value"
-                  style={{
-                    color: preview.counts.errors > 0 ? "var(--danger)" : "var(--success)",
-                  }}
-                >
-                  {preview.counts.errors}
-                </div>
-              </div>
-              <div className="stat-box">
-                <div className="stat-label">Warnings</div>
-                <div className="stat-value">{preview.counts.warnings}</div>
-              </div>
-            </div>
-
-            {!preview.ok && (
-              <div className="alert alert-error" role="alert">
-                <AlertCircle size={16} />
-                <div className="alert-body">
-                  Cannot commit this workbook while {preview.counts.errors} validation error(s)
-                  exist. Fix the rows listed below in Excel and upload again.
-                </div>
-              </div>
-            )}
-
-            {preview.errors.length > 0 && (
-              <div style={{ marginBottom: 14 }}>
-                <h4 style={{ margin: "0 0 8px", color: "var(--danger)", fontSize: "0.88rem" }}>
-                  Errors ({preview.errors.length})
-                </h4>
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Sheet</th>
-                        <th className="num">Row</th>
-                        <th>Column</th>
-                        <th>Message</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {preview.errors.map((err, idx) => (
-                        <tr key={`err-${idx}`}>
-                          <td>{err.sheet || "—"}</td>
-                          <td className="num">{err.row}</td>
-                          <td className="mono">{err.column || "—"}</td>
-                          <td>{err.message}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {preview.warnings.length > 0 && (
-              <div style={{ marginBottom: 14 }}>
-                <h4 style={{ margin: "0 0 8px", color: "var(--warning)", fontSize: "0.88rem" }}>
-                  Warnings ({preview.warnings.length})
-                </h4>
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Sheet</th>
-                        <th className="num">Row</th>
-                        <th>Column</th>
-                        <th>Message</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {preview.warnings.map((w, idx) => (
-                        <tr key={`warn-${idx}`}>
-                          <td>{w.sheet || "—"}</td>
-                          <td className="num">{w.row}</td>
-                          <td className="mono">{w.column || "—"}</td>
-                          <td>{w.message}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {preview.duplicates && preview.duplicates.length > 0 && (
-              <div style={{ marginBottom: 14 }}>
-                <h4 style={{ margin: "0 0 8px", fontSize: "0.88rem" }}>
-                  Duplicates ({preview.duplicates.length})
-                </h4>
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th className="num">Row</th>
-                        <th>Key</th>
-                        <th>Message</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {preview.duplicates.map((d, idx) => (
-                        <tr key={`dup-${idx}`}>
-                          <td className="num">{d.row}</td>
-                          <td className="mono">{d.key}</td>
-                          <td>{d.message}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {preview.changed_values && preview.changed_values.length > 0 && (
-              <div style={{ marginBottom: 14 }}>
-                <h4 style={{ margin: "0 0 8px", fontSize: "0.88rem" }}>
-                  Changed Values ({preview.changed_values.length})
-                </h4>
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th className="num">Row</th>
-                        <th>Changes</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {preview.changed_values.map((cv, idx) => (
-                        <tr key={`chg-${idx}`}>
-                          <td className="num">{cv.row}</td>
-                          <td>
-                            {Object.entries(cv.changes)
-                              .map(([k, v]) => `${k}: ${String(v.old)} → ${String(v.new)}`)
-                              .join("; ")}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            <div className="row" style={{ justifyContent: "space-between", marginTop: 14 }}>
-              <label className="row" style={{ gap: 6, fontSize: "0.84rem" }}>
-                <input
-                  type="checkbox"
-                  checked={allowDelete}
-                  onChange={(e) => setAllowDelete(e.target.checked)}
-                />
-                Remove records missing from this workbook (re-imports update and add by default)
-              </label>
-
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={cancelMutation.isPending}
-                  onClick={handleCancelPreview}
-                >
-                  {cancelMutation.isPending ? "Cancelling..." : "Cancel"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={!preview.ok || confirmMutation.isPending}
-                  onClick={() =>
-                    confirmMutation.mutate({
-                      termId: preview.term_id,
-                      batchId: preview.batch_id,
-                      del: allowDelete,
-                    })
-                  }
-                >
-                  <CheckCircle2 size={15} />
-                  {confirmMutation.isPending ? "Committing..." : "Confirm Import"}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Per-Term Import History */}
-      <section className="card" aria-labelledby="import-history-heading">
-        <div className="card-header">
-          <h2 id="import-history-heading" className="card-title">
-            Import History {activeTerm ? `— ${activeTerm.name}` : ""}
-          </h2>
+            </form>
+          </section>
         </div>
-
-        {!activeTerm ? (
-          <p style={{ color: "var(--text-muted)", margin: 0 }}>
-            Select a term to view its workbook import history.
-          </p>
-        ) : historyQuery.isLoading ? (
-          <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading import history...</p>
-        ) : !historyQuery.data || historyQuery.data.length === 0 ? (
-          <EmptyState
-            icon={<History size={18} />}
-            title="No imports recorded for this term"
-            description="Uploaded workbooks, previews, cancellations, and committed imports for this term will appear here."
-          />
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Batch</th>
-                  <th>Workbook</th>
-                  <th>Status</th>
-                  <th>Summary</th>
-                  <th>Recorded</th>
-                </tr>
-              </thead>
-              <tbody>
-                {historyQuery.data.map((b) => (
-                  <tr key={b.batch_id}>
-                    <td className="mono">#{b.batch_id}</td>
-                    <td>
-                      <strong>{b.filename || "workbook.xlsx"}</strong>
-                    </td>
-                    <td>
-                      <span
-                        className={`badge ${
-                          b.status === "committed"
-                            ? "badge-success"
-                            : b.status === "cancelled"
-                              ? "badge-neutral"
-                              : "badge-warning"
-                        }`}
-                      >
-                        {b.status}
-                      </span>
-                    </td>
-                    <td style={{ color: "var(--text-muted)" }}>
-                      {Object.entries(b.counts || {})
-                        .filter(([k]) =>
-                          ["sections", "courses", "teachers", "rooms", "offerings", "errors"].includes(k)
-                        )
-                        .map(([k, v]) => `${k}: ${v}`)
-                        .join(" · ") || "—"}
-                    </td>
-                    <td className="mono" style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
-                      {b.committed_at
-                        ? new Date(b.committed_at).toLocaleString()
-                        : b.created_at
-                          ? new Date(b.created_at).toLocaleString()
-                          : "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      </div>
     </div>
   );
 }

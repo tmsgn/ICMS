@@ -136,5 +136,22 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Tablet touch drag emulation (`768x1024`, `has_touch=True`, CDP `Input.dispatchTouchEvent`): `TouchSensor` activated on hold and completed a valid drop (`CS-2B-DCCN-LEC` -> `4:P1`, 0 violations).
   - Screenshots saved under `docs/screenshots/`: before polish (`10-drag-highlights.png`, `11-drag-hover-reason.png`, `12-lab-pair-move.png`, `13-swap-sessions.png`, `14-undo-redo-history.png`) and after polish (`15-drag-quiet-light.png`, `16-drag-quiet-dark.png`, `17-lab-pair-both-bands.png`, `18-move-picker-dark.png`).
 
+### Weak-Spot Hardening (`feat/timetable-dragdrop-polish`)
+- **Normalized `tt_manual_edits` table (`0004_tt_manual_edits`)**:
+  - Replaced JSON-array history storage inside `TTVersion.settings_json` with dedicated `tt_manual_edits` table (`TTManualEdit`, unique `(version_id, seq)`, FK `tt_versions.id ON DELETE CASCADE`, `JSONBVariant` `before_json`/`after_json`, `is_active`, `created_at`) and portable SQLite/PostgreSQL Alembic migration `backend/alembic/versions/0004_tt_manual_edits.py`.
+  - Repository (`repository.py`) trims oldest rows beyond 100 via `DELETE`, retains only scalar `_manual_meta` (`revision`, `trimmed_count`, `next_seq`) on `settings_json`, and strips any legacy `_manual_history` key. Verified up/down/up migration round-trip, 105-edit trim cap (100 rows kept), and cascade delete on version removal.
+- **Zero-shift floating Drag Inspector HUD (`BduGrid.tsx`, `theme.css`)**:
+  - Converted `.drag-inspector` into a fixed bottom floating HUD (`position: fixed; bottom: 16px; pointer-events: none`) that flips to `top: 12px` when hovering bottom periods `P8–P10`, eliminating the ~70 px vertical layout shift on drag start (`0.0 px` measured on both desktop `1280x800` and portrait tablet `768x1024`) without obstructing day headers or the `DragOverlay` card.
+- **Portrait tablet (`768px`) zero-horizontal-scroll grid (`theme.css`, `BduGrid.tsx`)**:
+  - Raised the `.shell`/`.sidebar` stack-to-top-bar breakpoint from `720px` to `820px` (preserving the compact `214px` side-by-side sidebar on `821px–1024px`, e.g. 150% DPI laptops at `~853px`, while giving `768px` portrait tablets full width) and tuned compact grid sizing (`.bdu-grid { min-width: 0 }`) plus `<DndContext autoScroll={{ layoutShiftCompensation: false }}>`.
+  - Measured `0 px` horizontal overflow (`docScroll=768/docClient=768`, `wrapScroll=708/wrapClient=708`) and verified CDP touch long-press + slide + drop (`0 violations`, `0` console errors) at `768x1024`.
+- **Verification & Screenshots**:
+  - Full backend suite (`python -m pytest -q` from `backend/`): **249 passed, 6 skipped (PostgreSQL-only; Docker Desktop daemon not running), 0 failed**.
+  - Frontend Vitest (`npm test` in `web/`): **26 passed (6 files), 0 failed**.
+  - Production build (`npm run build` in `web/`): `tsc -b && vite build` **passed** (`dist/assets/index-*.js` 409.51 kB / 121.30 kB gzip, `index-*.css` 28.37 kB).
+  - `axe-core` accessibility audit (`python web/e2e/a11y_audit.py`, 10 states including `Move-to Picker Open`, `Mid-Drag Light`, `Mid-Drag Dark`): **0 critical, 0 serious, 0 moderate, 0 minor**.
+  - Playwright E2E smoke (`python web/e2e/smoke_timetable.py`, Alembic upgraded through `0004_tt_manual_edits`): **1/1 passed**.
+  - Screenshots saved under `docs/screenshots/`: `19-tablet-touch-drag.png` (portrait `768x1024` touch drag with 0 px horizontal overflow) and `20-floating-inspector-zero-shift.png` (desktop `1280x800` zero-shift floating bottom HUD).
+
 ## Exact Next Step
-Timetable module (backend engine, DB/migrations, Excel imports, officer/public APIs, exam scheduling, PDF/Excel exports, redesigned web dashboard, and live drag-and-drop scheduling with feasibility, swaps, quality deltas, and undo/redo) is merged and green on `main`. Ready for Dorm and Cafeteria module integration.
+Review and merge `feat/timetable-dragdrop-polish` into `main` (ready for PR). Timetable module is complete and green; ready for Dorm and Cafeteria module integration.

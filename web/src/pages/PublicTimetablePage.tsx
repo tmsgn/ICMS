@@ -61,8 +61,8 @@ export function PublicTimetablePage() {
       onClick={() => window.print()}
       disabled={!sectionQuery.data}
     >
-      <Printer size={14} />
-      Print
+      <Printer size={15} strokeWidth={1.5} aria-hidden="true" />
+      <span>Print</span>
     </button>
   );
 
@@ -72,24 +72,21 @@ export function PublicTimetablePage() {
         <div>
           <h1 className="page-title">Published Class Timetable</h1>
           <p className="page-subtitle">
-            Choose your department and section to view the official published schedule. Times are
-            shown in Ethiopian local time.
+            Official weekly class schedules in Ethiopian local time
           </p>
         </div>
       </div>
 
       {deptsQuery.isLoading && (
         <div className="card">
-          <p style={{ color: "var(--text-muted)", margin: 0 }}>
-            Loading published departments...
-          </p>
+          <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading published departments…</p>
         </div>
       )}
 
       {isUnpublished404 && (
         <EmptyState
           testId="public-empty-state"
-          icon={<CalendarOff size={20} />}
+          icon={<CalendarOff size={18} strokeWidth={1.5} />}
           title="No published timetable yet"
           description="The timetable office has not published a class schedule for the current term yet. Check back once the schedule is released."
         />
@@ -98,15 +95,15 @@ export function PublicTimetablePage() {
       {deptsQuery.isError && !isUnpublished404 && (
         <div className="alert alert-error" role="alert">
           <div className="alert-body">
-            Unable to load published timetable data right now. Please try again shortly.
+            Unable to load published timetable data right now. Try again shortly.
           </div>
         </div>
       )}
 
       {!deptsQuery.isLoading && departments.length > 0 && (
         <>
-          <section className="card no-print" aria-label="Department and Section Picker">
-            <div className="form-grid">
+          <section className="public-picker-bar no-print" aria-label="Department and Section Picker">
+            <div className="public-picker-fields">
               <div className="field">
                 <label htmlFor="public-department">Department</label>
                 <select
@@ -145,13 +142,30 @@ export function PublicTimetablePage() {
                 </select>
               </div>
             </div>
+
+            {sections.length > 1 && sections.length <= 10 && (
+              <div className="section-chips" role="group" aria-label="Quick section switcher">
+                {sections.map((s) => {
+                  const active = s.code === selectedSectionCode;
+                  return (
+                    <button
+                      key={s.code}
+                      type="button"
+                      className={`section-chip${active ? " section-chip-active" : ""}`}
+                      aria-pressed={active}
+                      onClick={() => setSelectedSectionCode(s.code)}
+                    >
+                      {s.display_name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {sectionQuery.isLoading && (
             <div className="card">
-              <p style={{ color: "var(--text-muted)", margin: 0 }}>
-                Loading section timetable...
-              </p>
+              <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading section timetable…</p>
             </div>
           )}
 
@@ -180,7 +194,11 @@ export function PublicTimetablePage() {
                       <>
                         {" "}
                         · Published{" "}
-                        {new Date(sectionQuery.data.published_at).toLocaleDateString()}
+                        {new Intl.DateTimeFormat(undefined, {
+                          year: "numeric",
+                          month: "short",
+                          day: "numeric",
+                        }).format(new Date(sectionQuery.data.published_at))}
                       </>
                     )}
                   </p>
@@ -197,18 +215,20 @@ export function PublicTimetablePage() {
                     onClick={() => setForceWeekOnMobile((v) => !v)}
                     aria-label={forceWeekOnMobile ? "Switch to day view" : "Switch to week grid"}
                   >
-                    {forceWeekOnMobile ? <List size={14} /> : <Columns3 size={14} />}
+                    {forceWeekOnMobile ? (
+                      <List size={15} strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <Columns3 size={15} strokeWidth={1.5} aria-hidden="true" />
+                    )}
                     <span>{forceWeekOnMobile ? "Day view" : "Week grid"}</span>
                   </button>
                 </div>
               </div>
 
-              {/* Desktop BDU grid (also shown in print or when user toggles Week grid on phone) */}
               <div className="public-desktop-grid">
                 <BduPublicGrid timetable={sectionQuery.data} />
               </div>
 
-              {/* Mobile day-by-day agenda view (default <= 720px) */}
               <div className="public-mobile-agenda">
                 <BduPublicDayAgenda timetable={sectionQuery.data} />
               </div>

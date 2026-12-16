@@ -177,6 +177,7 @@ def test_alembic_0003_timetable_upgrade_and_downgrade(tmp_path: Path) -> None:
             "tt_generation_jobs",
             "tt_placed_sessions",
             "tt_violations",
+            "tt_manual_edits",
             "tt_exam_slots",
             "tt_exam_invigilators",
             "tt_exams",
@@ -192,6 +193,7 @@ def test_alembic_0003_timetable_upgrade_and_downgrade(tmp_path: Path) -> None:
     try:
         tables_after = set(inspect(eng2).get_table_names())
         assert "tt_terms" not in tables_after
+        assert "tt_manual_edits" not in tables_after
         assert "users" in tables_after
     finally:
         eng2.dispose()

@@ -28,7 +28,7 @@ from app.modules.timetable.engine.validator import validate
 from app.modules.timetable.engine.versions import version_metrics
 from app.modules.timetable.importer import read_workbook
 from app.modules.timetable.importers import upsert_import_data_into_term
-from app.modules.timetable.models import TTTerm
+from app.modules.timetable.models import TTManualEdit, TTTerm, TTVersion
 from app.modules.timetable.repository import load_term_import_data, save_solver_version
 
 from tests.core.conftest import SyncASGIClient
@@ -564,6 +564,19 @@ def test_lab_pair_accepts_other_band_drop_and_history_caps_at_100(dragdrop_env) 
     assert u.status_code == 200
     assert u.json()["history_trimmed"] is True
     assert u.json()["trimmed_count"] == 5
+
+    # Verify edits are stored in the normalized tt_manual_edits table (NOT inline in settings_json)
+    rows = list(_db.scalars(select(TTManualEdit).where(TTManualEdit.version_id == vid)))
+    assert len(rows) == 100
+    ver_obj = _db.get(TTVersion, vid)
+    assert ver_obj is not None
+    assert "_manual_history" not in (ver_obj.settings_json or {})
+
+    # Verify deleting the version cascades and removes all tt_manual_edits rows
+    _db.delete(ver_obj)
+    _db.commit()
+    remaining = list(_db.scalars(select(TTManualEdit).where(TTManualEdit.version_id == vid)))
+    assert remaining == []
 
 
 def test_dragdrop_routes_rbac_401_403_200(dragdrop_env) -> None:
