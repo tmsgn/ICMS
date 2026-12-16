@@ -326,6 +326,16 @@ export interface ClassPlacement {
   start: number;
   end: number;
   room_code: string;
+  course_code?: string;
+  course_name?: string;
+  session_type?: string;
+  group?: string | null;
+  sections?: string[];
+  teachers?: string[];
+  day_name?: string;
+  time_label?: string;
+  room_display?: string;
+  display_label?: string;
 }
 
 export interface ExamPlacement {
@@ -337,7 +347,9 @@ export interface ExamPlacement {
 
 export interface ViolationItem {
   kind: string;
+  rule_label?: string;
   message: string;
+  display_message?: string;
 }
 
 export interface VersionDetail extends VersionSummary {
@@ -499,10 +511,13 @@ export const api = {
       room_code: string;
     }
   ) =>
-    apiRequest<{ ok: boolean; version_id: number; violation_kinds: string[]; violations: ViolationItem[] }>(
-      `/timetable/versions/${versionId}/move`,
-      { method: "POST", body: payload }
-    ),
+    apiRequest<{
+      ok: boolean;
+      version_id: number;
+      display_message?: string;
+      violation_kinds: string[];
+      violations: ViolationItem[];
+    }>(`/timetable/versions/${versionId}/move`, { method: "POST", body: payload }),
 
   swapSessions: (
     versionId: number,
@@ -513,10 +528,13 @@ export const api = {
       second_occurrence: number;
     }
   ) =>
-    apiRequest<{ ok: boolean; version_id: number; violation_kinds: string[]; violations: ViolationItem[] }>(
-      `/timetable/versions/${versionId}/swap`,
-      { method: "POST", body: payload }
-    ),
+    apiRequest<{
+      ok: boolean;
+      version_id: number;
+      display_message?: string;
+      violation_kinds: string[];
+      violations: ViolationItem[];
+    }>(`/timetable/versions/${versionId}/swap`, { method: "POST", body: payload }),
 
   publishVersion: (versionId: number) =>
     apiRequest<{ id: number; status: string; version_number: number }>(

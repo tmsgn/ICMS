@@ -38,25 +38,79 @@ type AdjustTab = "move" | "swap";
 interface RejectedDetail {
   message?: string;
   violation_kinds?: string[];
+  rule_labels?: string[];
   violations?: ViolationItem[];
+}
+
+const FALLBACK_RULE_LABELS: Record<string, string> = {
+  teacher_clash: "Instructor double-booked",
+  room_clash: "Room double-booked",
+  group_clash: "Student group clash",
+  lunch: "Overlaps lunch break",
+  lunch_overlap: "Overlaps lunch break",
+  day: "Invalid teaching day",
+  block: "Invalid period slot",
+  room: "Unknown room",
+  room_capacity: "Room capacity too small",
+  room_type: "Wrong room type",
+  room_feature: "Missing room equipment",
+  availability: "Instructor unavailable",
+  workload: "Instructor workload exceeded",
+  occurrence: "Missing or extra weekly session",
+  repeated_day: "Repeated on the same day",
+  unknown_session: "Unknown course session",
+  band: "Outside allowed teaching band",
+  pair: "Linked sessions on same day",
+  lab_mix: "Lab mixed with lecture in same half-day",
+  invigilator_clash: "Invigilator double-booked",
+  invigilator_availability: "Invigilator unavailable",
+  section_daily_limit: "Section exceeds daily exam limit",
+  common_course_sync: "Common-course exams not synchronized",
+};
+
+function getRuleLabel(kind: string, explicit?: string): string {
+  if (explicit && explicit.trim()) return explicit;
+  const norm = kind.trim().toLowerCase();
+  return FALLBACK_RULE_LABELS[norm] ?? norm.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+}
+
+function formatPlacementFallbackLabel(p: ClassPlacement): string {
+  if (p.display_label) return p.display_label;
+  const dName = p.day_name ?? BDU_DAYS.find((d) => d.num === p.day)?.name ?? `Day ${p.day}`;
+  const blk = BDU_TEACHING_BLOCKS.find((b) => b.startMin === p.start);
+  const tLabel = p.time_label ?? (blk ? `${blk.ethiopianLabel} EC` : blockCodeForStartMinute(p.start));
+  const title = p.course_name || "Class Session";
+  const tags = [p.session_type, p.group].filter(Boolean).join(" ");
+  const secs = p.sections && p.sections.length > 0 ? p.sections.join(", ") : "";
+  const room = p.room_display || p.room_code;
+  const parts = [tags, secs, `${dName}, ${tLabel}`, room].filter(Boolean);
+  return `${title} (${parts.join(" · ")})`;
 }
 
 function extractRejectInfo(err: unknown): {
   message: string;
   kinds: string[];
+  labels: string[];
   violations: ViolationItem[];
 } {
   if (err instanceof ApiError && err.detail && typeof err.detail === "object") {
     const d = err.detail as RejectedDetail;
+    const kinds = Array.isArray(d.violation_kinds) ? d.violation_kinds : [];
+    const labels =
+      Array.isArray(d.rule_labels) && d.rule_labels.length === kinds.length
+        ? d.rule_labels
+        : kinds.map((k) => getRuleLabel(k));
     return {
       message: d.message || err.message,
-      kinds: Array.isArray(d.violation_kinds) ? d.violation_kinds : [],
+      kinds,
+      labels,
       violations: Array.isArray(d.violations) ? d.violations : [],
     };
   }
   return {
     message: err instanceof Error ? err.message : "Manual adjustment failed.",
     kinds: [],
+    labels: [],
     violations: [],
   };
 }
@@ -90,6 +144,7 @@ export function VersionViewerPage() {
   const [adjustError, setAdjustError] = useState<{
     message: string;
     kinds: string[];
+    labels: string[];
     violations: ViolationItem[];
   } | null>(null);
   const [actionBanner, setActionBanner] = useState<{
@@ -208,11 +263,15 @@ export function VersionViewerPage() {
     const byKey = new Map<string, string>();
     for (const c of gridCells) {
       const grp = c.group ? ` ${c.group}` : "";
-      const dayShort = c.day_name ? c.day_name.slice(0, 3) : `Day ${c.day}`;
-      const blk = c.start_block || blockCodeForStartMinute(c.start);
+      const secStr = c.sections && c.sections.length > 0 ? `${c.sections.join(", ")} · ` : "";
+      const dayLabel = c.day_name || BDU_DAYS.find((d) => d.num === c.day)?.name || `Day ${c.day}`;
+      const startPart = c.start_label ? c.start_label.split("-")[0] : "";
+      const endPart = c.end_label ? c.end_label.split("-").slice(-1)[0] : "";
+      const timeRange =
+        startPart && endPart ? `${startPart}-${endPart} EC` : c.start_label || "";
       byKey.set(
         entryKey(c),
-        `${c.course_name} (${c.session_type}${grp} · ${dayShort} ${blk} · ${c.room})`
+        `${c.course_name} (${c.session_type}${grp} · ${secStr}${dayLabel}, ${timeRange} · ${c.room_display || c.room})`
       );
     }
 
@@ -228,9 +287,7 @@ export function VersionViewerPage() {
 
     return baseList.map((p) => {
       const k = entryKey(p);
-      const dayShort = BDU_DAYS.find((d) => d.num === p.day)?.name.slice(0, 3) ?? `Day ${p.day}`;
-      const fallback = `${p.session_code} (${dayShort} ${blockCodeForStartMinute(p.start)} · ${p.room_code})`;
-      return { key: k, label: byKey.get(k) ?? fallback };
+      return { key: k, label: byKey.get(k) ?? formatPlacementFallbackLabel(p) };
     });
   }, [
     gridQuery.data,
@@ -251,10 +308,15 @@ export function VersionViewerPage() {
         room_code: moveRoom.trim(),
       });
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       setAdjustError(null);
+      const dName = BDU_DAYS.find((d) => d.num === moveDay)?.name ?? `Day ${moveDay}`;
+      const blk = BDU_TEACHING_BLOCKS.find((b) => b.code === moveStartBlock);
+      const timeStr = blk ? `${blk.ethiopianLabel} EC` : moveStartBlock;
+      const courseLabel = selectedPlacement?.course_name || "session";
       setAdjustSuccess(
-        `Moved ${selectedPlacement?.session_code} to Day ${moveDay} ${moveStartBlock} in ${moveRoom} (0 violations).`
+        res.display_message ||
+          `Moved ${courseLabel} to ${dName}, ${timeStr} in ${moveRoom} (0 violations).`
       );
       queryClient.invalidateQueries({ queryKey: ["timetable", "version", numericId] });
     },
@@ -276,10 +338,12 @@ export function VersionViewerPage() {
         second_occurrence: secondPlacement.occurrence,
       });
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       setAdjustError(null);
+      const firstLabel = selectedPlacement?.course_name || "first session";
+      const secondLabel = secondPlacement?.course_name || "second session";
       setAdjustSuccess(
-        `Swapped ${selectedPlacement?.session_code} and ${secondPlacement?.session_code} (0 violations).`
+        res.display_message || `Swapped ${firstLabel} and ${secondLabel} (0 violations).`
       );
       queryClient.invalidateQueries({ queryKey: ["timetable", "version", numericId] });
     },
@@ -526,11 +590,12 @@ export function VersionViewerPage() {
             </div>
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               {violations.map((v, idx) => (
-                <li key={idx} style={{ marginBottom: 6 }}>
-                  <span className="badge badge-danger" style={{ marginRight: 8 }}>
-                    {v.kind}
+                <li key={idx} style={{ marginBottom: 8 }}>
+                  <span className="badge badge-danger" style={{ marginRight: 6 }}>
+                    {getRuleLabel(v.kind, v.rule_label)}
                   </span>
-                  <span>{v.message}</span>
+                  <code className="rule-id-muted">({v.kind})</code>{" "}
+                  <span>{v.display_message || v.message}</span>
                 </li>
               ))}
             </ul>
@@ -764,10 +829,13 @@ export function VersionViewerPage() {
                         gap: 6,
                       }}
                     >
-                      <span>Violated rule(s):</span>
+                      <span>Rule(s) violated:</span>
                       {adjustError.kinds.map((k, idx) => (
                         <React.Fragment key={k}>
-                          <span className="badge badge-danger">{k}</span>
+                          <span className="badge badge-danger">
+                            {adjustError.labels[idx] || getRuleLabel(k)}
+                          </span>
+                          <code className="rule-id-muted">({k})</code>
                           {idx < adjustError.kinds.length - 1 ? " " : ""}
                         </React.Fragment>
                       ))}
@@ -777,7 +845,9 @@ export function VersionViewerPage() {
                     <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
                       {adjustError.violations.map((v, i) => (
                         <li key={i}>
-                          <strong>{v.kind}</strong>: {v.message}
+                          <strong>{getRuleLabel(v.kind, v.rule_label)}</strong>
+                          <code className="rule-id-muted">({v.kind})</code>:{" "}
+                          {v.display_message || v.message}
                         </li>
                       ))}
                     </ul>

@@ -738,6 +738,13 @@ a:hover {
   color: var(--danger);
 }
 
+.rule-id-muted {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  margin-left: 4px;
+}
+
 .status-dot {
   width: 7px;
   height: 7px;

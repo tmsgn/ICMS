@@ -39,8 +39,38 @@ const CLEAN_VERSION = {
     sections_using_more_than_one_room: 0,
   },
   placements: [
-    { session_code: "CS-3A-LEC1", occurrence: 0, day: 1, start: 480, end: 600, room_code: "R101" },
-    { session_code: "CS-3A-LEC2", occurrence: 0, day: 2, start: 600, end: 720, room_code: "R101" },
+    {
+      session_code: "CS-3A-LEC1",
+      occurrence: 0,
+      day: 1,
+      start: 480,
+      end: 600,
+      room_code: "R101",
+      course_name: "Database Systems",
+      session_type: "Lec",
+      group: null,
+      sections: ["CS Year 3 A"],
+      day_name: "Monday",
+      time_label: "2:00-3:45 EC",
+      room_display: "Hall 101",
+      display_label: "Database Systems (Lec · CS Year 3 A · Monday, 2:00-3:45 EC · Hall 101)",
+    },
+    {
+      session_code: "CS-3A-LEC2",
+      occurrence: 0,
+      day: 2,
+      start: 600,
+      end: 720,
+      room_code: "R101",
+      course_name: "Operating Systems",
+      session_type: "Lec",
+      group: null,
+      sections: ["CS Year 3 A"],
+      day_name: "Tuesday",
+      time_label: "3:50-5:25 EC",
+      room_display: "Hall 101",
+      display_label: "Operating Systems (Lec · CS Year 3 A · Tuesday, 3:50-5:25 EC · Hall 101)",
+    },
   ],
   violations: [],
 };
@@ -150,9 +180,10 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
     renderViewer("42");
 
     const panel = await screen.findByTestId("violation-panel");
+    expect(panel).toHaveTextContent("Instructor double-booked");
     expect(panel).toHaveTextContent("teacher_clash");
     expect(panel).toHaveTextContent("Dr. Abebe double-booked on Monday P1.");
-    expect(panel).toHaveTextContent("lunch_overlap");
+    expect(panel).toHaveTextContent("Overlaps lunch break");
 
     expect(screen.getByRole("button", { name: /^publish$/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /export pdf/i })).toBeDisabled();
@@ -221,9 +252,12 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
     await user.click(screen.getByRole("button", { name: /apply move/i }));
 
     const errBanner = await screen.findByTestId("adjust-error-banner");
+    expect(errBanner).toHaveTextContent("Room double-booked");
     expect(errBanner).toHaveTextContent("room_clash");
     expect(errBanner).toHaveTextContent("stored timetable unchanged");
-    expect(screen.getByText("Database Systems")).toBeInTheDocument();
+    // Session Placement dropdown shows human-readable course name, not raw session_code
+    expect(screen.getByLabelText(/session placement/i)).not.toHaveTextContent("CS-3A-LEC1");
+    expect(screen.getByLabelText(/session placement/i)).toHaveTextContent("Database Systems");
   });
 
   it("applies a valid manual move and refreshes the grid", async () => {
@@ -253,7 +287,14 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
       if (url.endsWith("/timetable/versions/42/move") && init?.method === "POST") {
         moved = true;
         return new Response(
-          JSON.stringify({ ok: true, version_id: 42, violation_kinds: [], violations: [] }),
+          JSON.stringify({
+            ok: true,
+            version_id: 42,
+            display_message:
+              "Moved Database Systems (Lec, CS Year 3 A) to Wednesday, 7:35-9:20 EC in Hall 101 (0 violations).",
+            violation_kinds: [],
+            violations: [],
+          }),
           { status: 200 }
         );
       }
@@ -268,7 +309,9 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
     await user.selectOptions(screen.getByLabelText(/target start period/i), "P6");
     await user.click(screen.getByRole("button", { name: /apply move/i }));
 
-    expect(await screen.findByText(/Moved CS-3A-LEC1 to Day 3 P6 in R101/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Moved Database Systems \(Lec, CS Year 3 A\) to Wednesday, 7:35-9:20 EC/i)
+    ).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByText("Manually edited")).toBeInTheDocument();
     });

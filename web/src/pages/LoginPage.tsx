@@ -75,7 +75,7 @@ export function LoginPage() {
           </ul>
         </div>
 
-        <div style={{ fontSize: "0.78rem", color: "#94a3b8" }}>
+        <div style={{ fontSize: "0.78rem", color: "#cbd5e1" }}>
           Faculty of Computing · Staff Access Only
         </div>
       </aside>

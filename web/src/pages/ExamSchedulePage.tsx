@@ -4,12 +4,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Code2,
   Download,
   FileSpreadsheet,
   GraduationCap,
   Info,
   Play,
-  Settings2,
+  Plus,
+  Save,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import { api, ApiError } from "../api/client";
@@ -17,32 +22,113 @@ import { EmptyState, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
 
-const SAMPLE_EXAM_SETUP = JSON.stringify(
-  {
-    exam_days: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"],
-    slots: [
-      { code: "AM", label: "Morning (2:30-5:30 EC)", sort_order: 1 },
-      { code: "PM", label: "Afternoon (8:00-11:00 EC)", sort_order: 2 },
-    ],
-    invigilators: [
-      { name: "Invigilator 1", available_days: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"] },
-      { name: "Invigilator 2", available_days: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"] },
-    ],
-    exams: [
-      {
-        code: "EX-01",
-        course_code: "COMP101",
-        course_name: "Introduction to Computing",
-        section_codes: ["CS1A"],
-        common_group: "",
-        invigilators: ["Invigilator 1"],
-        min_capacity: 30,
-      },
-    ],
-  },
-  null,
-  2
-);
+interface ExamSlotDraft {
+  code: string;
+  label: string;
+  sort_order: number;
+}
+
+interface InvigilatorDraft {
+  name: string;
+  available_days: string[];
+}
+
+interface ExamItemDraft {
+  code: string;
+  course_code: string;
+  course_name: string;
+  section_codes_text: string;
+  common_group: string;
+  invigilators: string[];
+  min_capacity: number;
+}
+
+interface ExamSetupDraft {
+  exam_days: string[];
+  slots: ExamSlotDraft[];
+  invigilators: InvigilatorDraft[];
+  exams: ExamItemDraft[];
+}
+
+const DEFAULT_DRAFT: ExamSetupDraft = {
+  exam_days: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"],
+  slots: [
+    { code: "AM", label: "Morning (2:30-5:30 EC)", sort_order: 1 },
+    { code: "PM", label: "Afternoon (8:00-11:00 EC)", sort_order: 2 },
+  ],
+  invigilators: [
+    { name: "Invigilator 1", available_days: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"] },
+    { name: "Invigilator 2", available_days: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"] },
+  ],
+  exams: [
+    {
+      code: "EX-01",
+      course_code: "COMP101",
+      course_name: "Introduction to Computing",
+      section_codes_text: "CS-2A",
+      common_group: "",
+      invigilators: ["Invigilator 1"],
+      min_capacity: 30,
+    },
+  ],
+};
+
+function draftToPayload(draft: ExamSetupDraft) {
+  return {
+    exam_days: draft.exam_days.map((d) => d.trim()).filter(Boolean),
+    slots: draft.slots.map((s, idx) => ({
+      code: s.code.trim(),
+      label: s.label.trim(),
+      sort_order: Number(s.sort_order) || idx + 1,
+    })),
+    invigilators: draft.invigilators
+      .filter((inv) => inv.name.trim())
+      .map((inv) => ({
+        name: inv.name.trim(),
+        available_days: inv.available_days.filter((d) => draft.exam_days.includes(d)),
+      })),
+    exams: draft.exams.map((ex) => ({
+      code: ex.code.trim(),
+      course_code: ex.course_code.trim(),
+      course_name: ex.course_name.trim(),
+      section_codes: ex.section_codes_text
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      common_group: ex.common_group.trim(),
+      invigilators: ex.invigilators,
+      min_capacity: Number(ex.min_capacity) || 1,
+    })),
+  };
+}
+
+function validateDraft(draft: ExamSetupDraft): string[] {
+  const issues: string[] = [];
+  const days = draft.exam_days.map((d) => d.trim()).filter(Boolean);
+  if (days.length === 0) issues.push("Add at least one exam day.");
+  if (draft.slots.length === 0) issues.push("Add at least one exam slot.");
+  draft.slots.forEach((s, i) => {
+    if (!s.code.trim() || !s.label.trim()) {
+      issues.push(`Slot #${i + 1} needs both a code and a time label.`);
+    }
+  });
+  if (draft.exams.length === 0) issues.push("Add at least one exam.");
+  draft.exams.forEach((ex, i) => {
+    if (!ex.code.trim()) issues.push(`Exam #${i + 1} is missing an exam code.`);
+    if (!ex.course_code.trim() || !ex.course_name.trim()) {
+      issues.push(`Exam #${i + 1} needs both a course code and course name.`);
+    }
+    const secs = ex.section_codes_text
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (secs.length === 0) issues.push(`Exam #${i + 1} needs at least one section code.`);
+    if (!Number.isFinite(ex.min_capacity) || ex.min_capacity < 1) {
+      issues.push(`Exam #${i + 1} minimum capacity must be at least 1.`);
+    }
+  });
+  return issues;
+}
 
 export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: number }) {
   useDocumentTitle("Exam Schedule");
@@ -50,8 +136,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   const queryClient = useQueryClient();
   const [selectedTermId, setSelectedTermId] = useState<number | null>(() => getSavedTermId());
   const [timeLimit, setTimeLimit] = useState("60");
-  const [setupJson, setSetupJson] = useState(SAMPLE_EXAM_SETUP);
-  const [showSetup, setShowSetup] = useState(false);
+  const [draft, setDraft] = useState<ExamSetupDraft>(DEFAULT_DRAFT);
+  const [validationIssues, setValidationIssues] = useState<string[]>([]);
+  const [showAdvancedJson, setShowAdvancedJson] = useState(false);
+  const [advancedJson, setAdvancedJson] = useState(() =>
+    JSON.stringify(draftToPayload(DEFAULT_DRAFT), null, 2)
+  );
   const [activeJobId, setActiveJobId] = useState<number | null>(null);
   const [banner, setBanner] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
@@ -98,14 +188,13 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   }, [jobQuery.data?.status, queryClient, selectedTermId]);
 
   const setupMutation = useMutation({
-    mutationFn: () => {
-      const parsed = JSON.parse(setupJson);
-      return api.setupExams(selectedTermId!, parsed);
-    },
+    mutationFn: (payload: ReturnType<typeof draftToPayload>) =>
+      api.setupExams(selectedTermId!, payload),
     onSuccess: (res) => {
+      setValidationIssues([]);
       setBanner({
         kind: "success",
-        text: `Saved exam setup for term #${res.term_id}: ${res.exams} exam(s), ${res.slots} slot(s).`,
+        text: `Saved exam setup: ${res.exams} exam(s) across ${res.slots} daily slot(s).`,
       });
     },
     onError: (err) => {
@@ -116,7 +205,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
             ? err.message
             : err instanceof Error
               ? err.message
-              : "Invalid exam setup JSON.",
+              : "Could not save exam setup.",
       });
     },
   });
@@ -141,6 +230,31 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
       queryClient.invalidateQueries({ queryKey: ["timetable", "job", activeJobId] });
     },
   });
+
+  const handleSaveStructured = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTermId) return;
+    const issues = validateDraft(draft);
+    if (issues.length > 0) {
+      setValidationIssues(issues);
+      setBanner(null);
+      return;
+    }
+    const payload = draftToPayload(draft);
+    setAdvancedJson(JSON.stringify(payload, null, 2));
+    setupMutation.mutate(payload);
+  };
+
+  const handleSaveAdvancedJson = () => {
+    if (!selectedTermId) return;
+    try {
+      const parsed = JSON.parse(advancedJson);
+      setValidationIssues([]);
+      setupMutation.mutate(parsed);
+    } catch {
+      setBanner({ kind: "error", text: "Advanced JSON is not valid JSON." });
+    }
+  };
 
   const handleExport = async (
     versionId: number,
@@ -167,7 +281,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         text:
           err instanceof ApiError
             ? err.message
-            : `Failed to export exam ${format.toUpperCase()}.`,
+            : `Failed to export exam ${format === "pdf" ? "PDF" : "Excel"}.`,
       });
     }
   };
@@ -175,6 +289,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   const terms = termsQuery.data ?? [];
   const activeJob = jobQuery.data;
   const isJobActive = activeJob?.status === "queued" || activeJob?.status === "running";
+  const validDays = draft.exam_days.map((d) => d.trim()).filter(Boolean);
+  const invigilatorNames = draft.invigilators.map((i) => i.name.trim()).filter(Boolean);
 
   return (
     <div>
@@ -182,8 +298,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         <div>
           <h1 className="page-title">Exam Schedule</h1>
           <p className="page-subtitle">
-            Configure exam slots and invigilators on a term, generate conflict-free exam schedules,
-            and export exam PDF or Excel documents.
+            Configure exam days, time slots, invigilators, and exams on a term, generate a
+            conflict-free schedule, and export exam PDF or Excel sheets.
           </p>
         </div>
       </div>
@@ -206,20 +322,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         </div>
       )}
 
-      {/* Exam Controls */}
+      {/* Term Selector & Generator */}
       <section className="card" aria-labelledby="exam-controls-heading">
         <div className="card-header">
           <h2 id="exam-controls-heading" className="card-title">
             Exam Schedule Generator
           </h2>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setShowSetup((v) => !v)}
-          >
-            <Settings2 size={14} />
-            {showSetup ? "Hide Exam Setup" : "Configure Exam Setup"}
-          </button>
         </div>
 
         {terms.length === 0 ? (
@@ -283,39 +391,6 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
           </div>
         )}
 
-        {showSetup && selectedTermId && (
-          <div style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 14 }}>
-            <div className="field">
-              <label htmlFor="exam-setup-json">Exam Setup Configuration (JSON)</label>
-              <textarea
-                id="exam-setup-json"
-                className="textarea mono"
-                rows={12}
-                style={{ fontSize: "0.8rem" }}
-                value={setupJson}
-                onChange={(e) => setSetupJson(e.target.value)}
-              />
-            </div>
-            <div className="row" style={{ marginTop: 10 }}>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={setupMutation.isPending}
-                onClick={() => setupMutation.mutate()}
-              >
-                {setupMutation.isPending ? "Saving..." : "Save Exam Setup"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setSetupJson(SAMPLE_EXAM_SETUP)}
-              >
-                Load Sample Setup
-              </button>
-            </div>
-          </div>
-        )}
-
         {activeJobId && (
           <div
             style={{
@@ -363,6 +438,560 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         )}
       </section>
 
+      {/* Structured Exam Setup Form */}
+      {selectedTermId && (
+        <section className="card" aria-labelledby="exam-setup-heading">
+          <div className="card-header">
+            <div>
+              <h2 id="exam-setup-heading" className="card-title">
+                Exam Configuration
+              </h2>
+              <p className="card-desc">
+                {validDays.length} exam day(s) · {draft.slots.length} slot(s) ·{" "}
+                {invigilatorNames.length} invigilator(s) · {draft.exams.length} exam(s)
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                if (!showAdvancedJson) {
+                  setAdvancedJson(JSON.stringify(draftToPayload(draft), null, 2));
+                }
+                setShowAdvancedJson((v) => !v);
+              }}
+            >
+              {showAdvancedJson ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <Code2 size={14} />
+              Advanced: Edit as JSON
+            </button>
+          </div>
+
+          {validationIssues.length > 0 && (
+            <div className="alert alert-error" role="alert" data-testid="exam-validation-errors">
+              <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              <div className="alert-body">
+                <strong>Please fix the following before saving:</strong>
+                <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                  {validationIssues.map((issue, idx) => (
+                    <li key={idx}>{issue}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+
+          <form onSubmit={handleSaveStructured} className="stack" style={{ gap: 20 }}>
+            {/* 1. Exam Days */}
+            <div>
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                <strong style={{ fontSize: "0.88rem" }}>1. Exam Days</strong>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    setDraft((d) => ({
+                      ...d,
+                      exam_days: [...d.exam_days, `Day ${d.exam_days.length + 1}`],
+                    }))
+                  }
+                >
+                  <Plus size={13} />
+                  Add Day
+                </button>
+              </div>
+              <div className="row">
+                {draft.exam_days.map((day, idx) => (
+                  <div key={idx} className="row" style={{ gap: 4 }}>
+                    <input
+                      aria-label={`Exam day ${idx + 1}`}
+                      className="input"
+                      style={{ width: 120 }}
+                      value={day}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraft((d) => ({
+                          ...d,
+                          exam_days: d.exam_days.map((x, i) => (i === idx ? val : x)),
+                        }));
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      aria-label={`Remove exam day ${idx + 1}`}
+                      onClick={() =>
+                        setDraft((d) => ({
+                          ...d,
+                          exam_days: d.exam_days.filter((_, i) => i !== idx),
+                        }))
+                      }
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 2. Exam Slots */}
+            <div>
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                <strong style={{ fontSize: "0.88rem" }}>2. Daily Exam Slots</strong>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    setDraft((d) => ({
+                      ...d,
+                      slots: [
+                        ...d.slots,
+                        {
+                          code: `S${d.slots.length + 1}`,
+                          label: "",
+                          sort_order: d.slots.length + 1,
+                        },
+                      ],
+                    }))
+                  }
+                >
+                  <Plus size={13} />
+                  Add Slot
+                </button>
+              </div>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 120 }}>Code</th>
+                      <th>Time Label</th>
+                      <th style={{ width: 90 }}>Order</th>
+                      <th style={{ width: 54 }}>
+                        <span className="sr-only">Remove slot</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {draft.slots.map((slot, idx) => (
+                      <tr key={idx}>
+                        <td>
+                          <input
+                            aria-label={`Slot ${idx + 1} code`}
+                            className="input mono"
+                            style={{ width: "100%" }}
+                            value={slot.code}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDraft((d) => ({
+                                ...d,
+                                slots: d.slots.map((s, i) => (i === idx ? { ...s, code: val } : s)),
+                              }));
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            aria-label={`Slot ${idx + 1} label`}
+                            className="input"
+                            style={{ width: "100%" }}
+                            placeholder="e.g. Morning (2:30-5:30 EC)"
+                            value={slot.label}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDraft((d) => ({
+                                ...d,
+                                slots: d.slots.map((s, i) => (i === idx ? { ...s, label: val } : s)),
+                              }));
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            aria-label={`Slot ${idx + 1} order`}
+                            type="number"
+                            min={1}
+                            className="input mono"
+                            style={{ width: "100%" }}
+                            value={slot.sort_order}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 1;
+                              setDraft((d) => ({
+                                ...d,
+                                slots: d.slots.map((s, i) =>
+                                  i === idx ? { ...s, sort_order: val } : s
+                                ),
+                              }));
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            aria-label={`Remove slot ${idx + 1}`}
+                            onClick={() =>
+                              setDraft((d) => ({
+                                ...d,
+                                slots: d.slots.filter((_, i) => i !== idx),
+                              }))
+                            }
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* 3. Invigilators */}
+            <div>
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                <strong style={{ fontSize: "0.88rem" }}>3. Invigilators &amp; Availability</strong>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    setDraft((d) => ({
+                      ...d,
+                      invigilators: [
+                        ...d.invigilators,
+                        { name: `Invigilator ${d.invigilators.length + 1}`, available_days: [...validDays] },
+                      ],
+                    }))
+                  }
+                >
+                  <Plus size={13} />
+                  Add Invigilator
+                </button>
+              </div>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 220 }}>Invigilator Name</th>
+                      <th>Available Days</th>
+                      <th style={{ width: 54 }}>
+                        <span className="sr-only">Remove invigilator</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {draft.invigilators.map((inv, idx) => (
+                      <tr key={idx}>
+                        <td>
+                          <input
+                            aria-label={`Invigilator ${idx + 1} name`}
+                            className="input"
+                            style={{ width: "100%" }}
+                            value={inv.name}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDraft((d) => ({
+                                ...d,
+                                invigilators: d.invigilators.map((x, i) =>
+                                  i === idx ? { ...x, name: val } : x
+                                ),
+                              }));
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <div className="row" style={{ gap: 10 }}>
+                            {validDays.map((day) => {
+                              const checked = inv.available_days.includes(day);
+                              return (
+                                <label key={day} className="row" style={{ gap: 4, fontSize: "0.8rem" }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => {
+                                      setDraft((d) => ({
+                                        ...d,
+                                        invigilators: d.invigilators.map((x, i) => {
+                                          if (i !== idx) return x;
+                                          const next = checked
+                                            ? x.available_days.filter((dd) => dd !== day)
+                                            : [...x.available_days, day];
+                                          return { ...x, available_days: next };
+                                        }),
+                                      }));
+                                    }}
+                                  />
+                                  {day}
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            aria-label={`Remove invigilator ${idx + 1}`}
+                            onClick={() =>
+                              setDraft((d) => ({
+                                ...d,
+                                invigilators: d.invigilators.filter((_, i) => i !== idx),
+                              }))
+                            }
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* 4. Exams */}
+            <div>
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                <strong style={{ fontSize: "0.88rem" }}>4. Exams to Schedule</strong>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    setDraft((d) => ({
+                      ...d,
+                      exams: [
+                        ...d.exams,
+                        {
+                          code: `EX-0${d.exams.length + 1}`,
+                          course_code: "",
+                          course_name: "",
+                          section_codes_text: "",
+                          common_group: "",
+                          invigilators: invigilatorNames.slice(0, 1),
+                          min_capacity: 30,
+                        },
+                      ],
+                    }))
+                  }
+                >
+                  <Plus size={13} />
+                  Add Exam
+                </button>
+              </div>
+
+              <div className="stack">
+                {draft.exams.map((ex, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      padding: 14,
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg-canvas)",
+                    }}
+                  >
+                    <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                      <strong style={{ fontSize: "0.84rem" }}>Exam #{idx + 1}</strong>
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        aria-label={`Remove exam ${idx + 1}`}
+                        onClick={() =>
+                          setDraft((d) => ({
+                            ...d,
+                            exams: d.exams.filter((_, i) => i !== idx),
+                          }))
+                        }
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+
+                    <div className="form-grid">
+                      <div className="field">
+                        <label htmlFor={`ex-code-${idx}`}>Exam Code</label>
+                        <input
+                          id={`ex-code-${idx}`}
+                          className="input mono"
+                          value={ex.code}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraft((d) => ({
+                              ...d,
+                              exams: d.exams.map((x, i) => (i === idx ? { ...x, code: val } : x)),
+                            }));
+                          }}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor={`ex-ccode-${idx}`}>Course Code</label>
+                        <input
+                          id={`ex-ccode-${idx}`}
+                          className="input mono"
+                          placeholder="e.g. COMP101"
+                          value={ex.course_code}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraft((d) => ({
+                              ...d,
+                              exams: d.exams.map((x, i) =>
+                                i === idx ? { ...x, course_code: val } : x
+                              ),
+                            }));
+                          }}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor={`ex-cname-${idx}`}>Course Name</label>
+                        <input
+                          id={`ex-cname-${idx}`}
+                          className="input"
+                          placeholder="e.g. Data Structures"
+                          value={ex.course_name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraft((d) => ({
+                              ...d,
+                              exams: d.exams.map((x, i) =>
+                                i === idx ? { ...x, course_name: val } : x
+                              ),
+                            }));
+                          }}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor={`ex-secs-${idx}`}>Section Codes (comma-separated)</label>
+                        <input
+                          id={`ex-secs-${idx}`}
+                          className="input mono"
+                          placeholder="e.g. CS-2A, CS-2B"
+                          value={ex.section_codes_text}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraft((d) => ({
+                              ...d,
+                              exams: d.exams.map((x, i) =>
+                                i === idx ? { ...x, section_codes_text: val } : x
+                              ),
+                            }));
+                          }}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor={`ex-cap-${idx}`}>Minimum Capacity</label>
+                        <input
+                          id={`ex-cap-${idx}`}
+                          type="number"
+                          min={1}
+                          className="input mono"
+                          value={ex.min_capacity}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setDraft((d) => ({
+                              ...d,
+                              exams: d.exams.map((x, i) =>
+                                i === idx ? { ...x, min_capacity: val } : x
+                              ),
+                            }));
+                          }}
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor={`ex-grp-${idx}`}>Common-Exam Group (optional)</label>
+                        <input
+                          id={`ex-grp-${idx}`}
+                          className="input"
+                          placeholder="Same group = same slot"
+                          value={ex.common_group}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraft((d) => ({
+                              ...d,
+                              exams: d.exams.map((x, i) =>
+                                i === idx ? { ...x, common_group: val } : x
+                              ),
+                            }));
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {invigilatorNames.length > 0 && (
+                      <div className="row" style={{ marginTop: 10, gap: 10 }}>
+                        <span style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--text-secondary)" }}>
+                          Invigilators:
+                        </span>
+                        {invigilatorNames.map((name) => {
+                          const checked = ex.invigilators.includes(name);
+                          return (
+                            <label key={name} className="row" style={{ gap: 4, fontSize: "0.8rem" }}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  setDraft((d) => ({
+                                    ...d,
+                                    exams: d.exams.map((x, i) => {
+                                      if (i !== idx) return x;
+                                      const next = checked
+                                        ? x.invigilators.filter((n) => n !== name)
+                                        : [...x.invigilators, name];
+                                      return { ...x, invigilators: next };
+                                    }),
+                                  }));
+                                }}
+                              />
+                              {name}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="row">
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={setupMutation.isPending}
+              >
+                <Save size={14} />
+                {setupMutation.isPending ? "Saving..." : "Save Exam Setup"}
+              </button>
+            </div>
+          </form>
+
+          {/* Optional Collapsible Advanced JSON Editor */}
+          {showAdvancedJson && (
+            <div style={{ marginTop: 18, borderTop: "1px solid var(--border)", paddingTop: 14 }}>
+              <div className="field">
+                <label htmlFor="exam-setup-json">Advanced Exam Setup JSON</label>
+                <textarea
+                  id="exam-setup-json"
+                  className="textarea mono"
+                  rows={10}
+                  style={{ fontSize: "0.8rem" }}
+                  value={advancedJson}
+                  onChange={(e) => setAdvancedJson(e.target.value)}
+                />
+              </div>
+              <div className="row" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={setupMutation.isPending}
+                  onClick={handleSaveAdvancedJson}
+                >
+                  Save JSON Directly
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Exam Versions Table */}
       <section className="card" aria-labelledby="exam-versions-heading">
         <div className="card-header">
@@ -378,7 +1007,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
           <EmptyState
             icon={<GraduationCap size={18} />}
             title="No exam versions generated yet"
-            description="Configure exam days, slots, and invigilators above, then click Generate Exam Schedule."
+            description="Configure exam days, slots, invigilators, and exams above, then click Generate Exam Schedule."
           />
         )}
 

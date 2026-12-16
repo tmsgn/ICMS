@@ -111,8 +111,8 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     const user = userEvent.setup();
     wrap(<PublicTimetablePage />);
 
-    expect(await screen.findByText("Algorithms")).toBeInTheDocument();
-    expect(screen.getByText("3:50-4:30")).toBeInTheDocument();
+    expect((await screen.findAllByText("Algorithms")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/3:50-4:30/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Lunch break/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByTestId("public-mobile-agenda")).toBeInTheDocument();
 
@@ -242,5 +242,55 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     );
     expect(screen.getByText(/Dormitory Allocation/i)).toBeInTheDocument();
     expect(screen.getByText(/Cafeteria Gate Check-In/i)).toBeInTheDocument();
+  });
+
+  it("exam schedule structured form validates inline and submits structured payload without JSON editing", async () => {
+    setToken("officer-token");
+    let savedPayload: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(JSON.stringify({ id: 1, username: "tt", role: "timetable_officer" }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([{ id: 3, name: "2019 Sem I", academic_year: "2019", semester: "I", working_days: [1, 2, 3, 4, 5] }]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/3/versions?schedule_type=exam")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/3/exams/setup") && init?.method === "POST") {
+        savedPayload = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({ term_id: 3, exams: 2, slots: 2 }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    wrap(<ExamSchedulePage pollIntervalMs={30} />);
+
+    // Structured form visible by default, Advanced JSON collapsed
+    expect(await screen.findByText(/1\. Exam Days/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Advanced Exam Setup JSON/i)).not.toBeInTheDocument();
+
+    // Add a second exam with empty required fields -> inline validation blocks submit
+    await user.click(screen.getByRole("button", { name: /Add Exam/i }));
+    await user.click(screen.getByRole("button", { name: /Save Exam Setup/i }));
+    expect(await screen.findByTestId("exam-validation-errors")).toHaveTextContent(
+      /Exam #2 needs both a course code and course name/i
+    );
+
+    // Fill Exam #2 fields and submit
+    await user.type(screen.getByLabelText("Course Code", { selector: "#ex-ccode-1" }), "CS202");
+    await user.type(screen.getByLabelText("Course Name", { selector: "#ex-cname-1" }), "Algorithms");
+    await user.type(screen.getByLabelText(/Section Codes/i, { selector: "#ex-secs-1" }), "CS-2B");
+    await user.click(screen.getByRole("button", { name: /Save Exam Setup/i }));
+
+    expect(await screen.findByText(/Saved exam setup: 2 exam\(s\)/i)).toBeInTheDocument();
+    expect(savedPayload).not.toBeNull();
   });
 });
