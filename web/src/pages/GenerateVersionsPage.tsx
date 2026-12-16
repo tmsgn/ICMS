@@ -302,13 +302,13 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
             </div>
 
             <div className="field">
-              <label htmlFor="gen-time-limit">
-                Time Limit (seconds)
+              <div className="label-row">
+                <label htmlFor="gen-time-limit">Time Limit (seconds)</label>
                 <HelpTip
                   label="Time Limit"
                   text="Maximum time the scheduler spends searching for a lower-penalty layout. Larger faculties typically need 20–60 seconds."
                 />
-              </label>
+              </div>
               <input
                 id="gen-time-limit"
                 type="number"
@@ -321,13 +321,13 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
             </div>
 
             <div className="field">
-              <label htmlFor="gen-seed">
-                Random Seed (optional)
+              <div className="label-row">
+                <label htmlFor="gen-seed">Random Seed (optional)</label>
                 <HelpTip
                   label="Random Seed"
                   text="Leave blank to pick a fresh seed automatically, or enter a number to reproduce a previous layout."
                 />
-              </label>
+              </div>
               <input
                 id="gen-seed"
                 type="number"
@@ -467,20 +467,20 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
 
         {versionList.length > 0 && (
           <div className="table-wrap">
-            <table className="data-table">
+            <table className="data-table data-table-compact">
               <thead>
                 <tr>
                   <th>Version</th>
                   <th>Status</th>
                   <th>
-                    Schedule Quality
+                    Quality
                     <HelpTip
                       label="Schedule Quality"
                       text="Optimal means the best possible score was proven; Feasible means a valid zero-clash schedule was found within the time limit."
                     />
                   </th>
                   <th className="num">
-                    Penalty Score
+                    Penalty
                     <HelpTip
                       label="Penalty Score"
                       text="Lower is better. Reflects soft preferences such as fewer idle periods and fewer room changes."
@@ -495,7 +495,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                     />
                   </th>
                   <th className="num">
-                    Days &gt;8 Periods
+                    Days &gt;8
                     <HelpTip
                       label="Days over 8 periods"
                       text="Number of student group days with more than 8 teaching periods."
@@ -508,7 +508,6 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                       text="Number of sections assigned to more than one lecture room during the week."
                     />
                   </th>
-                  <th className="num">Seed</th>
                   <th>Action</th>
                 </tr>
               </thead>
@@ -519,12 +518,17 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   return (
                     <tr key={v.id}>
                       <td>
-                        <strong>v{v.version_number}</strong>
-                        {v.manually_edited && (
-                          <span className="badge badge-warning" style={{ marginLeft: 6 }}>
-                            edited
-                          </span>
-                        )}
+                        <div>
+                          <strong>v{v.version_number}</strong>
+                          {v.manually_edited && (
+                            <span className="badge badge-warning" style={{ marginLeft: 6 }}>
+                              edited
+                            </span>
+                          )}
+                        </div>
+                        <div className="mono" style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                          seed {v.seed ?? "—"}
+                        </div>
                       </td>
                       <td>
                         <span
@@ -561,9 +565,6 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                         {m.sections_using_more_than_one_room !== undefined
                           ? m.sections_using_more_than_one_room
                           : "—"}
-                      </td>
-                      <td className="num mono" style={{ color: "var(--text-muted)" }}>
-                        {v.seed ?? "—"}
                       </td>
                       <td>
                         <Link

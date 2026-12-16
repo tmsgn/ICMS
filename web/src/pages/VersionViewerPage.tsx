@@ -61,6 +61,12 @@ function extractRejectInfo(err: unknown): {
   };
 }
 
+function humanizeToken(raw: string): string {
+  return raw
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 export function VersionViewerPage() {
   const { versionId } = useParams();
   const numericId = Number(versionId);
@@ -73,6 +79,7 @@ export function VersionViewerPage() {
 
   // Manual adjust state
   const [adjustTab, setAdjustTab] = useState<AdjustTab>("move");
+  const [showAllPlacements, setShowAllPlacements] = useState(false);
   const [selectedPlacementKey, setSelectedPlacementKey] = useState<string>("");
   const [moveDay, setMoveDay] = useState<number>(1);
   const [moveStartBlock, setMoveStartBlock] = useState<string>("P1");
@@ -196,6 +203,43 @@ export function VersionViewerPage() {
     [classPlacements, swapSecondKey]
   );
 
+  const adjustOptions = useMemo(() => {
+    const gridCells = gridQuery.data?.cells ?? [];
+    const byKey = new Map<string, string>();
+    for (const c of gridCells) {
+      const grp = c.group ? ` ${c.group}` : "";
+      const dayShort = c.day_name ? c.day_name.slice(0, 3) : `Day ${c.day}`;
+      const blk = c.start_block || blockCodeForStartMinute(c.start);
+      byKey.set(
+        entryKey(c),
+        `${c.course_name} (${c.session_type}${grp} · ${dayShort} ${blk} · ${c.room})`
+      );
+    }
+
+    const baseList =
+      !showAllPlacements && gridCells.length > 0
+        ? classPlacements.filter(
+            (p) =>
+              byKey.has(entryKey(p)) ||
+              entryKey(p) === selectedPlacementKey ||
+              entryKey(p) === swapSecondKey
+          )
+        : classPlacements;
+
+    return baseList.map((p) => {
+      const k = entryKey(p);
+      const dayShort = BDU_DAYS.find((d) => d.num === p.day)?.name.slice(0, 3) ?? `Day ${p.day}`;
+      const fallback = `${p.session_code} (${dayShort} ${blockCodeForStartMinute(p.start)} · ${p.room_code})`;
+      return { key: k, label: byKey.get(k) ?? fallback };
+    });
+  }, [
+    gridQuery.data,
+    showAllPlacements,
+    classPlacements,
+    selectedPlacementKey,
+    swapSecondKey,
+  ]);
+
   const moveMutation = useMutation({
     mutationFn: () => {
       if (!selectedPlacement) throw new Error("Select a session first.");
@@ -301,7 +345,10 @@ export function VersionViewerPage() {
           `class_timetable_v${version.version_number}.${format === "pdf" ? "pdf" : "xlsx"}`
         );
       }
-      setActionBanner({ kind: "success", text: `${format.toUpperCase()} export downloaded.` });
+      setActionBanner({
+        kind: "success",
+        text: `${format === "pdf" ? "PDF" : "Excel"} export downloaded.`,
+      });
     } catch (err) {
       setActionBanner({
         kind: "error",
@@ -615,7 +662,7 @@ export function VersionViewerPage() {
                             {r.display_name && r.display_name !== r.code
                               ? ` — ${r.display_name}`
                               : ""}{" "}
-                            ({r.room_type}, cap {r.capacity})
+                            ({humanizeToken(r.room_type)}, cap {r.capacity})
                           </option>
                         ))}
                       </select>
@@ -743,146 +790,158 @@ export function VersionViewerPage() {
               <p style={{ color: "var(--text-muted)", margin: 0 }}>
                 No placements available to adjust in this version.
               </p>
-            ) : adjustTab === "move" ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  moveMutation.mutate();
-                }}
-                className="form-grid"
-              >
-                <div className="field">
-                  <label htmlFor="move-session">Session Placement</label>
-                  <select
-                    id="move-session"
-                    className="select"
-                    value={selectedPlacementKey}
-                    onChange={(e) => {
-                      const found = classPlacements.find((p) => entryKey(p) === e.target.value);
-                      if (found) handleSelectPlacement(found);
-                    }}
-                  >
-                    {classPlacements.map((p) => (
-                      <option key={entryKey(p)} value={entryKey(p)}>
-                        {p.session_code} (occ {p.occurrence}, Day {p.day}{" "}
-                        {blockCodeForStartMinute(p.start)}, {p.room_code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="move-day">Target Day</label>
-                  <select
-                    id="move-day"
-                    className="select"
-                    value={moveDay}
-                    onChange={(e) => setMoveDay(Number(e.target.value))}
-                  >
-                    {BDU_DAYS.map((d) => (
-                      <option key={d.num} value={d.num}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="move-period">Target Start Period</label>
-                  <select
-                    id="move-period"
-                    className="select"
-                    value={moveStartBlock}
-                    onChange={(e) => setMoveStartBlock(e.target.value)}
-                  >
-                    {BDU_TEACHING_BLOCKS.map((b) => (
-                      <option key={b.code} value={b.code}>
-                        {b.code} ({b.ethiopianLabel})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="move-room">Target Room</label>
-                  <input
-                    id="move-room"
-                    className="input mono"
-                    list="available-rooms-list"
-                    value={moveRoom}
-                    onChange={(e) => setMoveRoom(e.target.value)}
-                    required
-                  />
-                  <datalist id="available-rooms-list">
-                    {roomCodesForMove.map((r) => (
-                      <option key={r} value={r} />
-                    ))}
-                  </datalist>
-                </div>
-
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={!selectedPlacement || moveMutation.isPending}
-                >
-                  {moveMutation.isPending ? "Validating Move..." : "Apply Move"}
-                </button>
-              </form>
             ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  swapMutation.mutate();
-                }}
-                className="form-grid"
-              >
-                <div className="field">
-                  <label htmlFor="swap-first">First Placement</label>
-                  <select
-                    id="swap-first"
-                    className="select"
-                    value={selectedPlacementKey}
-                    onChange={(e) => setSelectedPlacementKey(e.target.value)}
+              <div className="stack">
+                {classPlacements.length > 25 && (
+                  <label className="row" style={{ gap: 6, fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                    <input
+                      type="checkbox"
+                      checked={showAllPlacements}
+                      onChange={(e) => setShowAllPlacements(e.target.checked)}
+                    />
+                    Show all {classPlacements.length} sessions in this term (otherwise showing
+                    sessions from the current grid view)
+                  </label>
+                )}
+                {adjustTab === "move" ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      moveMutation.mutate();
+                    }}
+                    className="form-grid"
                   >
-                    {classPlacements.map((p) => (
-                      <option key={entryKey(p)} value={entryKey(p)}>
-                        {p.session_code} (occ {p.occurrence}, Day {p.day}{" "}
-                        {blockCodeForStartMinute(p.start)}, {p.room_code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <div className="field">
+                      <label htmlFor="move-session">Session Placement</label>
+                      <select
+                        id="move-session"
+                        className="select"
+                        value={selectedPlacementKey}
+                        onChange={(e) => {
+                          const found = classPlacements.find((p) => entryKey(p) === e.target.value);
+                          if (found) handleSelectPlacement(found);
+                        }}
+                      >
+                        {adjustOptions.map((opt) => (
+                          <option key={opt.key} value={opt.key}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                <div className="field">
-                  <label htmlFor="swap-second">Second Placement</label>
-                  <select
-                    id="swap-second"
-                    className="select"
-                    value={swapSecondKey}
-                    onChange={(e) => setSwapSecondKey(e.target.value)}
+                    <div className="field">
+                      <label htmlFor="move-day">Target Day</label>
+                      <select
+                        id="move-day"
+                        className="select"
+                        value={moveDay}
+                        onChange={(e) => setMoveDay(Number(e.target.value))}
+                      >
+                        {BDU_DAYS.map((d) => (
+                          <option key={d.num} value={d.num}>
+                            {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="move-period">Target Start Period</label>
+                      <select
+                        id="move-period"
+                        className="select"
+                        value={moveStartBlock}
+                        onChange={(e) => setMoveStartBlock(e.target.value)}
+                      >
+                        {BDU_TEACHING_BLOCKS.map((b) => (
+                          <option key={b.code} value={b.code}>
+                            {b.code} ({b.ethiopianLabel})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="move-room">Target Room</label>
+                      <input
+                        id="move-room"
+                        className="input mono"
+                        list="available-rooms-list"
+                        value={moveRoom}
+                        onChange={(e) => setMoveRoom(e.target.value)}
+                        required
+                      />
+                      <datalist id="available-rooms-list">
+                        {roomCodesForMove.map((r) => (
+                          <option key={r} value={r} />
+                        ))}
+                      </datalist>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={!selectedPlacement || moveMutation.isPending}
+                    >
+                      {moveMutation.isPending ? "Validating Move..." : "Apply Move"}
+                    </button>
+                  </form>
+                ) : (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      swapMutation.mutate();
+                    }}
+                    className="form-grid"
                   >
-                    {classPlacements.map((p) => (
-                      <option key={entryKey(p)} value={entryKey(p)}>
-                        {p.session_code} (occ {p.occurrence}, Day {p.day}{" "}
-                        {blockCodeForStartMinute(p.start)}, {p.room_code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <div className="field">
+                      <label htmlFor="swap-first">First Placement</label>
+                      <select
+                        id="swap-first"
+                        className="select"
+                        value={selectedPlacementKey}
+                        onChange={(e) => setSelectedPlacementKey(e.target.value)}
+                      >
+                        {adjustOptions.map((opt) => (
+                          <option key={opt.key} value={opt.key}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={
-                    !selectedPlacement ||
-                    !secondPlacement ||
-                    selectedPlacementKey === swapSecondKey ||
-                    swapMutation.isPending
-                  }
-                >
-                  {swapMutation.isPending ? "Validating Swap..." : "Swap Placements"}
-                </button>
-              </form>
+                    <div className="field">
+                      <label htmlFor="swap-second">Second Placement</label>
+                      <select
+                        id="swap-second"
+                        className="select"
+                        value={swapSecondKey}
+                        onChange={(e) => setSwapSecondKey(e.target.value)}
+                      >
+                        {adjustOptions.map((opt) => (
+                          <option key={opt.key} value={opt.key}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={
+                        !selectedPlacement ||
+                        !secondPlacement ||
+                        selectedPlacementKey === swapSecondKey ||
+                        swapMutation.isPending
+                      }
+                    >
+                      {swapMutation.isPending ? "Validating Swap..." : "Swap Placements"}
+                    </button>
+                  </form>
+                )}
+              </div>
             )}
           </section>
         </>

@@ -91,7 +91,11 @@ interface BduOfficerGridProps {
   onSelectEntry?: (entry: OfficerGridEntry) => void;
 }
 
-export function BduOfficerGrid({ grid, selectedKey, onSelectEntry }: BduOfficerGridProps) {
+export const BduOfficerGrid = React.memo(function BduOfficerGrid({
+  grid,
+  selectedKey,
+  onSelectEntry,
+}: BduOfficerGridProps) {
   return (
     <div>
       <GridLegend />
@@ -197,7 +201,7 @@ export function BduOfficerGrid({ grid, selectedKey, onSelectEntry }: BduOfficerG
       </div>
     </div>
   );
-}
+});
 
 /* ==========================================================================
    Public Desktop BDU Grid & Mobile Day-by-Day Agenda

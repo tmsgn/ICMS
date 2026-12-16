@@ -123,11 +123,11 @@ def main() -> None:
                 page.get_by_test_id("import-preview-panel").wait_for(timeout=15_000)
                 page.get_by_text("Valid — Ready to Confirm").wait_for(timeout=5_000)
                 page.get_by_role("button", name="Confirm Import").click()
-                page.get_by_text("committed").wait_for(timeout=15_000)
+                page.get_by_text("committed").first.wait_for(timeout=15_000)
 
                 # 5. Generate class timetable and wait for done
-                page.get_by_role("link", name="Generate & Versions", exact=True).click()
-                page.get_by_label("Time Limit (seconds)").fill("20")
+                page.get_by_role("link", name="Generate & Versions", exact=True).first.click()
+                page.get_by_label("Time Limit (seconds)", exact=True).fill("20")
                 page.get_by_role("button", name="Generate", exact=True).click()
                 page.get_by_test_id("job-status-panel").get_by_text("done", exact=True).wait_for(timeout=90_000)
 
@@ -137,13 +137,19 @@ def main() -> None:
                 page.get_by_role("button", name="Publish", exact=True).click()
                 page.get_by_text("Version published").wait_for(timeout=10_000)
 
-                # 7. Fresh unauthenticated context opens /timetable and views section grid
+                # 7. Fresh unauthenticated context opens landing page (/), then /timetable, and verifies print media
                 public_ctx = browser.new_context(viewport={"width": 1280, "height": 800})
                 public_page = public_ctx.new_page()
-                public_page.goto(f"{web_url}/timetable", wait_until="domcontentloaded")
+                public_page.goto(f"{web_url}/", wait_until="domcontentloaded")
+                public_page.get_by_role("link", name="View Published Timetable").click()
                 public_page.get_by_test_id("public-timetable-card").wait_for(timeout=10_000)
-                public_page.get_by_text("3:50-4:30").wait_for(timeout=5_000)
-                public_page.get_by_text("Lunch break").wait_for(timeout=5_000)
+                public_page.get_by_text("3:50-4:30").first.wait_for(timeout=5_000)
+                public_page.get_by_text("Lunch break").first.wait_for(timeout=5_000)
+
+                # Verify print stylesheet hides .no-print header while keeping BDU grid visible
+                public_page.emulate_media(media="print")
+                assert not public_page.locator("header.site-header").is_visible(), "Header should be hidden in print media"
+                assert public_page.locator("table.bdu-grid").is_visible(), "BDU grid should remain visible in print media"
 
                 assert not console_errors, f"Uncaught page errors: {console_errors}"
                 public_ctx.close()

@@ -157,7 +157,10 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         blob,
         `exam_timetable_v${versionNumber}.${format === "pdf" ? "pdf" : "xlsx"}`
       );
-      setBanner({ kind: "success", text: `Exam ${format.toUpperCase()} downloaded.` });
+      setBanner({
+        kind: "success",
+        text: `Exam ${format === "pdf" ? "PDF" : "Excel"} downloaded.`,
+      });
     } catch (err) {
       setBanner({
         kind: "error",
