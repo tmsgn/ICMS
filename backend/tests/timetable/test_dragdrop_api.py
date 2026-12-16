@@ -489,6 +489,83 @@ def test_published_version_requires_unpublish_before_editing(dragdrop_env) -> No
     assert feas2["locked"] is False
 
 
+def test_lab_pair_accepts_other_band_drop_and_history_caps_at_100(dragdrop_env) -> None:
+    _db, client, tokens, _term_id, vid = dragdrop_env
+    h = tokens[ROLE_TIMETABLE_OFFICER]
+
+    # 1. Drag G2 (2-period) onto G1's band cell (P3 or P8) with partner_start_block omitted -> server resolves both!
+    feas_g2 = client.get(
+        f"/timetable/versions/{vid}/sessions/SE1A-CS104-LAB-G2:0/feasible-moves", headers=h
+    ).json()
+    other_band_slot = next(
+        s for s in feas_g2["slots"] if s["valid"] and not s["is_current"] and s["start_block"] in {"P3", "P8"}
+    )
+    mv_other = client.post(
+        f"/timetable/versions/{vid}/move",
+        headers=h,
+        json={
+            "session_code": "SE1A-CS104-LAB-G2",
+            "occurrence": 0,
+            "day": other_band_slot["day"],
+            "start_block": other_band_slot["start_block"],  # P3 or P8 (the partner's band cell!)
+            "room_code": other_band_slot["valid_rooms"][0]["room_code"],
+            "expected_last_modified": feas_g2["last_modified"],
+        },
+    )
+    assert mv_other.status_code == 200, mv_other.text
+    assert mv_other.json()["moved_pair"] is True
+
+    # 2. Manual edit history caps at 100 entries per version, dropping oldest and reporting history_trimmed
+    feas_lec = client.get(
+        f"/timetable/versions/{vid}/sessions/SE1A-CS101-LEC:0/feasible-moves", headers=h
+    ).json()
+    cur_slot = next(s for s in feas_lec["slots"] if s["is_current"])
+    alt_slot = next(s for s in feas_lec["slots"] if s["valid"] and not s["is_current"])
+    cur_room = cur_slot["valid_rooms"][0]["room_code"]
+    alt_room = alt_slot["valid_rooms"][0]["room_code"]
+
+    # Already have 1 edit (lab pair move); apply 104 more alternating moves -> total 105 edits!
+    rev = mv_other.json()["last_modified"]
+    for step in range(104):
+        target = alt_slot if step % 2 == 0 else cur_slot
+        room = alt_room if step % 2 == 0 else cur_room
+        r = client.post(
+            f"/timetable/versions/{vid}/move",
+            headers=h,
+            json={
+                "session_code": "SE1A-CS101-LEC",
+                "occurrence": 0,
+                "day": target["day"],
+                "start_block": target["start_block"],
+                "room_code": room,
+                "expected_last_modified": rev,
+            },
+        )
+        assert r.status_code == 200, (step, r.text)
+        rev = r.json()["last_modified"]
+
+    hist = client.get(f"/timetable/versions/{vid}/history", headers=h).json()
+    assert hist["history_limit"] == 100
+    assert hist["history_trimmed"] is True
+    assert hist["trimmed_count"] == 5
+    assert len(hist["edit_history"]) == 100
+    assert hist["edit_history"][0]["seq"] == 6
+    assert hist["edit_history"][-1]["seq"] == 105
+    assert hist["can_undo"] is True
+
+    # GET /versions/{id} exposes the same trim metadata
+    ver = client.get(f"/timetable/versions/{vid}", headers=h).json()
+    assert ver["history_trimmed"] is True
+    assert ver["trimmed_count"] == 5
+    assert len(ver["edit_history"]) == 100
+
+    # Undo still works cleanly on the trimmed stack
+    u = client.post(f"/timetable/versions/{vid}/undo", headers=h, json={"expected_last_modified": rev})
+    assert u.status_code == 200
+    assert u.json()["history_trimmed"] is True
+    assert u.json()["trimmed_count"] == 5
+
+
 def test_dragdrop_routes_rbac_401_403_200(dragdrop_env) -> None:
     _db, client, tokens, _term_id, vid = dragdrop_env
 

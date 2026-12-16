@@ -23,7 +23,7 @@ RULE_LABELS: dict[str, str] = {
     "group_clash": "Student group clash",
     "lunch": "Overlaps lunch break",
     "day": "Invalid teaching day",
-    "block": "Invalid period slot",
+    "block": "Not enough consecutive periods",
     "room": "Unknown room",
     "room_capacity": "Room capacity too small",
     "room_type": "Wrong room type",

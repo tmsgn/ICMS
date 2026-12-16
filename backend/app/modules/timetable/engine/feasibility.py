@@ -127,11 +127,19 @@ def _check_window(
 
     chunk = blocks[start_idx : start_idx + count]
     block_ok = True
-    if len(chunk) != count or any(b.kind != "teaching" for b in chunk):
+    if len(chunk) != count:
         reasons.append(
             BlockingReason(
                 "block",
-                f"Does not have {count} back-to-back teaching period(s) here.",
+                f"Needs {count} consecutive periods; only {len(chunk)} remaining here.",
+            )
+        )
+        block_ok = False
+    elif any(b.kind != "teaching" for b in chunk):
+        reasons.append(
+            BlockingReason(
+                "block",
+                f"Needs {count} consecutive teaching periods without crossing the lunch break.",
             )
         )
         block_ok = False
@@ -147,12 +155,21 @@ def _check_window(
         block_ok = False
 
     if band_mode and block_ok and not band_aligned(blocks, start_idx, count, True):
-        reasons.append(
-            BlockingReason(
-                "band",
-                "Outside the allowed BDU teaching band for this session length.",
+        allowed_codes = [
+            blocks[i].code
+            for i, b in enumerate(blocks)
+            if b.kind == "teaching" and band_aligned(blocks, i, count, True)
+        ]
+        if allowed_codes:
+            starts_txt = (
+                " or ".join(allowed_codes)
+                if len(allowed_codes) <= 2
+                else ", ".join(allowed_codes[:-1]) + f", or {allowed_codes[-1]}"
             )
-        )
+            band_msg = f"{count}-period sessions must start at {starts_txt}."
+        else:
+            band_msg = f"No teaching band fits a {count}-period session here."
+        reasons.append(BlockingReason("band", band_msg))
 
     return reasons, start, end
 
@@ -167,11 +184,12 @@ def resolve_pair_window(
 ) -> tuple[int | None, int | None, list[BlockingReason]]:
     """Map a drop slot ``clicked_idx`` to a back-to-back same-half-day (primary_idx, partner_idx).
 
-    Tries three canonical alignments inside the same half-day:
+    Tries all four canonical back-to-back alignments inside the same half-day so
+    dropping EITHER G1 or G2 onto EITHER band cell of the pair places both cleanly:
       1. primary at clicked_idx, partner immediately after
       2. primary at clicked_idx, partner immediately before
-      3. partner at clicked_idx, primary immediately after (so dropping a 3-period G1
-         onto P1 aligns G2 at P1-P2 and G1 at P3-P5 under band_mode)
+      3. partner at clicked_idx, primary immediately after
+      4. partner at clicked_idx, primary immediately before
     """
     n = len(blocks)
     p_cnt = primary.consecutive_periods
@@ -182,6 +200,7 @@ def resolve_pair_window(
         (clicked_idx, clicked_idx + p_cnt),
         (clicked_idx, clicked_idx - q_cnt),
         (clicked_idx + q_cnt, clicked_idx),
+        (clicked_idx - p_cnt, clicked_idx),
     ]
 
     first_failure_reasons: list[BlockingReason] | None = None
@@ -517,16 +536,40 @@ def _check_unit_slot(
                     )
                     colliders.add((o_place.session_code, o_place.occurrence))
 
-        # 3. Student group clash (handles whole-section, G1/G2, and combined lectures)
+        # 3. Student group clash (merge identical per-group clashes for the same section & course)
+        clashed_by_occ: dict[tuple[str, int], tuple[Session, list[str]]] = {}
         for grp in occupied_group_keys(session):
             gk = normalize_key(grp)
             for o_start, o_end, o_place, o_sess in index.group_slots.get((gk, day), ()):
                 if _overlap(start, end, o_start, o_end):
-                    add(
-                        "group_clash",
-                        f"{grp} has {index._course_name(o_sess)} then.",
-                    )
-                    colliders.add((o_place.session_code, o_place.occurrence))
+                    occ_key = (o_place.session_code, o_place.occurrence)
+                    if occ_key not in clashed_by_occ:
+                        clashed_by_occ[occ_key] = (o_sess, [])
+                    if grp not in clashed_by_occ[occ_key][1]:
+                        clashed_by_occ[occ_key][1].append(grp)
+                    colliders.add(occ_key)
+
+        for o_sess, grps in clashed_by_occ.values():
+            by_sec: dict[str, list[str]] = defaultdict(list)
+            standalone: list[str] = []
+            for g in grps:
+                clean_g = " ".join(g.split())
+                if clean_g.endswith(" G1") or clean_g.endswith(" G2"):
+                    sec_part, grp_part = clean_g.rsplit(" ", 1)
+                    if grp_part not in by_sec[sec_part]:
+                        by_sec[sec_part].append(grp_part)
+                else:
+                    standalone.append(clean_g)
+            merged_labels: list[str] = []
+            for sec_part, parts in by_sec.items():
+                if "G1" in parts and "G2" in parts:
+                    merged_labels.append(sec_part)
+                else:
+                    merged_labels.extend(f"{sec_part} {p}" for p in parts)
+            merged_labels.extend(standalone)
+            subject = ", ".join(merged_labels)
+            verb = "has" if len(merged_labels) == 1 else "have"
+            add("group_clash", f"{subject} {verb} {index._course_name(o_sess)} then.")
 
         # 4. Lab mix (one_lab_per_half_day)
         if getattr(data.settings, "one_lab_per_half_day", True) and is_lab_session(session):

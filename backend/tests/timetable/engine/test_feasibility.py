@@ -525,6 +525,47 @@ def test_special_cases_pair_combined_repeated_day_home_room_ranking() -> None:
             assert s.valid_rooms[0].room_code == "LH-1"
             assert s.valid_rooms[0].is_home_room is True
 
+    # 5. Lab pair accepts drops on EITHER band cell (G2 band P1/P6 AND G1 band P3/P8) for BOTH G1 and G2
+    for member_code in ("SE1A-CS104-LAB-G1", "SE1A-CS104-LAB-G2"):
+        feas_m = compute_feasible_moves(data, solved.placements, session_code=member_code)
+        valid_by_day_half: dict[tuple[int, str], set[str]] = {}
+        for s in feas_m.slots:
+            if s.valid and not s.is_current:
+                half = "am" if s.start_block in {"P1", "P2", "P3", "P4", "P5"} else "pm"
+                valid_by_day_half.setdefault((s.day, half), set()).add(s.start_block)
+        assert valid_by_day_half, f"Expected at least one valid half-day for {member_code}"
+        for (d, half), start_codes in valid_by_day_half.items():
+            expected_pair_bands = {"P1", "P3"} if half == "am" else {"P6", "P8"}
+            assert expected_pair_bands.issubset(start_codes), (
+                f"{member_code} day={d} {half} should accept both band cells {expected_pair_bands}, got {start_codes}"
+            )
+
+    # 6. Whole-section student group clashes merge G1 & G2 into one clean line; band & block wording is concise
+    sec1a_lec = next(p for p in solved.placements if p.session_code == "SE1A-CS101-LEC" and p.occurrence == 0)
+    sec1a_lec3 = next(p for p in solved.placements if p.session_code == "SE1A-CS103-LEC3")
+    feas_w = compute_feasible_moves(data, solved.placements, session_code=sec1a_lec.session_code, occurrence=0)
+    # Check band message on P3 (2-period session cannot start at 3-period band P3)
+    p3_slot = next(s for s in feas_w.slots if s.day == sec1a_lec.day and s.start_block == "P3")
+    band_reasons = [r for r in p3_slot.blocking_reasons if r.kind == "band"]
+    assert band_reasons
+    assert "must start at" in band_reasons[0].message.lower()
+    assert "outside the allowed" not in band_reasons[0].message.lower()
+    # Check block message on P10 (only 1 period remaining for 2-period lecture)
+    p10_slot = next(s for s in feas_w.slots if s.day == sec1a_lec.day and s.start_block == "P10")
+    block_reasons = [r for r in p10_slot.blocking_reasons if r.kind == "block"]
+    assert block_reasons and "consecutive periods" in block_reasons[0].message.lower()
+    # Check merged whole-section group clash on another whole-section class of SE-1A
+    # (Find a slot where SE-1A's 2-period combined lecture sits, or force check via check_candidate_fast)
+    comb_place = next(p for p in solved.placements if p.session_code == "COMB-CS102-LEC")
+    comb_blk = next(b.code for b in data.time_blocks if b.kind == "teaching" and b.start == comb_place.start)
+    clash_slot = next(s for s in feas_w.slots if s.day == comb_place.day and s.start_block == comb_blk)
+    gc_reasons = [r for r in clash_slot.blocking_reasons if r.kind == "group_clash"]
+    assert len(gc_reasons) == 1, f"Expected merged group clash, got {gc_reasons}"
+    assert "SE-1A has Discrete Mathematics then." == gc_reasons[0].message
+    assert "G1" not in gc_reasons[0].message and "G2" not in gc_reasons[0].message
+    void = sec1a_lec3
+    assert void is not None
+
 
 @pytest.fixture(scope="module")
 def real_sample_solved():

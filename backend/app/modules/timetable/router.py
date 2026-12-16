@@ -274,6 +274,8 @@ def _summary_metrics(metrics_json: dict[str, Any] | None) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ optimistic concurrency & edit history
 
+MAX_EDIT_HISTORY = 100
+
 
 def _history_meta(version: TTVersion) -> dict[str, Any]:
     raw = (version.settings_json or {}).get("_manual_history")
@@ -282,8 +284,21 @@ def _history_meta(version: TTVersion) -> dict[str, Any]:
         revision = int(raw.get("revision") or 0)
         cursor = int(raw.get("cursor") if raw.get("cursor") is not None else len(entries))
         cursor = max(0, min(cursor, len(entries)))
-        return {"revision": revision, "cursor": cursor, "entries": entries}
-    return {"revision": 0, "cursor": 0, "entries": []}
+        trimmed_count = int(raw.get("trimmed_count") or 0)
+        default_next_seq = (
+            max((int(e.get("seq", 0)) for e in entries), default=0) + 1
+            if entries
+            else trimmed_count + 1
+        )
+        next_seq = int(raw.get("next_seq") or default_next_seq)
+        return {
+            "revision": revision,
+            "cursor": cursor,
+            "entries": entries,
+            "trimmed_count": trimmed_count,
+            "next_seq": next_seq,
+        }
+    return {"revision": 0, "cursor": 0, "entries": [], "trimmed_count": 0, "next_seq": 1}
 
 
 def _write_history_meta(version: TTVersion, meta: dict[str, Any]) -> None:
@@ -292,6 +307,8 @@ def _write_history_meta(version: TTVersion, meta: dict[str, Any]) -> None:
         "revision": int(meta["revision"]),
         "cursor": int(meta["cursor"]),
         "entries": list(meta["entries"]),
+        "trimmed_count": int(meta.get("trimmed_count", 0)),
+        "next_seq": int(meta.get("next_seq", 1)),
     }
     version.settings_json = updated
 
@@ -380,7 +397,8 @@ def _record_manual_edit(
 ) -> dict[str, Any]:
     meta = _history_meta(version)
     entries = list(meta["entries"][: meta["cursor"]])
-    seq = len(entries) + 1
+    seq = int(meta["next_seq"])
+    meta["next_seq"] = seq + 1
     entries.append(
         {
             "seq": seq,
@@ -392,6 +410,10 @@ def _record_manual_edit(
             "after": [_placement_to_dict(p) for p in after],
         }
     )
+    if len(entries) > MAX_EDIT_HISTORY:
+        overflow = len(entries) - MAX_EDIT_HISTORY
+        entries = entries[overflow:]
+        meta["trimmed_count"] = int(meta.get("trimmed_count", 0)) + overflow
     meta["entries"] = entries
     meta["cursor"] = len(entries)
     meta["revision"] += 1
@@ -403,11 +425,15 @@ def _serialize_history(version: TTVersion) -> dict[str, Any]:
     meta = _history_meta(version)
     entries = meta["entries"]
     cursor = meta["cursor"]
+    trimmed_count = int(meta.get("trimmed_count", 0))
     return {
         "last_modified": f"rev-{meta['revision']}",
         "can_undo": cursor > 0,
         "can_redo": cursor < len(entries),
         "cursor": cursor,
+        "history_limit": MAX_EDIT_HISTORY,
+        "history_trimmed": trimmed_count > 0,
+        "trimmed_count": trimmed_count,
         "edit_history": [
             {
                 "seq": int(item.get("seq", idx + 1)),
@@ -1003,6 +1029,9 @@ def get_version(
         "last_modified": hist["last_modified"],
         "can_undo": hist["can_undo"],
         "can_redo": hist["can_redo"],
+        "history_limit": hist["history_limit"],
+        "history_trimmed": hist["history_trimmed"],
+        "trimmed_count": hist["trimmed_count"],
         "edit_history": hist["edit_history"],
         "metrics": version.metrics_json,
         "placements": placements,
@@ -1599,6 +1628,9 @@ def manual_move(
         "last_modified": hist["last_modified"],
         "can_undo": hist["can_undo"],
         "can_redo": hist["can_redo"],
+        "history_limit": hist["history_limit"],
+        "history_trimmed": hist["history_trimmed"],
+        "trimmed_count": hist["trimmed_count"],
         "edit_history": hist["edit_history"],
         "violation_kinds": [],
         "violations": [],
@@ -1700,6 +1732,9 @@ def manual_swap(
         "last_modified": hist["last_modified"],
         "can_undo": hist["can_undo"],
         "can_redo": hist["can_redo"],
+        "history_limit": hist["history_limit"],
+        "history_trimmed": hist["history_trimmed"],
+        "trimmed_count": hist["trimmed_count"],
         "edit_history": hist["edit_history"],
         "violation_kinds": [],
         "violations": [],
@@ -1755,7 +1790,7 @@ def undo_manual_edit(
         version,
         reverted,
         report,
-        manually_edited=(meta["cursor"] > 0),
+        manually_edited=(meta["cursor"] > 0 or int(meta.get("trimmed_count", 0)) > 0),
         metrics=metrics,
     )
     log_audit(
@@ -1775,6 +1810,9 @@ def undo_manual_edit(
         "last_modified": hist["last_modified"],
         "can_undo": hist["can_undo"],
         "can_redo": hist["can_redo"],
+        "history_limit": hist["history_limit"],
+        "history_trimmed": hist["history_trimmed"],
+        "trimmed_count": hist["trimmed_count"],
         "edit_history": hist["edit_history"],
     }
 
@@ -1848,6 +1886,9 @@ def redo_manual_edit(
         "last_modified": hist["last_modified"],
         "can_undo": hist["can_undo"],
         "can_redo": hist["can_redo"],
+        "history_limit": hist["history_limit"],
+        "history_trimmed": hist["history_trimmed"],
+        "trimmed_count": hist["trimmed_count"],
         "edit_history": hist["edit_history"],
     }
 
