@@ -1,7 +1,7 @@
 # Timetable Module Progress
 
-Branch: `feat/web-timetable` (branched from `main`; `feat/timetable-database` merged into `main` directly via terminal on 2026-12-15 by owner authorization (GitHub web was down).)
-Last updated: 2026-12-15
+Branch: `main` (`feat/web-timetable` merged into main directly via terminal on 2026-12-16 by owner authorization; `feat/timetable-database` merged into `main` directly via terminal on 2026-12-15 by owner authorization (GitHub web was down).)
+Last updated: 2026-12-16
 
 ## Completed Tasks
 - [x] **T1**: Studied the prototype (`C:\Users\hp\Desktop\TimetableApp`) end to end and wrote `docs/decisions/0002-timetable-port-plan.md` (amended: term-wide versions/jobs per `(term_id, schedule_type)`, public view filtered by `section.department_id`, `tt_exam_sections` + `tt_exam_invigilator_links` join tables, optional unique `tt_teachers.staff_id`, removed deprecated `regen_*` keys from model, startup recovery for `running` jobs, and full prototype-to-ported engine test audit table).
