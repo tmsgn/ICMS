@@ -102,9 +102,15 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Before redesign archived under `docs/screenshots/before/` (`01-login.png` through `08-violations-blocked.png`).
   - After redesign saved under `docs/screenshots/`: `00-landing.png`, `00-landing-dark.png`, `01-login.png`, `02-import-preview.png`, `03-version-list.png`, `04-timetable-grid.png`, `04-timetable-grid-dark.png`, `05-public-page.png`, `06-public-dark.png`, `07-public-phone.png`, `08-violations-blocked.png`, `09-exam-schedule.png`.
 - **Automated Checks**:
-  - Vitest (`npm test` in `web/`): **19 passed (5 files), 0 failed**.
-  - Production build (`npm run build` in `web/`): `tsc -b && vite build` **passed** (`dist/assets/index-*.js` 321.78 kB, `index-*.css` 21.35 kB).
+  - Vitest (`npm test` in `web/`): **20 passed (5 files), 0 failed** (including structured Exam Schedule form validation/submission and plain-language violation/move/Manual Adjust tests).
+  - Production build (`npm run build` in `web/`): `tsc -b && vite build` **passed** (`dist/assets/index-*.js` 335.95 kB, `index-*.css` 21.45 kB).
+  - `axe-core` accessibility audit (`python web/e2e/a11y_audit.py` across all 7 major pages in Light Mode): **0 critical, 0 serious, 0 moderate, 0 minor** (262 passing rules total; fixed 1 serious `color-contrast` on `/login` aside footer and 1 minor `empty-table-header` on `/staff/timetable/exams`).
   - Playwright E2E (`python web/e2e/smoke_timetable.py`): **1/1 passed** (expired JWT redirect, login, create term, import sample, generate, 0 violations, publish, landing page `/`, public `/timetable`, and `emulate_media(media="print")` check).
+  - Full backend suite (`python -m pytest -q` from `backend/`): **236 passed, 6 skipped, 0 failed** (including 3 new display-layer tests in `tests/timetable/test_display_layer.py`: all 24 class+exam rule labels, Ethiopian clock formatting, enriched placements, and move/swap display messages).
+- **Display-Layer, Structured Exam Form & Fresh Screenshots Polish**:
+  - Added pure display helper `backend/app/modules/timetable/display.py` (engine & validator untouched) providing `rule_label` and Ethiopian-clock `display_message` on violations and move/swap responses plus human-readable `display_label` on class placements (`GET /timetable/versions/{id}`).
+  - Replaced JSON-only Exam Schedule setup with a structured form (Exam Days, Daily Exam Slots, Invigilators with available-day checkboxes, Exams with inline validation, add/remove rows, live summary, and collapsed-by-default `"Advanced: Edit as JSON"` toggle).
+  - Refreshed `docs/screenshots/08-violations-blocked.png`, `08-violations-blocked-dark.png`, `04-manual-adjust.png`, and `09-exam-schedule.png` in the live browser.
 
 ## Exact Next Step
 Review and merge PRs for `feat/timetable-api-gaps` and `feat/web-timetable` into `main` (`https://github.com/tmsgn/ICMS/pull/new/feat/web-timetable`).
