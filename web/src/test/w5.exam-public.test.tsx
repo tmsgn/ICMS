@@ -1,0 +1,296 @@
+import React from "react";
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AuthProvider } from "../auth/AuthContext";
+import { ExamSchedulePage } from "../pages/ExamSchedulePage";
+import { LandingPage } from "../pages/LandingPage";
+import { PublicTimetablePage } from "../pages/PublicTimetablePage";
+import { setToken } from "../api/client";
+
+function wrap(ui: React.ReactElement) {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <AuthProvider>{ui}</AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+
+describe("W5: Public Timetable & Exam Schedule", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    setToken(null);
+    vi.restoreAllMocks();
+  });
+
+  it("public page shows empty state when no timetable is published (404) and never calls officer routes", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ detail: "No published timetable is available." }), {
+        status: 404,
+      })
+    );
+
+    wrap(<PublicTimetablePage />);
+
+    expect(await screen.findByTestId("public-empty-state")).toHaveTextContent(
+      /No Published Timetable Yet/i
+    );
+    for (const call of fetchMock.mock.calls) {
+      expect(String(call[0])).toContain("/public/timetable/");
+    }
+  });
+
+  it("public page lists published departments and renders read-only section grid without login", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/public/timetable/departments")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              code: "CS",
+              name: "Computer Science",
+              sections: [
+                { code: "CS-3A", display_name: "CS Year 3 A", program: "BSc CS", year: 3 },
+                { code: "CS-3B", display_name: "CS Year 3 B", program: "BSc CS", year: 3 },
+              ],
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/public/timetable/departments/CS/sections/CS-3A")) {
+        return new Response(
+          JSON.stringify({
+            term_name: "2019 EC Semester I",
+            department: { code: "CS", name: "Computer Science" },
+            section: { code: "CS-3A", display_name: "CS Year 3 A", program: "BSc CS", year: 3 },
+            days: ["Monday", "Tuesday"],
+            rows: [
+              [
+                { type: "time", label: "3:50-4:30" },
+                { type: "session", rowspan: 1, colspan: 1, lines: ["Algorithms", "Dr. Abebe", "R101"] },
+                { type: "empty" },
+              ],
+              [{ type: "lunch", colspan: 3, label: "Lunch break", time: "6:30-7:30" }],
+            ],
+            published_at: "2026-12-15T12:00:00Z",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/public/timetable/departments/CS/sections/CS-3B")) {
+        return new Response(
+          JSON.stringify({
+            term_name: "2019 EC Semester I",
+            department: { code: "CS", name: "Computer Science" },
+            section: { code: "CS-3B", display_name: "CS Year 3 B", program: "BSc CS", year: 3 },
+            days: ["Monday", "Tuesday"],
+            rows: [
+              [
+                { type: "time", label: "3:50-4:30" },
+                { type: "empty" },
+                { type: "session", rowspan: 1, colspan: 1, lines: ["Operating Systems", "R102"] },
+              ],
+            ],
+            published_at: "2026-12-15T12:00:00Z",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    wrap(<PublicTimetablePage />);
+
+    expect((await screen.findAllByText("Algorithms")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/3:50-4:30/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Lunch break/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId("public-mobile-agenda")).toBeInTheDocument();
+
+    // Switch section
+    await user.selectOptions(screen.getByLabelText(/^Section$/i), "CS-3B");
+    expect(await screen.findAllByText("Operating Systems")).not.toHaveLength(0);
+
+    // Strictly public routes only, no Authorization header
+    for (const [url, init] of fetchMock.mock.calls) {
+      expect(String(url)).toContain("/public/timetable/");
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      expect(headers["Authorization"]).toBeUndefined();
+    }
+  });
+
+  it("exam schedule page lists exam versions and disables export when violations exist", async () => {
+    setToken("officer-token");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(
+          JSON.stringify({ id: 1, username: "tt", role: "timetable_officer" }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([{ id: 1, name: "2019 Sem I", academic_year: "2019", semester: "I", working_days: [1, 2, 3, 4, 5] }]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/1/versions?schedule_type=exam")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 71,
+              term_id: 1,
+              schedule_type: "exam",
+              version_number: 1,
+              status: "draft",
+              seed: 1,
+              solver_status: "OPTIMAL",
+              objective_value: 0,
+              manually_edited: false,
+              published_at: null,
+              violations_count: 0,
+            },
+            {
+              id: 72,
+              term_id: 1,
+              schedule_type: "exam",
+              version_number: 2,
+              status: "draft",
+              seed: 2,
+              solver_status: "FEASIBLE",
+              objective_value: 5,
+              manually_edited: false,
+              published_at: null,
+              violations_count: 1,
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/versions/71")) {
+        return new Response(
+          JSON.stringify({
+            id: 71,
+            term_id: 1,
+            schedule_type: "exam",
+            version_number: 1,
+            status: "draft",
+            seed: 1,
+            solver_status: "OPTIMAL",
+            objective_value: 0,
+            manually_edited: false,
+            published_at: null,
+            metrics: {},
+            placements: [{ exam_code: "EX-01", day: "Day 1", slot_code: "AM", room_code: "R101" }],
+            violations: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/versions/72")) {
+        return new Response(
+          JSON.stringify({
+            id: 72,
+            term_id: 1,
+            schedule_type: "exam",
+            version_number: 2,
+            status: "draft",
+            seed: 2,
+            solver_status: "FEASIBLE",
+            objective_value: 5,
+            manually_edited: false,
+            published_at: null,
+            metrics: {},
+            placements: [],
+            violations: [{ kind: "exam_room_clash", message: "Room overlap" }],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    wrap(<ExamSchedulePage pollIntervalMs={30} />);
+
+    expect(await screen.findByText(/Exams are scheduled per section/i)).toBeInTheDocument();
+    expect(await screen.findByText("0 violations")).toBeInTheDocument();
+    expect(await screen.findByText("1 violation")).toBeInTheDocument();
+
+    const pdfButtons = screen.getAllByRole("button", { name: /export pdf/i });
+    expect(pdfButtons[0]).toBeEnabled();
+    expect(pdfButtons[1]).toBeDisabled();
+  });
+
+  it("public landing page explains student and staff portals without requiring login", () => {
+    wrap(<LandingPage />);
+    expect(
+      screen.getByRole("heading", { name: /Official class timetables and campus operations/i })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /View Published Timetable/i })).toHaveAttribute(
+      "href",
+      "/timetable"
+    );
+    expect(screen.getByText(/Dormitory Allocation/i)).toBeInTheDocument();
+    expect(screen.getByText(/Cafeteria Gate Check-In/i)).toBeInTheDocument();
+  });
+
+  it("exam schedule structured form validates inline and submits structured payload without JSON editing", async () => {
+    setToken("officer-token");
+    let savedPayload: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(JSON.stringify({ id: 1, username: "tt", role: "timetable_officer" }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([{ id: 3, name: "2019 Sem I", academic_year: "2019", semester: "I", working_days: [1, 2, 3, 4, 5] }]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/3/versions?schedule_type=exam")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/3/exams/setup") && init?.method === "POST") {
+        savedPayload = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({ term_id: 3, exams: 2, slots: 2 }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    wrap(<ExamSchedulePage pollIntervalMs={30} />);
+
+    // Structured form visible by default, Advanced JSON collapsed
+    expect(await screen.findByText(/1\. Exam Days/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Advanced Exam Setup JSON/i)).not.toBeInTheDocument();
+
+    // Add a second exam with empty required fields -> inline validation blocks submit
+    await user.click(screen.getByRole("button", { name: /Add Exam/i }));
+    await user.click(screen.getByRole("button", { name: /Save Exam Setup/i }));
+    expect(await screen.findByTestId("exam-validation-errors")).toHaveTextContent(
+      /Exam #2 needs both a course code and course name/i
+    );
+
+    // Fill Exam #2 fields and submit
+    await user.type(screen.getByLabelText("Course Code", { selector: "#ex-ccode-1" }), "CS202");
+    await user.type(screen.getByLabelText("Course Name", { selector: "#ex-cname-1" }), "Algorithms");
+    await user.type(screen.getByLabelText(/Section Codes/i, { selector: "#ex-secs-1" }), "CS-2B");
+    await user.click(screen.getByRole("button", { name: /Save Exam Setup/i }));
+
+    expect(await screen.findByText(/Saved exam setup: 2 exam\(s\)/i)).toBeInTheDocument();
+    expect(savedPayload).not.toBeNull();
+  });
+});

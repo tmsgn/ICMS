@@ -1,0 +1,613 @@
+/**
+ * Typed API client for the ICMS FastAPI backend.
+ * Uses OpenAPI-generated types in ./schema.d.ts and VITE_API_URL.
+ */
+
+export const API_BASE_URL: string = (
+  import.meta.env.VITE_API_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
+
+const TOKEN_STORAGE_KEY = "icms_access_token";
+
+let memoryToken: string | null = null;
+let onUnauthorizedHandler: (() => void) | null = null;
+
+export function setOnUnauthorized(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
+}
+
+export function getToken(): string | null {
+  if (memoryToken) return memoryToken;
+  try {
+    const stored = window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+    if (stored) {
+      memoryToken = stored;
+      return stored;
+    }
+  } catch {
+    // sessionStorage may be blocked in restricted browser contexts
+  }
+  return null;
+}
+
+export function setToken(token: string | null): void {
+  memoryToken = token;
+  try {
+    if (token) {
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export class ApiError extends Error {
+  status: number;
+  detail: unknown;
+
+  constructor(status: number, message: string, detail?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+function extractMessage(body: unknown, fallback: string): string {
+  if (typeof body === "string" && body.trim()) return body;
+  if (body && typeof body === "object") {
+    const d = (body as { detail?: unknown }).detail;
+    if (typeof d === "string") return d;
+    if (d && typeof d === "object" && "message" in d && typeof (d as { message: unknown }).message === "string") {
+      return (d as { message: string }).message;
+    }
+  }
+  return fallback;
+}
+
+export interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  formData?: FormData;
+  auth?: boolean;
+  responseType?: "json" | "blob";
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestOptions = {}
+): Promise<T> {
+  const { method = "GET", body, formData, auth = true, responseType = "json" } = options;
+  const headers: Record<string, string> = {};
+  if (auth) {
+    const token = getToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+  }
+  let fetchBody: BodyInit | undefined;
+  if (formData) {
+    fetchBody = formData;
+  } else if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    fetchBody = JSON.stringify(body);
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method,
+    headers,
+    body: fetchBody,
+  });
+
+  if (response.status === 401 && auth) {
+    setToken(null);
+    if (onUnauthorizedHandler) {
+      onUnauthorizedHandler();
+    }
+  }
+
+  if (!response.ok) {
+    let parsed: unknown = null;
+    try {
+      parsed = await response.json();
+    } catch {
+      try {
+        parsed = await response.text();
+      } catch {
+        parsed = null;
+      }
+    }
+    const detail = parsed && typeof parsed === "object" && "detail" in parsed
+      ? (parsed as { detail: unknown }).detail
+      : parsed;
+    throw new ApiError(
+      response.status,
+      extractMessage(parsed, `Request failed (${response.status})`),
+      detail
+    );
+  }
+
+  if (responseType === "blob") {
+    return (await response.blob()) as unknown as T;
+  }
+  return (await response.json()) as T;
+}
+
+// ------------------------------------------------------------------ Typed endpoint helpers
+
+export type UserRole =
+  | "admin"
+  | "timetable_officer"
+  | "dorm_officer"
+  | "cafeteria_officer"
+  | "cafeteria_gate";
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  role: UserRole;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  user: AuthUser;
+}
+
+export interface TermSummary {
+  id: number;
+  name: string;
+  academic_year: string;
+  semester: string;
+  working_days: number[];
+}
+
+export interface ImportIssue {
+  sheet?: string;
+  row: number;
+  column: string;
+  message: string;
+}
+
+export interface TermImportPreviewResponse {
+  batch_id: number;
+  term_id: number;
+  status: string;
+  ok: boolean;
+  counts: {
+    errors: number;
+    warnings: number;
+    sections: number;
+    courses: number;
+    teachers: number;
+    rooms: number;
+    offerings: number;
+  };
+  errors: ImportIssue[];
+  warnings: ImportIssue[];
+  duplicates?: Array<{ row: number; key: string; message: string }>;
+  changed_values?: Array<{ row: number; changes: Record<string, { old: unknown; new: unknown }> }>;
+}
+
+export interface ImportBatchItem {
+  batch_id: number;
+  kind: string;
+  filename: string;
+  uploaded_by: number | null;
+  status: string;
+  counts: Record<string, number>;
+  created_at: string | null;
+  committed_at: string | null;
+}
+
+export interface JobStatusResponse {
+  job_id: number;
+  term_id: number;
+  schedule_type: "class" | "exam";
+  status: "queued" | "running" | "done" | "failed" | "cancelled";
+  seed: number | null;
+  version_id: number | null;
+  diagnostics: string[];
+  error_message: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface VersionSummaryMetrics {
+  group_days_over_8_periods?: number;
+  days_starting_after_first_band?: number;
+  group_days_with_L_5?: number;
+  total_gaps?: number;
+  total_leading_empty_periods?: number;
+  group_days_with_2plus_afternoon_nonlab?: number;
+  group_days_with_exactly_1_afternoon_nonlab?: number;
+  sections_using_more_than_one_room?: number;
+  section_half_days_with_multiple_lab_blocks?: number;
+}
+
+export interface VersionSummary {
+  id: number;
+  term_id: number;
+  schedule_type: "class" | "exam";
+  version_number: number;
+  status: "draft" | "published";
+  seed: number | null;
+  solver_status: string;
+  objective_value: number | null;
+  manually_edited: boolean;
+  published_at: string | null;
+  violations_count?: number;
+  metrics?: VersionSummaryMetrics;
+}
+
+export interface VersionResourcesResponse {
+  version_id: number;
+  term_id: number;
+  sections: Array<{
+    key: string;
+    code: string;
+    display_name: string;
+    department: string;
+    program: string;
+    year: number;
+  }>;
+  teachers: Array<{
+    key: string;
+    name: string;
+    title: string;
+  }>;
+  rooms: Array<{
+    key: string;
+    code: string;
+    display_name: string;
+    building: string;
+    room_type: string;
+    capacity: number;
+  }>;
+}
+
+export interface OfficerGridEntry {
+  session_code: string;
+  occurrence: number;
+  day: number;
+  day_name: string;
+  start: number;
+  end: number;
+  start_block: string | null;
+  end_block: string | null;
+  start_label: string;
+  end_label: string;
+  rowspan: number;
+  course_code: string;
+  course_name: string;
+  session_type: string;
+  group: string | null;
+  teachers: string[];
+  sections: string[];
+  section_codes: string[];
+  room: string;
+  room_display: string;
+  lines: string[];
+  manually_edited: boolean;
+}
+
+export interface OfficerGridCell {
+  type: "time" | "empty" | "lunch" | "session";
+  code?: string;
+  label?: string;
+  time?: string;
+  rowspan?: number;
+  colspan?: number;
+  lines?: string[];
+  entries?: OfficerGridEntry[];
+}
+
+export interface OfficerGridResponse {
+  version_id: number;
+  term_id: number;
+  term_name: string;
+  version_number: number;
+  status: "draft" | "published";
+  manually_edited: boolean;
+  kind: "section" | "teacher" | "room";
+  key: string;
+  label: string;
+  days: string[];
+  rows: OfficerGridCell[][];
+  cells: OfficerGridEntry[];
+}
+
+export interface ClassPlacement {
+  session_code: string;
+  occurrence: number;
+  day: number;
+  start: number;
+  end: number;
+  room_code: string;
+  course_code?: string;
+  course_name?: string;
+  session_type?: string;
+  group?: string | null;
+  sections?: string[];
+  teachers?: string[];
+  day_name?: string;
+  time_label?: string;
+  room_display?: string;
+  display_label?: string;
+}
+
+export interface ExamPlacement {
+  exam_code: string;
+  day: string;
+  slot_code: string;
+  room_code: string;
+}
+
+export interface ViolationItem {
+  kind: string;
+  rule_label?: string;
+  message: string;
+  display_message?: string;
+}
+
+export interface VersionDetail extends VersionSummary {
+  metrics: {
+    group_days_over_8_periods?: number;
+    days_starting_after_first_band?: number;
+    total_gaps?: number;
+    sections_using_more_than_one_room?: number;
+    section_half_days_with_multiple_lab_blocks?: number;
+    rooms_per_section?: Array<{
+      section: string;
+      display_name: string;
+      rooms: string[];
+      distinct_rooms: number;
+      home_room: string | null;
+      uses_home_room: boolean;
+    }>;
+  };
+  placements: ClassPlacement[] | ExamPlacement[];
+  violations: ViolationItem[];
+}
+
+export interface PublicDepartment {
+  id: number;
+  code: string;
+  name: string;
+  sections: Array<{
+    code: string;
+    display_name: string;
+    program: string;
+    year: number;
+  }>;
+}
+
+export interface PublicGridCell {
+  type: "time" | "empty" | "lunch" | "session";
+  label?: string;
+  time?: string;
+  rowspan?: number;
+  colspan?: number;
+  lines?: string[];
+}
+
+export interface PublicSectionTimetable {
+  term_name: string;
+  department: { code: string; name: string };
+  section: { code: string; display_name: string; program: string; year: number };
+  days: string[];
+  rows: PublicGridCell[][];
+  published_at: string | null;
+}
+
+export const api = {
+  login: (username: string, password: string) =>
+    apiRequest<LoginResponse>("/auth/login", {
+      method: "POST",
+      body: { username, password },
+      auth: false,
+    }),
+
+  me: () => apiRequest<AuthUser>("/auth/me"),
+
+  listTerms: () => apiRequest<TermSummary[]>("/timetable/terms"),
+
+  createTerm: (payload: {
+    name: string;
+    academic_year: string;
+    semester: string;
+    working_days?: number[];
+  }) => apiRequest<TermSummary>("/timetable/terms", { method: "POST", body: payload }),
+
+  downloadTemplate: () =>
+    apiRequest<Blob>("/timetable/template", { responseType: "blob" }),
+
+  previewTermWorkbook: (termId: number, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiRequest<TermImportPreviewResponse>(`/timetable/terms/${termId}/import/preview`, {
+      method: "POST",
+      formData: fd,
+    });
+  },
+
+  confirmTermWorkbook: (termId: number, batchId: number, allowDelete = false) =>
+    apiRequest<{ batch_id: number; term_id: number; status: string; counts: Record<string, number> }>(
+      `/timetable/terms/${termId}/import/${batchId}/confirm?allow_delete=${allowDelete}`,
+      { method: "POST" }
+    ),
+
+  cancelTermWorkbook: (termId: number, batchId: number) =>
+    apiRequest<{ batch_id: number; term_id: number; status: string }>(
+      `/timetable/terms/${termId}/import/${batchId}/cancel`,
+      { method: "POST" }
+    ),
+
+  listTermImportBatches: (termId: number) =>
+    apiRequest<Array<ImportBatchItem & { term_id: number }>>(
+      `/timetable/terms/${termId}/import/batches`
+    ),
+
+  listWorkbookBatches: () =>
+    apiRequest<ImportBatchItem[]>("/imports/timetable_workbook/batches"),
+
+  startGeneration: (termId: number, timeLimitSeconds?: number, randomSeed?: number) =>
+    apiRequest<{ job_id: number; status: string; seed: number }>(
+      `/timetable/terms/${termId}/generate`,
+      {
+        method: "POST",
+        body: {
+          time_limit_seconds: timeLimitSeconds ?? null,
+          random_seed: randomSeed ?? null,
+        },
+      }
+    ),
+
+  startRegeneration: (termId: number, timeLimitSeconds?: number) =>
+    apiRequest<{ job_id: number; status: string; seed: number }>(
+      `/timetable/terms/${termId}/regenerate`,
+      {
+        method: "POST",
+        body: { time_limit_seconds: timeLimitSeconds ?? null },
+      }
+    ),
+
+  getJob: (jobId: number) => apiRequest<JobStatusResponse>(`/timetable/jobs/${jobId}`),
+
+  cancelJob: (jobId: number) =>
+    apiRequest<{ job_id: number; status: string }>(`/timetable/jobs/${jobId}/cancel`, {
+      method: "POST",
+    }),
+
+  listVersions: (termId: number, scheduleType: "class" | "exam" = "class") =>
+    apiRequest<VersionSummary[]>(
+      `/timetable/terms/${termId}/versions?schedule_type=${scheduleType}`
+    ),
+
+  getVersion: (versionId: number) =>
+    apiRequest<VersionDetail>(`/timetable/versions/${versionId}`),
+
+  getVersionResources: (versionId: number) =>
+    apiRequest<VersionResourcesResponse>(`/timetable/versions/${versionId}/resources`),
+
+  getVersionGrid: (
+    versionId: number,
+    kind: "section" | "teacher" | "room",
+    key: string
+  ) =>
+    apiRequest<OfficerGridResponse>(
+      `/timetable/versions/${versionId}/grid?kind=${encodeURIComponent(kind)}&key=${encodeURIComponent(key)}`
+    ),
+
+  moveSession: (
+    versionId: number,
+    payload: {
+      session_code: string;
+      occurrence: number;
+      day: number;
+      start_block: string;
+      room_code: string;
+    }
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      version_id: number;
+      display_message?: string;
+      violation_kinds: string[];
+      violations: ViolationItem[];
+    }>(`/timetable/versions/${versionId}/move`, { method: "POST", body: payload }),
+
+  swapSessions: (
+    versionId: number,
+    payload: {
+      first_session_code: string;
+      first_occurrence: number;
+      second_session_code: string;
+      second_occurrence: number;
+    }
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      version_id: number;
+      display_message?: string;
+      violation_kinds: string[];
+      violations: ViolationItem[];
+    }>(`/timetable/versions/${versionId}/swap`, { method: "POST", body: payload }),
+
+  publishVersion: (versionId: number) =>
+    apiRequest<{ id: number; status: string; version_number: number }>(
+      `/timetable/versions/${versionId}/publish`,
+      { method: "POST" }
+    ),
+
+  unpublishVersion: (versionId: number) =>
+    apiRequest<{ id: number; status: string; version_number: number }>(
+      `/timetable/versions/${versionId}/unpublish`,
+      { method: "POST" }
+    ),
+
+  exportClassPdf: (versionId: number, opts = { sections: true, teachers: true, rooms: true }) =>
+    apiRequest<Blob>(
+      `/timetable/versions/${versionId}/export/pdf?sections=${opts.sections}&teachers=${opts.teachers}&rooms=${opts.rooms}`,
+      { responseType: "blob" }
+    ),
+
+  exportClassExcel: (versionId: number) =>
+    apiRequest<Blob>(`/timetable/versions/${versionId}/export/excel`, { responseType: "blob" }),
+
+  setupExams: (
+    termId: number,
+    payload: {
+      exam_days: string[];
+      slots: Array<{ code: string; label: string; sort_order: number }>;
+      invigilators: Array<{ name: string; available_days: string[] }>;
+      exams: Array<{
+        code: string;
+        course_code: string;
+        course_name: string;
+        section_codes: string[];
+        common_group: string;
+        invigilators: string[];
+        min_capacity: number;
+      }>;
+    }
+  ) =>
+    apiRequest<{ term_id: number; exams: number; slots: number }>(
+      `/timetable/terms/${termId}/exams/setup`,
+      { method: "POST", body: payload }
+    ),
+
+  startExamGeneration: (termId: number, timeLimitSeconds?: number) =>
+    apiRequest<{ job_id: number; status: string; seed: number }>(
+      `/timetable/terms/${termId}/exams/generate`,
+      {
+        method: "POST",
+        body: { time_limit_seconds: timeLimitSeconds ?? 60 },
+      }
+    ),
+
+  exportExamPdf: (versionId: number) =>
+    apiRequest<Blob>(`/timetable/versions/${versionId}/export/exam-pdf`, {
+      responseType: "blob",
+    }),
+
+  exportExamExcel: (versionId: number) =>
+    apiRequest<Blob>(`/timetable/versions/${versionId}/export/exam-excel`, {
+      responseType: "blob",
+    }),
+
+  // Public unauthenticated endpoints
+  listPublicDepartments: (termId?: number) =>
+    apiRequest<PublicDepartment[]>(
+      `/public/timetable/departments${termId ? `?term_id=${termId}` : ""}`,
+      { auth: false }
+    ),
+
+  getPublicSectionTimetable: (departmentCode: string, sectionCode: string, termId?: number) =>
+    apiRequest<PublicSectionTimetable>(
+      `/public/timetable/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${termId ? `?term_id=${termId}` : ""}`,
+      { auth: false }
+    ),
+};

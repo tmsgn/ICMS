@@ -15,10 +15,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.audit import log_audit
+from app.core.audit import AuditLog, log_audit
 from app.core.config import settings as core_settings
 from app.core.db import get_db
 from app.core.imports import (
@@ -31,17 +31,38 @@ from app.core.imports import (
 from app.core.roles import ROLE_ADMIN, ROLE_TIMETABLE_OFFICER, require_roles
 from app.core.security import CurrentUser
 
+from .display import (
+    enrich_class_placement,
+    format_move_success,
+    format_swap_success,
+    format_violation,
+    rule_label,
+)
 from .engine.adjust import move_session, swap_sessions
 from .engine.exam import solve_exams, validate_exams
 from .engine.keys import normalize_key
+from .engine.rules import day_name
 from .engine.seeding import draw_seed
 from .engine.solver import SolveOptions, solve
 from .engine.validator import validate
 from .engine.versions import version_metrics
 from .exam_export import export_exam_excel, export_exam_pdf
-from .export import ExportOptions, ExportRefused, export_excel, export_pdf
+from .export import (
+    ExportOptions,
+    ExportRefused,
+    _course_name,
+    _room_display,
+    _section_display_name,
+    _short_type,
+    export_excel,
+    export_pdf,
+    room_cell_lines,
+    section_cell_lines,
+    teacher_cell_lines,
+)
 from .importer import read_workbook
 from .importers import upsert_import_data_into_term
+from .layout import block_label, build_day_grid, room_display, section_display
 from .models import (
     TTExam,
     TTExamInvigilator,
@@ -204,6 +225,78 @@ def list_terms(
 # ------------------------------------------------------------------ term-scoped workbook import
 
 
+def _batch_term_id(db: Session, batch: ImportBatch) -> int | None:
+    """Resolve the term_id associated with a term-scoped workbook ImportBatch."""
+    payload = batch.preview_payload or {}
+    if isinstance(payload.get("term_id"), int):
+        return int(payload["term_id"])
+    counts = batch.counts or {}
+    if isinstance(counts.get("term_id"), int):
+        return int(counts["term_id"])
+    audit_row = db.scalar(
+        select(AuditLog)
+        .where(
+            AuditLog.entity_type == "timetable_term_workbook",
+            AuditLog.entity_id == batch.id,
+        )
+        .order_by(AuditLog.id.desc())
+    )
+    if audit_row is not None and isinstance((audit_row.details or {}).get("term_id"), int):
+        return int(audit_row.details["term_id"])
+    return None
+
+
+def _public_batch_counts(counts: dict[str, Any] | None) -> dict[str, Any]:
+    return {k: v for k, v in (counts or {}).items() if k != "term_id"}
+
+
+def _summary_metrics(metrics_json: dict[str, Any] | None) -> dict[str, Any]:
+    """Return scalar summary metrics (omitting bulky per-section room lists)."""
+    return {
+        k: v
+        for k, v in (metrics_json or {}).items()
+        if not isinstance(v, (list, dict))
+    }
+
+
+@router.get("/terms/{term_id}/import/batches")
+def list_term_import_batches(
+    term_id: int,
+    _user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """List per-term workbook import batches (preview, committed, cancelled, expired)."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    cleanup_expired_previews(db)
+    batches = list(
+        db.scalars(
+            select(ImportBatch)
+            .where(ImportBatch.kind == "timetable_term_workbook")
+            .order_by(ImportBatch.id.desc())
+        )
+    )
+    out: list[dict[str, Any]] = []
+    for batch in batches:
+        if _batch_term_id(db, batch) != term_id:
+            continue
+        out.append(
+            {
+                "batch_id": batch.id,
+                "term_id": term_id,
+                "kind": batch.kind,
+                "filename": batch.filename,
+                "uploaded_by": batch.uploaded_by,
+                "status": batch.status,
+                "counts": _public_batch_counts(batch.counts),
+                "created_at": batch.created_at.isoformat() if batch.created_at else None,
+                "committed_at": batch.committed_at.isoformat() if batch.committed_at else None,
+            }
+        )
+    return out
+
+
 @router.post("/terms/{term_id}/import/preview")
 async def preview_term_workbook(
     term_id: int,
@@ -243,7 +336,7 @@ async def preview_term_workbook(
         filename=filename,
         uploaded_by=user.id,
         status="preview",
-        counts=counts,
+        counts={**counts, "term_id": term_id},
         preview_payload={"term_id": term_id, "ok": parsed.ok, "workbook_hex": raw.hex()},
         expires_at=_utcnow() + timedelta(minutes=core_settings.IMPORT_PREVIEW_TTL_MINUTES),
     )
@@ -275,14 +368,16 @@ def confirm_term_workbook(
     batch = db.get(ImportBatch, batch_id)
     if batch is None or batch.kind != "timetable_term_workbook":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
+    if _batch_term_id(db, batch) != term_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
+    cleanup_expired_previews(db)
+    db.refresh(batch)
     if batch.status != "preview":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Import batch cannot be confirmed (status: {batch.status}).",
         )
     payload = batch.preview_payload or {}
-    if payload.get("term_id") != term_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
     if not payload.get("ok"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -297,9 +392,10 @@ def confirm_term_workbook(
     applied = upsert_import_data_into_term(
         db, term, parsed.data, import_batch_id=batch.id, allow_delete=allow_delete
     )
+    merged_counts = {**_public_batch_counts(batch.counts), **applied}
     batch.status = "committed"
     batch.committed_at = _utcnow()
-    batch.counts = {**(batch.counts or {}), **applied}
+    batch.counts = {**merged_counts, "term_id": term_id}
     batch.preview_payload = None
     log_audit(
         db,
@@ -307,14 +403,55 @@ def confirm_term_workbook(
         action="import_commit",
         entity_type="timetable_term_workbook",
         entity_id=batch.id,
-        details={"term_id": term_id, "filename": batch.filename, "counts": batch.counts},
+        details={"term_id": term_id, "filename": batch.filename, "counts": merged_counts},
     )
     db.commit()
     return {
         "batch_id": batch.id,
         "term_id": term_id,
         "status": batch.status,
-        "counts": batch.counts,
+        "counts": merged_counts,
+    }
+
+
+@router.post("/terms/{term_id}/import/{batch_id}/cancel")
+def cancel_term_workbook(
+    term_id: int,
+    batch_id: int,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Cancel a pending term-scoped workbook import preview server-side."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    batch = db.get(ImportBatch, batch_id)
+    if batch is None or batch.kind != "timetable_term_workbook":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
+    if _batch_term_id(db, batch) != term_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
+    cleanup_expired_previews(db)
+    db.refresh(batch)
+    if batch.status != "preview":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Import batch cannot be cancelled (status: {batch.status}).",
+        )
+    batch.status = "cancelled"
+    batch.preview_payload = None
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="import_cancel",
+        entity_type="timetable_term_workbook",
+        entity_id=batch.id,
+        details={"term_id": term_id, "filename": batch.filename},
+    )
+    db.commit()
+    return {
+        "batch_id": batch.id,
+        "term_id": term_id,
+        "status": batch.status,
     }
 
 
@@ -612,6 +749,15 @@ def list_versions(
             .order_by(TTVersion.version_number)
         )
     )
+    version_ids = [v.id for v in versions]
+    violation_counts: dict[int, int] = {}
+    if version_ids:
+        rows = db.execute(
+            select(TTViolation.version_id, func.count(TTViolation.id))
+            .where(TTViolation.version_id.in_(version_ids))
+            .group_by(TTViolation.version_id)
+        ).all()
+        violation_counts = {int(vid): int(cnt) for vid, cnt in rows}
     return [
         {
             "id": v.id,
@@ -624,6 +770,8 @@ def list_versions(
             "objective_value": v.objective_value,
             "manually_edited": v.manually_edited,
             "published_at": v.published_at.isoformat() if v.published_at else None,
+            "violations_count": violation_counts.get(v.id, 0),
+            "metrics": _summary_metrics(v.metrics_json),
         }
         for v in versions
     ]
@@ -642,6 +790,7 @@ def get_version(
         db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
     )
     if version.schedule_type == "exam":
+        data = None
         placements = [
             {
                 "exam_code": p.exam_code,
@@ -652,15 +801,9 @@ def get_version(
             for p in load_exam_version_placements(db, version.id)
         ]
     else:
+        data = load_term_import_data(db, version.term_id)
         placements = [
-            {
-                "session_code": p.session_code,
-                "occurrence": p.occurrence,
-                "day": p.day,
-                "start": p.start,
-                "end": p.end,
-                "room_code": p.room_code,
-            }
+            enrich_class_placement(p, data)
             for p in load_version_placements(db, version.id)
         ]
     return {
@@ -675,7 +818,228 @@ def get_version(
         "manually_edited": version.manually_edited,
         "metrics": version.metrics_json,
         "placements": placements,
-        "violations": [{"kind": v.kind, "message": v.message} for v in violations],
+        "violations": [format_violation(v.kind, v.message, data) for v in violations],
+    }
+
+
+@router.get("/versions/{version_id}/resources")
+def get_version_resources(
+    version_id: int,
+    _user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List available section, teacher, and room keys for officer grid dropdowns."""
+    version = db.get(TTVersion, version_id)
+    if version is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found.")
+    data = load_term_import_data(db, version.term_id)
+
+    sections = sorted(
+        (
+            {
+                "key": sec.code,
+                "code": sec.code,
+                "display_name": section_display(sec),
+                "department": sec.department,
+                "program": sec.program,
+                "year": sec.year,
+            }
+            for sec in data.sections.values()
+        ),
+        key=lambda item: (item["display_name"].casefold(), item["code"].casefold()),
+    )
+    teachers = sorted(
+        (
+            {
+                "key": t.name,
+                "name": t.name,
+                "title": t.title,
+            }
+            for t in data.teachers.values()
+        ),
+        key=lambda item: item["name"].casefold(),
+    )
+    rooms = sorted(
+        (
+            {
+                "key": r.code,
+                "code": r.code,
+                "display_name": room_display(r, r.code),
+                "building": r.building,
+                "room_type": r.room_type,
+                "capacity": r.capacity,
+            }
+            for r in data.rooms.values()
+        ),
+        key=lambda item: item["code"].casefold(),
+    )
+    return {
+        "version_id": version.id,
+        "term_id": version.term_id,
+        "sections": sections,
+        "teachers": teachers,
+        "rooms": rooms,
+    }
+
+
+@router.get("/versions/{version_id}/grid")
+def get_version_grid(
+    version_id: int,
+    kind: str = Query(default="section"),
+    key: str = Query(default=""),
+    _user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return an officer BDU grid (same days/rows model as public grid) plus structured cells."""
+    version = db.get(TTVersion, version_id)
+    if version is None or version.schedule_type != "class":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+
+    norm_kind = kind.strip().casefold()
+    if norm_kind not in {"section", "teacher", "room"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Query parameter 'kind' must be one of: section, teacher, room.",
+        )
+    if not key.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Query parameter 'key' is required.",
+        )
+
+    term = db.get(TTTerm, version.term_id)
+    data = load_term_import_data(db, version.term_id)
+    placements = load_version_placements(db, version.id)
+    norm_key = normalize_key(key)
+
+    if norm_kind == "section":
+        sec = data.sections.get(norm_key)
+        if sec is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found.")
+        resolved_code = sec.code
+        label = section_display(sec)
+        lines_fn = lambda d, s, p: section_cell_lines(d, s, p, sec)
+    elif norm_kind == "teacher":
+        teacher = data.teachers.get(norm_key)
+        if teacher is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Teacher not found.")
+        resolved_code = teacher.name
+        label = f"{teacher.title} {teacher.name}".strip() if teacher.title else teacher.name
+        lines_fn = teacher_cell_lines
+    else:
+        room = data.rooms.get(norm_key)
+        if room is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+        resolved_code = room.code
+        label = room_display(room, room.code)
+        lines_fn = room_cell_lines
+
+    grid = build_day_grid(
+        data,
+        resolved_code,
+        placements,
+        kind=norm_kind,
+        header_section=label,
+        lines_fn=lines_fn,
+        allow_invalid=True,
+    )
+
+    sessions_by_key = {normalize_key(s.code): s for s in data.sessions}
+    blocks_by_start = {
+        b.start: b for b in data.time_blocks if b.kind == "teaching"
+    }
+    blocks_by_end = {
+        b.end: b for b in data.time_blocks if b.kind == "teaching"
+    }
+
+    days = list(grid.columns)
+    n_cols = 1 + len(days)
+    cells_by_pos: dict[tuple[int, int], dict[str, Any]] = {}
+    covered: set[tuple[int, int]] = set()
+    flat_cells: list[dict[str, Any]] = []
+
+    for cell in grid.cells:
+        row = cell.start_block
+        col = 1 + cell.col
+        for r in range(row, row + cell.rowspan):
+            for c in range(col, col + cell.colspan):
+                covered.add((r, c))
+
+        lines: list[str] = []
+        cell_entries: list[dict[str, Any]] = []
+        for idx, entry in enumerate(cell.entries):
+            if idx:
+                lines.append("")
+            lines.extend(entry.lines)
+            session = sessions_by_key.get(normalize_key(entry.session_code))
+            start_blk = blocks_by_start.get(entry.start_minutes)
+            end_blk = blocks_by_end.get(entry.end_minutes)
+            entry_dict = {
+                "session_code": entry.session_code,
+                "occurrence": entry.occurrence,
+                "day": cell.day,
+                "day_name": day_name(cell.day),
+                "start": entry.start_minutes,
+                "end": entry.end_minutes,
+                "start_block": start_blk.code if start_blk else None,
+                "end_block": end_blk.code if end_blk else None,
+                "start_label": block_label(data, start_blk) if start_blk else "",
+                "end_label": block_label(data, end_blk) if end_blk else "",
+                "rowspan": cell.rowspan,
+                "course_code": session.course_code if session else "",
+                "course_name": _course_name(data, session) if session else entry.session_code,
+                "session_type": _short_type(session) if session else "",
+                "group": entry.group if (session and session.scope == "group") else None,
+                "teachers": list(session.teachers) if session else [],
+                "sections": [
+                    _section_display_name(data, sc) for sc in (session.section_codes if session else ())
+                ],
+                "section_codes": list(session.section_codes) if session else [],
+                "room": entry.placement.room_code,
+                "room_display": _room_display(data, entry.placement.room_code),
+                "lines": list(entry.lines),
+                "manually_edited": bool(version.manually_edited),
+            }
+            cell_entries.append(entry_dict)
+            flat_cells.append(entry_dict)
+
+        cells_by_pos[(row, col)] = {
+            "type": "session",
+            "rowspan": cell.rowspan,
+            "colspan": cell.colspan,
+            "lines": lines,
+            "entries": cell_entries,
+        }
+
+    rows: list[list[dict[str, Any]]] = []
+    for row_idx, block in enumerate(data.time_blocks):
+        t_label = block_label(data, block)
+        if block.kind == "lunch":
+            rows.append([{"type": "lunch", "colspan": n_cols, "label": "Lunch break", "time": t_label}])
+            continue
+        row_cells: list[dict[str, Any]] = [{"type": "time", "code": block.code, "label": t_label}]
+        for col in range(1, n_cols):
+            if (row_idx, col) in cells_by_pos:
+                row_cells.append(cells_by_pos[(row_idx, col)])
+            elif (row_idx, col) not in covered:
+                row_cells.append({"type": "empty"})
+        rows.append(row_cells)
+
+    flat_cells.sort(key=lambda c: (c["day"], c["start"], c["session_code"], c["occurrence"]))
+
+    return {
+        "version_id": version.id,
+        "term_id": version.term_id,
+        "term_name": term.name if term else "",
+        "version_number": version.version_number,
+        "status": version.status,
+        "manually_edited": bool(version.manually_edited),
+        "kind": norm_kind,
+        "key": resolved_code,
+        "label": label,
+        "days": days,
+        "rows": rows,
+        "cells": flat_cells,
     }
 
 
@@ -710,8 +1074,9 @@ def manual_move(
             detail={
                 "message": "Manual move rejected due to constraint violations; stored timetable unchanged.",
                 "violation_kinds": list(adjusted.violation_kinds),
+                "rule_labels": [rule_label(k) for k in adjusted.violation_kinds],
                 "violations": [
-                    {"kind": v.kind, "message": v.message}
+                    format_violation(v.kind, v.message, data)
                     for v in adjusted.report.violations
                 ],
             },
@@ -737,6 +1102,13 @@ def manual_move(
     return {
         "ok": True,
         "version_id": version.id,
+        "display_message": format_move_success(
+            data,
+            payload.session_code,
+            payload.day,
+            payload.start_block,
+            payload.room_code,
+        ),
         "violation_kinds": [],
         "violations": [],
     }
@@ -772,8 +1144,9 @@ def manual_swap(
             detail={
                 "message": "Manual swap rejected due to constraint violations; stored timetable unchanged.",
                 "violation_kinds": list(adjusted.violation_kinds),
+                "rule_labels": [rule_label(k) for k in adjusted.violation_kinds],
                 "violations": [
-                    {"kind": v.kind, "message": v.message}
+                    format_violation(v.kind, v.message, data)
                     for v in adjusted.report.violations
                 ],
             },
@@ -797,6 +1170,11 @@ def manual_swap(
     return {
         "ok": True,
         "version_id": version.id,
+        "display_message": format_swap_success(
+            data,
+            payload.first_session_code,
+            payload.second_session_code,
+        ),
         "violation_kinds": [],
         "violations": [],
     }

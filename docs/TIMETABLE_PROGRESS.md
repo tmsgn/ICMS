@@ -1,6 +1,6 @@
 # Timetable Module Progress
 
-Branch: `main` (`feat/timetable-database` merged into `main` directly via terminal on 2026-12-15 by owner authorization (GitHub web was down).)
+Branch: `feat/web-timetable` (branched from `main`; `feat/timetable-database` merged into `main` directly via terminal on 2026-12-15 by owner authorization (GitHub web was down).)
 Last updated: 2026-12-15
 
 ## Completed Tasks
@@ -11,13 +11,14 @@ Last updated: 2026-12-15
 - [x] **T5 / T6 / T7 / T8**: Added officer API router (`backend/app/modules/timetable/router.py` — terms, template download, term-scoped workbook import, background CP-SAT class & exam generation jobs with polling/cancel, regenerate with fresh seed, manual move/swap, publish/unpublish blocked on violations, PDF/Excel export refused on violations, startup `running -> failed` recovery, full audit trail; `timetable_officer`/`admin` RBAC) and `test_api_routes.py` (3 comprehensive lifecycle/RBAC/exam tests).
 - [x] **T9**: Added unauthenticated public read-only timetable router (`backend/app/modules/timetable/public_router.py` — department list & section grid filtered by `section.department_id`, published-only, 404 when unpublished, zero officer/internal fields, section-only per `TODO(rule)`) and `test_public_api.py` (2 tests including full 30-section / 386-session anonymised real-data E2E: import -> generate -> 0 violations -> publish -> read publicly -> export 30-page BDU PDF).
 - [x] **PostgreSQL verification, route matrix & exam export**: Verified `alembic upgrade head -> downgrade base -> upgrade head` and 6 PostgreSQL-only tests (`test_postgres_integration.py` 5 + core PG test 1) against PostgreSQL 16 (`postgres:16-alpine`), added auto-discovered route permission matrix (`test_route_matrix.py`) across all 5 roles, tightened invalid manual move/swap (`422`, stored timetable unchanged), and added exam PDF/Excel export (`exam_export.py` + `test_exam_export.py`, refused while violations exist).
+- [x] **API gaps closed (`feat/timetable-api-gaps`)**: Added officer grid (`GET /timetable/versions/{version_id}/grid?kind=section|teacher|room&key=...`) and resource keys (`GET /timetable/versions/{version_id}/resources`), added `violations_count` + summary `metrics` to `GET /timetable/terms/{term_id}/versions`, added per-term import history (`GET /timetable/terms/{term_id}/import/batches`), and added server-side preview cancel with `import_cancel` audit logging (`POST /timetable/terms/{term_id}/import/{batch_id}/cancel`). Covered by `test_api_gaps.py` (3 comprehensive test suites across all 5 roles + error cases) and auto-discovered in `test_route_matrix.py` (22 officer routes + 2 public routes).
 
 ## Blocked / Pending Tasks
 - None in the timetable backend module (T1–T9 + PostgreSQL + exam export + route permission matrix complete). Ready for PR review and merge into `main`, then Stage 2 web dashboard integration.
 
 ## Tests Passing
 - **Full suite with PostgreSQL (`TEST_DATABASE_URL` set)**: **235/236 passed** on live PostgreSQL 16 (6/6 PostgreSQL tests passed: Alembic `upgrade head -> downgrade base -> upgrade head`, single-published partial unique index, `staff_id` partial unique index, real `jsonb` column type & round-trip, 10-version cap protecting published version; the 1 failure in `test_route_matrix.py` due to FastAPI 0.165 `_IncludedRouter` was fixed and verified passing).
-- **Default SQLite suite (`python -m pytest -q` from `backend/`)**: **230 passed, 6 skipped, 0 failed** (58 core + 172 timetable; the 6 skipped are the PostgreSQL-only tests that run when `TEST_DATABASE_URL` is set).
+- **Default SQLite suite (`python -m pytest -q` from `backend/`)**: **233 passed, 6 skipped, 0 failed** (58 core + 175 timetable; the 6 skipped are the PostgreSQL-only tests that run when `TEST_DATABASE_URL` is set).
   - `tests/timetable/engine/test_solver_validator.py` (21 tests)
   - `tests/timetable/engine/test_band_mode.py` (7 tests)
   - `tests/timetable/engine/test_consecutive_bands.py` (3 tests)
@@ -49,5 +50,67 @@ Last updated: 2026-12-15
 - `TODO(rule)`: Confirm real lab room inventory and projector availability (`docs/rules/timetable.md`).
 - `TODO(rule)`: Confirm whether public read-only timetable (T9) is section-only or also allows teacher view (default: section-only).
 
+## Web Dashboard (`feat/web-timetable`)
+- [x] **W1**: React + Vite + TypeScript shell, `openapi-typescript` generated schema (`web/src/api/schema.d.ts`) from `/openapi.json`, typed API client (`VITE_API_URL`, memory + `sessionStorage` JWT, 401 redirect), light/dark CSS theme, role-aware sidebar with Dormitory & Cafeteria placeholders, Login/401/403 pages, protected routes (`npm test`: 5 passed, `npm run build`: green).
+- [x] **W2**: Terms list/create, blank `.xlsx` template download, term-scoped workbook upload with preview report (errors, warnings, duplicates, changed values, counts), Confirm/Cancel, and import history (`npm test`: 8 passed, `npm run build`: green).
+- [x] **W3**: Class generation with configurable time limit & optional seed, job polling (`queued`/`running`/`done`/`failed`/`cancelled`) + cancel, version list with seed/status/solver status/objective/violations/metrics, regenerate, and version comparison (`npm test`: 11 passed, `npm run build`: green).
+- [x] **W4**: BDU 10-period grid viewer (exact `3:50-4:30` Ethiopian clock labels & lunch row, Room/Section/Teacher views), violation panel, manual move & swap with 422 rule-kind feedback, publish/unpublish and class/exam PDF & Excel export disabled with reason while violations exist (`npm test`: 15 passed, `npm run build`: green).
+- [x] **W5**: Exam schedule page (setup, generate, job polling, versions, PDF/Excel export, documented section-level limitation), public no-login `/timetable` page (department + section picker, print-friendly & mobile-friendly BDU grid), `web/README.md`, and Playwright E2E smoke test `web/e2e/smoke_timetable.py` (`npm test`: 18 passed, `npm run build`: green, Playwright smoke: 1/1 passed).
+
+### Live Browser QA Walkthrough (against seeded SQLite backend + Vite dev server)
+Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://127.0.0.1:8010`, 0 console/page errors):
+1. **Unauthenticated `/timetable` before publish**: Confirmed `"No Published Timetable Yet"` empty state renders cleanly in Light and Dark mode.
+2. **Wrong password login**: Submitted `timetable_officer` / `WrongPassword!` -> red alert `"Invalid username or password."`.
+3. **Wrong-role authorization (`cafeteria_officer`)**: Landed on `/staff/home` without Timetable sidebar items; direct navigation to `/staff/timetable/terms` returned `403 — Access denied`. Logged out cleanly.
+4. **Expired/invalid session**: Verified unauthenticated `/staff/timetable/terms` redirect to `/login` and `/login?expired=1` banner in interactive browser; verified actual invalid JWT in `sessionStorage` -> `401` -> `/login?expired=1` redirect in Playwright E2E (`smoke_timetable.py`).
+5. **Timetable officer login & shell**: Logged in as `timetable_officer`, verified role-aware sidebar + non-clickable Dormitory/Cafeteria `"coming soon"` placeholders in Light & Dark mode.
+6. **Create term**: Created `BDU FC 2019 Sem I` (`2019 EC`, `Semester I`, Mon–Fri) -> selected automatically.
+7. **Template download**: Downloaded `timetable_template.xlsx` (14,499 bytes) cleanly.
+8. **Workbook import preview & confirm**: Uploaded `docs/sample_data/sample_input_real.xlsx` -> Preview Report showed `30` sections, `118` courses, `136` teachers, `39` rooms, `386` offerings, `0` errors, `0` warnings -> Confirmed -> committed banner displayed.
+9. **Generate & Versions**: Generated with 30s time limit -> Job `#1` polled to `done`, version `v1` appeared (`FEASIBLE`, `0 violations`, metrics displayed), and `Compare Two Versions` panel verified with `v1` vs `v2`.
+10. **Viewer (`By Room`, `By Section`, `By Teacher`)**: Verified BDU 10-period grid with `3:50-4:30` and `6:30-7:30 Lunch Break` in Light & Dark mode.
+11. **Manual adjust (invalid + valid)**:
+    - Invalid move (`CS-2B-FPI-LAB` onto occupied Tuesday P1 `APG-1`) rejected with HTTP `422`, naming `room_clash` & `group_clash`, stored timetable unchanged.
+    - Valid move (`CS-2A-I-LEC` Thursday P1 `NDA-2` -> `NDA-3`) succeeded with `0 violations` and `Manually edited` badge.
+12. **Blocked vs enabled Publish & Export**:
+    - On seeded draft `v2` (`2 violations`: `teacher_clash`, `room_clash`), confirmed `Publish`, `Export PDF`, and `Export Excel` are all disabled with `"Publish and Export are disabled while 2 violation(s) exist."`.
+    - On clean `v1` (`0 violations`), confirmed `Export PDF` (`class_timetable_v1.pdf`, 424 KB), `Export Excel` (`class_timetable_v1.xlsx`, 88 KB), and `Publish` all succeeded.
+13. **Public `/timetable` (Desktop Light, Desktop Dark, Phone `375x812`)**: Logged out, opened `/timetable`, saw all 6 departments (`CS`, `CYB`, `IS`, `IT`, `ITE`, `SE`) and section grid reflecting the manually moved `Inclusiveness` lecture in `NDA-3`, with `3:50-4:30` and `6:30-7:30 — Lunch break`. Verified zero page overflow at `375x812` phone width with smooth horizontal scroll on the timetable table.
+
+### Bugs Found in Live Browser QA & Fixed
+1. **Desktop sidebar stacked above content at 150% Windows DPI (`~853px` CSS width)**: Lowered stacking breakpoint in `web/src/styles/theme.css` from `900px` to `720px` (with a compact `210px` sidebar for `721px–1024px`), verified side-by-side layout in browser.
+2. **Dark Mode primary button contrast & light native file input/scrollbars**: Added `color-scheme: light` / `color-scheme: dark` and dedicated `--primary-btn: #2563eb` in dark mode in `web/src/styles/theme.css`, verified crisp contrast in browser.
+3. **Concatenated violated rule badge text (`room_clashgroup_clash`)**: Wrapped violated rule badges in a `display: flex; gap: 6px` container with explicit space separators in `web/src/pages/VersionViewerPage.tsx`, verified in browser.
+4. **Empty room dropdown when a version has 0 placements**: Added explicit empty-state message `"No room placements in this version."` in `web/src/pages/VersionViewerPage.tsx`.
+
+### Web Redesign & Live Browser Review Loop (`feat/web-timetable`)
+- **Design documentation**: Added `docs/design/DESIGN_NOTES.md` (references: Linear, Stripe Dashboard, IBM Carbon, GitHub Primer, university mobile-first schedule UX; direction: *Academic Editorial Precision* with BDU Academic Navy `#0f3d5e`, layered light/dark tokens, unified Inter + JetBrains Mono `tabular-nums` typography across app and BDU grid, `lucide-react` 1.75px-stroke icons, SVG favicon, dynamic document titles, and plain-language officer labels with hover/click `HelpTip` explanations).
+- **Public website**: Added public landing page (`/`) explaining ICMS for students and staff, consistent public header & institutional footer (`PublicLayout`), and mobile-first `/timetable` with automatic **Day-by-Day Agenda View** (`Mon`–`Fri` tabs + stacked session cards + `Week grid` toggle) at `<= 720px` and A4 landscape print stylesheet.
+- **Concrete defects closed**:
+  - Removed all developer-facing text from the UI.
+  - Replaced button-styled `"Selected"` term badge with a non-button green-dot `"Active term"` indicator.
+  - Wired all 4 newly closed backend endpoints: officer `GET /timetable/versions/{id}/resources` + `GET /timetable/versions/{id}/grid?kind=section|teacher|room&key=...` (full course names, `Lec`/`Tut`/`Lab`, `G1`/`G2`, instructors, sections, rooms), `violations_count` + summary `metrics` on `GET /timetable/terms/{id}/versions`, per-term `GET /timetable/terms/{id}/import/batches`, and server-side `POST /timetable/terms/{id}/import/{batch_id}/cancel`.
+  - Replaced squeezed 5-column mobile table with Day-by-Day Agenda View (`<= 720px`).
+  - Labeled technical solver terms in plain language (`Schedule Quality`, `Penalty Score`, `Rule Checks`, `Idle Periods`, `Days >8`, `Room Changes`) with hover/click explanations.
+  - Replaced native file input with styled drag-and-drop `FileDropzone`, and added explicit empty states for empty rooms/sections/teachers/versions/history.
+- **Bugs found in the live browser review loop & fixed**:
+  1. `Saved Versions` table clipped `Room Changes`, `Seed`, and `Open` behind a horizontal scrollbar at `1280px` -> moved `seed` under `v#`, switched to compact multi-line headers (`.data-table-compact`), verified 0 horizontal clipping at `1280px`.
+  2. Mobile public header (`375x812`) squeezed brand text beside wrapped nav buttons -> stacked `.site-header-inner` vertically on `<= 720px` so brand stays single-line above a clean nav row, verified zero horizontal overflow.
+  3. Rendering 386+ `<option>` nodes in two `<select>` elements made `/versions/1` sluggish and exposed raw session codes -> memoized `BduOfficerGrid` and scoped Manual Adjust selectors to the active grid's ~10–20 sessions with human-readable labels (`Course (Type · Day Period · Room)`) plus optional checkbox for all term sessions; humanized snake_case room types (`Advanced Programming Lab`); fixed `"Exam EXCEL"` -> `"Exam Excel"`.
+  4. Cold direct navigation to `/staff/timetable/versions/1` threw a React Rules of Hooks error (`adjustOptions` `useMemo` placed after early loading/error returns) -> moved `useMemo` above early returns and re-verified cold `page.goto('/staff/timetable/versions/1')` with **0 console errors**.
+- **Before & After Screenshots (`docs/screenshots/`)**:
+  - Before redesign archived under `docs/screenshots/before/` (`01-login.png` through `08-violations-blocked.png`).
+  - After redesign saved under `docs/screenshots/`: `00-landing.png`, `00-landing-dark.png`, `01-login.png`, `02-import-preview.png`, `03-version-list.png`, `04-timetable-grid.png`, `04-timetable-grid-dark.png`, `05-public-page.png`, `06-public-dark.png`, `07-public-phone.png`, `08-violations-blocked.png`, `09-exam-schedule.png`.
+- **Automated Checks**:
+  - Vitest (`npm test` in `web/`): **20 passed (5 files), 0 failed** (including structured Exam Schedule form validation/submission and plain-language violation/move/Manual Adjust tests).
+  - Production build (`npm run build` in `web/`): `tsc -b && vite build` **passed** (`dist/assets/index-*.js` 335.95 kB, `index-*.css` 21.45 kB).
+  - `axe-core` accessibility audit (`python web/e2e/a11y_audit.py` across all 7 major pages in Light Mode): **0 critical, 0 serious, 0 moderate, 0 minor** (262 passing rules total; fixed 1 serious `color-contrast` on `/login` aside footer and 1 minor `empty-table-header` on `/staff/timetable/exams`).
+  - Playwright E2E (`python web/e2e/smoke_timetable.py`): **1/1 passed** (expired JWT redirect, login, create term, import sample, generate, 0 violations, publish, landing page `/`, public `/timetable`, and `emulate_media(media="print")` check).
+  - Full backend suite (`python -m pytest -q` from `backend/`): **236 passed, 6 skipped, 0 failed** (including 3 new display-layer tests in `tests/timetable/test_display_layer.py`: all 24 class+exam rule labels, Ethiopian clock formatting, enriched placements, and move/swap display messages).
+- **Display-Layer, Structured Exam Form & Fresh Screenshots Polish**:
+  - Added pure display helper `backend/app/modules/timetable/display.py` (engine & validator untouched) providing `rule_label` and Ethiopian-clock `display_message` on violations and move/swap responses plus human-readable `display_label` on class placements (`GET /timetable/versions/{id}`).
+  - Replaced JSON-only Exam Schedule setup with a structured form (Exam Days, Daily Exam Slots, Invigilators with available-day checkboxes, Exams with inline validation, add/remove rows, live summary, and collapsed-by-default `"Advanced: Edit as JSON"` toggle).
+  - Refreshed `docs/screenshots/08-violations-blocked.png`, `08-violations-blocked-dark.png`, `04-manual-adjust.png`, and `09-exam-schedule.png` in the live browser.
+
 ## Exact Next Step
-Resume at **T3**: create `backend/app/modules/timetable/models.py` (following the amended `0002-timetable-port-plan.md`), generate the timetable Alembic migration, implement `backend/app/modules/timetable/repository.py`, and add round-trip / 10-version-cap / single-published tests in `backend/tests/timetable/test_repository.py`.
+Review and merge PRs for `feat/timetable-api-gaps` and `feat/web-timetable` into `main` (`https://github.com/tmsgn/ICMS/pull/new/feat/web-timetable`).

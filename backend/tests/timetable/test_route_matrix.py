@@ -96,8 +96,15 @@ def test_every_timetable_route_enforces_auth_and_all_five_roles(matrix_env) -> N
                 discovered_officer.append(key)
 
     assert set(discovered_public) == EXPLICIT_PUBLIC_ROUTES
-    # Expect all 18 officer endpoints discovered
-    assert len(discovered_officer) >= 18, discovered_officer
+    # Expect all 22 officer endpoints discovered (including the 4 API-gap routes)
+    assert len(discovered_officer) >= 22, discovered_officer
+    for expected_route in (
+        ("GET", "/timetable/versions/{version_id}/resources"),
+        ("GET", "/timetable/versions/{version_id}/grid"),
+        ("GET", "/timetable/terms/{term_id}/import/batches"),
+        ("POST", "/timetable/terms/{term_id}/import/{batch_id}/cancel"),
+    ):
+        assert expected_route in discovered_officer, f"Missing route {expected_route}"
 
     # 1. Public routes must NOT return 401/403 when unauthenticated (404 because nothing published)
     for method, path in discovered_public:
