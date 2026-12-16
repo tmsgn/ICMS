@@ -93,6 +93,15 @@ def _seed_published_template(db_url: str) -> None:
             metrics=version_metrics(data, result.placements),
         )
         publish_version(db, ver.id)
+        # Also create an editable draft v2 so interactive Move-to modal & mid-drag states can be audited
+        save_solver_version(
+            db,
+            term.id,
+            result,
+            report,
+            seed=43,
+            metrics=version_metrics(data, result.placements),
+        )
         db.commit()
     finally:
         db.close()
@@ -204,11 +213,52 @@ def main() -> None:
                 page.get_by_text("v1").first.wait_for(timeout=10_000)
                 reports.append(_run_axe(page, "/staff/timetable/generate"))
 
-                # 6. Timetable Viewer
+                # 6. Timetable Viewer (Published v1)
                 page.goto(f"{web_url}/staff/timetable/versions/1", wait_until="domcontentloaded")
                 page.get_by_test_id("violation-panel").wait_for(timeout=10_000)
                 page.locator("table.bdu-grid").wait_for(timeout=10_000)
-                reports.append(_run_axe(page, "/staff/timetable/versions/1"))
+                reports.append(_run_axe(page, "/staff/timetable/versions/1 (Published)"))
+
+                # 6b. Timetable Viewer (Draft v2: Move-to Picker Open + Mid-Drag Light + Mid-Drag Dark)
+                page.goto(f"{web_url}/staff/timetable/versions/2", wait_until="domcontentloaded")
+                page.locator("#section-picker").wait_for(timeout=10_000)
+                page.locator("#section-picker").select_option("SE-3A")
+                page.locator("table.bdu-grid").wait_for(timeout=10_000)
+                first_move_btn = page.locator("button.cell-move-btn").first
+                first_move_btn.wait_for(timeout=10_000)
+                first_move_btn.click()
+                page.get_by_test_id("move-picker-modal").wait_for(timeout=10_000)
+                page.wait_for_timeout(300)
+                reports.append(_run_axe(page, "/staff/timetable/versions/2 (Move-to Picker Open)"))
+                page.keyboard.press("Escape")
+                page.get_by_test_id("move-picker-modal").wait_for(state="detached", timeout=5_000)
+
+                # Start real drag on first draggable course card and hold mid-drag over an empty slot
+                drag_el = page.locator(".cell-entry-draggable .cell-course").first
+                box = drag_el.bounding_box()
+                assert box is not None
+                page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                page.mouse.down()
+                page.mouse.move(box["x"] + box["width"] / 2 + 25, box["y"] + box["height"] / 2, steps=5)
+                page.get_by_test_id("drag-inspector").wait_for(timeout=10_000)
+                page.wait_for_timeout(350)
+                reports.append(_run_axe(page, "/staff/timetable/versions/2 (Mid-Drag Light)"))
+                page.mouse.up()
+                page.wait_for_timeout(200)
+
+                # Toggle Dark theme and audit Mid-Drag Dark too
+                page.get_by_role("button", name="Dark").click()
+                page.wait_for_timeout(150)
+                box2 = drag_el.bounding_box()
+                assert box2 is not None
+                page.mouse.move(box2["x"] + box2["width"] / 2, box2["y"] + box2["height"] / 2)
+                page.mouse.down()
+                page.mouse.move(box2["x"] + box2["width"] / 2 + 25, box2["y"] + box2["height"] / 2, steps=5)
+                page.get_by_test_id("drag-inspector").wait_for(timeout=10_000)
+                page.wait_for_timeout(350)
+                reports.append(_run_axe(page, "/staff/timetable/versions/2 (Mid-Drag Dark)"))
+                page.mouse.up()
+                page.get_by_role("button", name="Light").click()
 
                 # 7. Exam Schedule
                 page.goto(f"{web_url}/staff/timetable/exams", wait_until="domcontentloaded")
@@ -223,7 +273,7 @@ def main() -> None:
             if bad > 0:
                 print(f"AXE_AUDIT_FAIL: {bad} critical/serious violation(s) found.")
                 sys.exit(1)
-            print("AXE_AUDIT_PASS: 0 critical, 0 serious across all 7 pages.")
+            print(f"AXE_AUDIT_PASS: 0 critical, 0 serious across all {len(reports)} audited states.")
         finally:
             api_proc.terminate()
             web_proc.terminate()

@@ -357,6 +357,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/timetable/versions/{version_id}/sessions/{placement_ref}/feasible-moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Feasible Moves
+         * @description Compute all valid destination slots, ranked rooms, blocking reasons, and swap options.
+         */
+        get: operations["get_feasible_moves_timetable_versions__version_id__sessions__placement_ref__feasible_moves_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/versions/{version_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Version History
+         * @description Return manual edit history and undo/redo state for one class version.
+         */
+        get: operations["get_version_history_timetable_versions__version_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/timetable/versions/{version_id}/move": {
         parameters: {
             query?: never;
@@ -385,6 +425,46 @@ export interface paths {
         put?: never;
         /** Manual Swap */
         post: operations["manual_swap_timetable_versions__version_id__swap_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/versions/{version_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Manual Edit
+         * @description Undo the most recent manual move or swap on a draft class version.
+         */
+        post: operations["undo_manual_edit_timetable_versions__version_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/versions/{version_id}/redo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Redo Manual Edit
+         * @description Redo the next undone manual move or swap on a draft class version.
+         */
+        post: operations["redo_manual_edit_timetable_versions__version_id__redo_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -729,6 +809,15 @@ export interface components {
             start_block: string;
             /** Room Code */
             room_code: string;
+            /**
+             * Move Pair
+             * @default true
+             */
+            move_pair: boolean;
+            /** Partner Start Block */
+            partner_start_block?: string | null;
+            /** Expected Last Modified */
+            expected_last_modified?: string | null;
         };
         /** SwapRequest */
         SwapRequest: {
@@ -746,6 +835,13 @@ export interface components {
              * @default 0
              */
             second_occurrence: number;
+            /** Expected Last Modified */
+            expected_last_modified?: string | null;
+        };
+        /** UndoRedoRequest */
+        UndoRedoRequest: {
+            /** Expected Last Modified */
+            expected_last_modified?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -1456,6 +1552,73 @@ export interface operations {
             };
         };
     };
+    get_feasible_moves_timetable_versions__version_id__sessions__placement_ref__feasible_moves_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+                placement_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_version_history_timetable_versions__version_id__history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     manual_move_timetable_versions__version_id__move_post: {
         parameters: {
             query?: never;
@@ -1505,6 +1668,80 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SwapRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_manual_edit_timetable_versions__version_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UndoRedoRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    redo_manual_edit_timetable_versions__version_id__redo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UndoRedoRequest"] | null;
             };
         };
         responses: {

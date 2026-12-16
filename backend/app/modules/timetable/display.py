@@ -23,7 +23,7 @@ RULE_LABELS: dict[str, str] = {
     "group_clash": "Student group clash",
     "lunch": "Overlaps lunch break",
     "day": "Invalid teaching day",
-    "block": "Invalid period slot",
+    "block": "Not enough consecutive periods",
     "room": "Unknown room",
     "room_capacity": "Room capacity too small",
     "room_type": "Wrong room type",
@@ -34,8 +34,8 @@ RULE_LABELS: dict[str, str] = {
     "repeated_day": "Repeated on the same day",
     "unknown_session": "Unknown course session",
     "band": "Outside allowed teaching band",
-    "pair": "Linked sessions on same day",
-    "lab_mix": "Lab mixed with lecture in same half-day",
+    "pair": "Lab pair must stay together",
+    "lab_mix": "Only one lab allowed per half-day",
     # Exam validator (additional kinds)
     "unknown_exam": "Unknown exam",
     "slot": "Invalid exam slot",
@@ -209,6 +209,8 @@ def enrich_class_placement(placement: Placement, data: ImportData | None) -> dic
         "course_name": course_name,
         "session_type": session_type,
         "group": group,
+        "pair_key": (session.pair_key or None) if session else None,
+        "is_combined": bool(session and len(session.section_codes) > 1),
         "sections": sections,
         "teachers": teachers,
         "day_name": d_name,
@@ -216,6 +218,46 @@ def enrich_class_placement(placement: Placement, data: ImportData | None) -> dic
         "room_display": r_display,
         "display_label": display_label,
     }
+
+
+def format_lab_pair_move_success(
+    data: ImportData,
+    primary_code: str,
+    partner_code: str,
+    day: int,
+    primary_start_block: str,
+    partner_start_block: str,
+    room_code: str,
+) -> str:
+    sessions = {normalize_key(s.code): s for s in data.sessions}
+    primary = sessions.get(normalize_key(primary_code))
+    partner = sessions.get(normalize_key(partner_code))
+    p_blk = next(
+        (b for b in data.time_blocks if normalize_key(b.code) == normalize_key(primary_start_block)),
+        None,
+    )
+    q_blk = next(
+        (b for b in data.time_blocks if normalize_key(b.code) == normalize_key(partner_start_block)),
+        None,
+    )
+    if p_blk is not None and q_blk is not None and primary is not None and partner is not None:
+        span_start = min(p_blk.start, q_blk.start)
+        span_end = max(
+            p_blk.start + primary.duration_minutes,
+            q_blk.start + partner.duration_minutes,
+        )
+        when = format_day_time(data, day, span_start, span_end)
+    else:
+        when = f"{day_name(day)}, {primary_start_block}/{partner_start_block}"
+    course = _course_name(data, primary) if primary else primary_code
+    sections = (
+        ", ".join(_section_display_name(data, sc) for sc in primary.section_codes)
+        if primary
+        else ""
+    )
+    sec_part = f", {sections}" if sections else ""
+    room = _room_display(data, room_code)
+    return f"Moved {course} (G1 & G2 labs{sec_part}) to {when} in {room} (0 violations)."
 
 
 def format_move_success(

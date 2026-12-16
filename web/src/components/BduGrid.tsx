@@ -1,10 +1,29 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
+  DndContext,
+  DragEndEvent,
+  DragOverEvent,
+  DragOverlay,
+  DragStartEvent,
+  KeyboardSensor,
+  MouseSensor,
+  TouchSensor,
+  pointerWithin,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { ArrowLeftRight, Ban, CheckCircle2, GripVertical, Info, Move } from "lucide-react";
+import {
+  FeasibleMovesResponse,
   OfficerGridCell,
   OfficerGridEntry,
   OfficerGridResponse,
   PublicGridCell,
   PublicSectionTimetable,
+  SlotFeasibilityInfo,
+  SwapCandidateInfo,
 } from "../api/client";
 
 export interface BduBlockDef {
@@ -62,7 +81,26 @@ function agendaToneClass(lines: string[]): string {
   return "";
 }
 
-export function GridLegend() {
+export function formatReasonLine(ruleLabel: string | undefined, detail: string): string {
+  const cleanDetail = (detail || "").trim();
+  const cleanLabel = (ruleLabel || "").trim();
+  if (!cleanLabel) return cleanDetail;
+  if (!cleanDetail) return cleanLabel;
+  const normLabel = cleanLabel.toLowerCase();
+  const normDetail = cleanDetail.toLowerCase();
+  if (normDetail.startsWith(normLabel) || normDetail.includes(normLabel)) {
+    return cleanDetail;
+  }
+  return `${cleanLabel} — ${cleanDetail}`;
+}
+
+export function formatMoreRooms(validCount: number): string {
+  const extra = validCount - 1;
+  if (extra <= 0) return "";
+  return extra === 1 ? " · 1 more room" : ` · ${extra} more rooms`;
+}
+
+export function GridLegend({ showDragHint = false }: { showDragHint?: boolean }) {
   return (
     <div className="grid-legend no-print" aria-label="Session type legend">
       <span className="legend-item">
@@ -77,129 +115,782 @@ export function GridLegend() {
         <span className="legend-swatch" style={{ background: "var(--lab-border)" }} />
         Lab
       </span>
+      {showDragHint && (
+        <span className="legend-item" style={{ marginLeft: "auto" }}>
+          Drag a session to see valid (green), swap (amber), and dimmed blocked slots, or use{" "}
+          <strong>Move to...</strong>
+        </span>
+      )}
     </div>
   );
 }
 
 /* ==========================================================================
-   Officer BDU Grid (uses GET /timetable/versions/{id}/grid)
+   Officer BDU Grid (uses GET /timetable/versions/{id}/grid) + Drag-and-Drop
    ========================================================================== */
 
-interface BduOfficerGridProps {
+interface DraggableEntryProps {
+  entry: OfficerGridEntry;
+  gridKind: "section" | "teacher" | "room";
+  interactive: boolean;
+  locked: boolean;
+  stopParentClick: boolean;
+  onSelect?: (entry: OfficerGridEntry) => void;
+  onOpenMovePicker?: (entry: OfficerGridEntry) => void;
+}
+
+function DraggableSessionCard({
+  entry,
+  gridKind,
+  interactive,
+  locked,
+  stopParentClick,
+  onSelect,
+  onOpenMovePicker,
+}: DraggableEntryProps) {
+  const dragId = `entry:${entry.session_code}:${entry.occurrence}`;
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: dragId,
+    data: { entry },
+    disabled: !interactive || locked,
+  });
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={`cell-entry ${interactive && !locked ? "cell-entry-draggable" : ""}`}
+      data-dragging={isDragging ? "true" : undefined}
+      data-testid={`grid-entry-${entry.session_code}-${entry.occurrence}`}
+      onClick={(e) => {
+        if (onSelect && stopParentClick) {
+          e.stopPropagation();
+          onSelect(entry);
+        }
+      }}
+    >
+      <div className="cell-entry-header">
+        <div
+          className="cell-course"
+          {...(interactive && !locked ? { ...listeners, ...attributes } : {})}
+          style={interactive && !locked ? { cursor: "grab", flex: 1 } : { flex: 1 }}
+        >
+          {entry.course_name}
+        </div>
+        {interactive && !locked && (
+          <span
+            className="drag-grip"
+            title="Drag to move or swap"
+            aria-hidden="true"
+            {...listeners}
+          >
+            <GripVertical size={13} />
+          </span>
+        )}
+      </div>
+
+      <div className="cell-tags">
+        {entry.session_type && <span className="cell-tag">{entry.session_type}</span>}
+        {entry.group && <span className="cell-tag">{entry.group}</span>}
+        {entry.is_lab_pair && (
+          <span className="cell-unit-pill" title="Moves G1 and G2 labs together">
+            G1/G2 Pair
+          </span>
+        )}
+        {entry.is_combined && (
+          <span className="cell-unit-pill" title="Combined session across multiple sections">
+            Combined
+          </span>
+        )}
+        {gridKind !== "room" && <span className="cell-room">{entry.room_display}</span>}
+      </div>
+
+      {gridKind !== "teacher" && entry.teachers.length > 0 && (
+        <div className="cell-meta">{entry.teachers.join(", ")}</div>
+      )}
+      {gridKind !== "section" && entry.sections.length > 0 && (
+        <div className="cell-meta">{entry.sections.join(", ")}</div>
+      )}
+
+      {interactive && !locked && onOpenMovePicker && (
+        <button
+          type="button"
+          className="cell-move-btn no-print"
+          aria-label={`Move to another slot: ${entry.course_name}`}
+          data-testid={`move-to-btn-${entry.session_code}-${entry.occurrence}`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenMovePicker(entry);
+          }}
+        >
+          <Move size={11} />
+          Move to...
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface DroppableCellProps {
+  slotId: string;
+  dayNum: number;
+  startBlock: string;
+  rowSpan: number;
+  colSpan: number;
+  baseClassName: string;
+  slotInfo: SlotFeasibilityInfo | null;
+  draggingActive: boolean;
+  onHoverSlot: (slotKey: string | null) => void;
+  onClick?: () => void;
+  children?: React.ReactNode;
+}
+
+function DroppableGridTd({
+  slotId,
+  dayNum,
+  startBlock,
+  rowSpan,
+  colSpan,
+  baseClassName,
+  slotInfo,
+  draggingActive,
+  onHoverSlot,
+  onClick,
+  children,
+}: DroppableCellProps) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: slotId,
+    data: { dayNum, startBlock, slotInfo },
+    disabled: !draggingActive,
+  });
+
+  let dropState: "none" | "current" | "valid" | "swap" | "blocked" = "none";
+  if (draggingActive && slotInfo) {
+    if (slotInfo.is_current) {
+      dropState = "current";
+    } else if (slotInfo.valid && slotInfo.valid_rooms.length > 0) {
+      dropState = "valid";
+    } else if (slotInfo.swap_candidates.length > 0) {
+      dropState = "swap";
+    } else {
+      dropState = "blocked";
+    }
+  }
+
+  const dropClass =
+    dropState === "valid"
+      ? "bdu-drop-valid"
+      : dropState === "swap"
+        ? "bdu-drop-swap"
+        : dropState === "blocked"
+          ? "bdu-drop-blocked"
+          : dropState === "current"
+            ? "bdu-drop-current"
+            : "";
+
+  const firstReason = slotInfo?.blocking_reasons[0];
+  const bestRoom = slotInfo?.valid_rooms[0];
+  const firstSwap = slotInfo?.swap_candidates[0];
+
+  const hoverTitle =
+    dropState === "blocked" && firstReason
+      ? formatReasonLine(
+          firstReason.rule_label || firstReason.kind,
+          firstReason.display_message || firstReason.message
+        )
+      : dropState === "valid" && bestRoom
+        ? `${slotInfo!.valid_rooms.length} valid ${
+            slotInfo!.valid_rooms.length === 1 ? "room" : "rooms"
+          } — best: ${bestRoom.room_display}${bestRoom.is_home_room ? " (Home)" : ""} · ${bestRoom.quality_delta.summary.join(", ")}`
+        : dropState === "swap" && firstSwap
+          ? `Swap with ${firstSwap.course_name || firstSwap.session_code} (${firstSwap.quality_delta.summary.join(", ")})`
+          : undefined;
+
+  const slotKey = `${dayNum}:${startBlock}`;
+
+  return (
+    <td
+      ref={setNodeRef}
+      rowSpan={rowSpan}
+      colSpan={colSpan}
+      className={`${baseClassName} ${dropClass} ${isOver && dropClass ? "bdu-drop-over" : ""}`.trim()}
+      data-slot={`${dayNum}:${startBlock}`}
+      data-drop-state={dropState !== "none" ? dropState : undefined}
+      title={hoverTitle}
+      aria-label={dropState !== "none" && hoverTitle ? hoverTitle : undefined}
+      tabIndex={dropState === "blocked" || dropState === "valid" || dropState === "swap" ? 0 : undefined}
+      onMouseEnter={() => {
+        if (draggingActive) onHoverSlot(slotKey);
+      }}
+      onFocus={() => {
+        if (draggingActive) onHoverSlot(slotKey);
+      }}
+      onClick={onClick}
+    >
+      {children}
+
+      {dropState === "valid" && bestRoom && slotInfo && (
+        <div className="drop-hint drop-hint-valid" data-testid={`drop-valid-${dayNum}-${startBlock}`}>
+          <span>
+            <CheckCircle2 size={12} aria-hidden="true" style={{ verticalAlign: "middle", marginRight: 3 }} />
+            {bestRoom.is_home_room ? "Home · " : ""}
+            {bestRoom.room_display}
+            {formatMoreRooms(slotInfo.valid_rooms.length)}
+          </span>
+          <span className="drop-quality-chip">
+            {bestRoom.quality_delta.summary[0] || "No quality change"}
+          </span>
+        </div>
+      )}
+
+      {dropState === "swap" && firstSwap && (
+        <div className="drop-hint drop-hint-swap" data-testid={`drop-swap-${dayNum}-${startBlock}`}>
+          <span>
+            <ArrowLeftRight size={11} aria-hidden="true" style={{ verticalAlign: "middle", marginRight: 3 }} />
+            Swap with {firstSwap.course_name || firstSwap.session_code}
+          </span>
+          <span className="drop-quality-chip">
+            {firstSwap.quality_delta.summary[0] || "No quality change"}
+          </span>
+        </div>
+      )}
+
+      {dropState === "blocked" && firstReason && (
+        <span
+          className="drop-blocked-mark"
+          data-testid={`drop-blocked-${dayNum}-${startBlock}`}
+          data-block-reason={hoverTitle}
+          title={hoverTitle}
+        >
+          <Ban size={11} aria-hidden="true" />
+          <span className="sr-only">{hoverTitle}</span>
+        </span>
+      )}
+    </td>
+  );
+}
+
+/** Resolve exact (dayNum, startBlock) for every cell in grid.rows, even if sparse rowspans omit covered slots. */
+function computeCellCoords(grid: OfficerGridResponse): Map<string, { dayNum: number; startBlock: string }> {
+  const coords = new Map<string, { dayNum: number; startBlock: string }>();
+  const dayNums = grid.day_numbers && grid.day_numbers.length === grid.days.length
+    ? grid.day_numbers
+    : grid.days.map((_, idx) => idx + 1);
+  const occupied = new Set<string>();
+
+  grid.rows.forEach((row, rIdx) => {
+    if (row.some((c) => c.type === "lunch")) return;
+    const timeCell = row.find((c) => c.type === "time");
+    const rowBlockCode = timeCell?.code || BDU_TEACHING_BLOCKS[rIdx]?.code || `P${rIdx + 1}`;
+    let dayCol = 0;
+
+    row.forEach((cell, cIdx) => {
+      if (cell.type === "time" || cell.type === "lunch") return;
+      while (dayCol < dayNums.length && occupied.has(`${rIdx}:${dayCol}`)) {
+        dayCol += 1;
+      }
+      const rowspan = cell.rowspan ?? 1;
+      const colspan = cell.colspan ?? 1;
+      for (let rr = rIdx; rr < rIdx + rowspan; rr++) {
+        for (let cc = dayCol; cc < dayCol + colspan; cc++) {
+          occupied.add(`${rr}:${cc}`);
+        }
+      }
+      const dayNum = cell.day ?? dayNums[dayCol] ?? dayCol + 1;
+      const startBlock = cell.start_block ?? rowBlockCode;
+      coords.set(`${rIdx}:${cIdx}`, { dayNum, startBlock });
+      dayCol += colspan;
+    });
+  });
+
+  return coords;
+}
+
+export interface BduOfficerGridProps {
   grid: OfficerGridResponse;
   selectedKey?: string | null;
   onSelectEntry?: (entry: OfficerGridEntry) => void;
+  locked?: boolean;
+  /** Pass to enable interactive drag-and-drop highlighting using server feasibility. */
+  onFetchFeasibleMoves?: (entry: OfficerGridEntry) => Promise<FeasibleMovesResponse>;
+  onDropMove?: (
+    entry: OfficerGridEntry,
+    slot: SlotFeasibilityInfo,
+    roomCode: string,
+    feasibility: FeasibleMovesResponse
+  ) => void;
+  onDropSwap?: (
+    entry: OfficerGridEntry,
+    candidate: SwapCandidateInfo,
+    feasibility: FeasibleMovesResponse
+  ) => void;
+  onDropCancelled?: (reason: string) => void;
+  onOpenMovePicker?: (entry: OfficerGridEntry) => void;
 }
 
 export const BduOfficerGrid = React.memo(function BduOfficerGrid({
   grid,
   selectedKey,
   onSelectEntry,
+  locked = false,
+  onFetchFeasibleMoves,
+  onDropMove,
+  onDropSwap,
+  onDropCancelled,
+  onOpenMovePicker,
 }: BduOfficerGridProps) {
-  return (
-    <div>
-      <GridLegend />
-      <div className="bdu-grid-wrap">
-        <table className="bdu-grid" aria-label={`${grid.label} Timetable`}>
-          <thead>
-            <tr>
-              <th className="bdu-time-col">Time (EC)</th>
-              {grid.days.map((day) => (
-                <th key={day}>{day}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {grid.rows.map((row, rIdx) => {
-              const isLunch = row.some((c) => c.type === "lunch");
-              return (
-                <tr key={rIdx} className={isLunch ? "bdu-lunch-row" : undefined}>
-                  {row.map((cell: OfficerGridCell, cIdx: number) => {
-                    if (cell.type === "time") {
-                      return (
-                        <td key={cIdx} className="bdu-time-col">
-                          <div>{cell.label || cell.time}</div>
-                          {cell.code && <div className="bdu-period-code">{cell.code}</div>}
-                        </td>
-                      );
-                    }
-                    if (cell.type === "lunch") {
-                      const text = cell.time
-                        ? `${cell.time} — ${cell.label || "Lunch break"}`
-                        : cell.label || "Lunch break";
-                      return (
-                        <td key={cIdx} colSpan={cell.colspan ?? grid.days.length + 1}>
-                          {text}
-                        </td>
-                      );
-                    }
-                    if (cell.type === "session") {
-                      const entries = cell.entries ?? [];
-                      const firstEntry = entries[0];
-                      const tone = firstEntry
-                        ? sessionToneClass(firstEntry.session_type)
-                        : sessionToneClass(cell.lines ?? []);
-                      const isSelected = entries.some((e) => entryKey(e) === selectedKey);
+  const interactive = Boolean(onFetchFeasibleMoves && onDropMove);
+  const [activeEntry, setActiveEntry] = useState<OfficerGridEntry | null>(null);
+  const [feasibility, setFeasibility] = useState<FeasibleMovesResponse | null>(null);
+  const [loadingFeasibility, setLoadingFeasibility] = useState(false);
+  const [feasibilityError, setFeasibilityError] = useState<string | null>(null);
+  const [hoveredSlotKey, setHoveredSlotKey] = useState<string | null>(null);
 
-                      return (
-                        <td
-                          key={cIdx}
-                          rowSpan={cell.rowspan ?? 1}
-                          colSpan={cell.colspan ?? 1}
-                          className={`bdu-cell-session ${tone} ${
-                            onSelectEntry ? "bdu-cell-clickable" : ""
-                          } ${isSelected ? "bdu-cell-selected" : ""}`}
-                          onClick={() => {
-                            if (onSelectEntry && firstEntry) onSelectEntry(firstEntry);
-                          }}
-                        >
-                          {entries.map((entry) => (
-                            <div
-                              key={entryKey(entry)}
-                              className="cell-entry"
-                              onClick={(e) => {
-                                if (onSelectEntry && entries.length > 1) {
-                                  e.stopPropagation();
-                                  onSelectEntry(entry);
-                                }
-                              }}
-                            >
-                              <div className="cell-course">{entry.course_name}</div>
-                              <div className="cell-tags">
-                                {entry.session_type && (
-                                  <span className="cell-tag">{entry.session_type}</span>
-                                )}
-                                {entry.group && <span className="cell-tag">{entry.group}</span>}
-                                {grid.kind !== "room" && (
-                                  <span className="cell-room">{entry.room_display}</span>
-                                )}
-                              </div>
-                              {grid.kind !== "teacher" && entry.teachers.length > 0 && (
-                                <div className="cell-meta">{entry.teachers.join(", ")}</div>
-                              )}
-                              {grid.kind !== "section" && entry.sections.length > 0 && (
-                                <div className="cell-meta">{entry.sections.join(", ")}</div>
-                              )}
-                            </div>
-                          ))}
-                        </td>
-                      );
-                    }
+  const feasRef = useRef<FeasibleMovesResponse | null>(null);
+  const feasPromiseRef = useRef<Promise<FeasibleMovesResponse | null> | null>(null);
+  const cellEntriesBySlotRef = useRef<Map<string, OfficerGridEntry[]>>(new Map());
+
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } }),
+    useSensor(KeyboardSensor)
+  );
+
+  const cellCoords = useMemo(() => computeCellCoords(grid), [grid]);
+
+  const slotMap = useMemo(() => {
+    const map = new Map<string, SlotFeasibilityInfo>();
+    if (!feasibility) return map;
+    for (const s of feasibility.slots) {
+      map.set(`${s.day}:${s.start_block}`, s);
+    }
+    return map;
+  }, [feasibility]);
+
+  // Index visible cell entries by slot for prioritizing exact swap target when dropping on an occupied cell
+  const cellEntriesBySlot = useMemo(() => {
+    const map = new Map<string, OfficerGridEntry[]>();
+    grid.rows.forEach((row, rIdx) => {
+      row.forEach((cell, cIdx) => {
+        if (cell.type === "session" && cell.entries) {
+          const coord = cellCoords.get(`${rIdx}:${cIdx}`);
+          if (coord) {
+            map.set(`${coord.dayNum}:${coord.startBlock}`, cell.entries);
+          }
+        }
+      });
+    });
+    cellEntriesBySlotRef.current = map;
+    return map;
+  }, [grid, cellCoords]);
+  void cellEntriesBySlot;
+
+  const resetDragState = () => {
+    setActiveEntry(null);
+    setFeasibility(null);
+    setLoadingFeasibility(false);
+    setFeasibilityError(null);
+    setHoveredSlotKey(null);
+    feasRef.current = null;
+    feasPromiseRef.current = null;
+  };
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const entry = event.active.data.current?.entry as OfficerGridEntry | undefined;
+    if (!entry || !onFetchFeasibleMoves || locked) return;
+
+    setActiveEntry(entry);
+    setFeasibility(null);
+    setFeasibilityError(null);
+    setHoveredSlotKey(null);
+    setLoadingFeasibility(true);
+    feasRef.current = null;
+
+    const req = onFetchFeasibleMoves(entry)
+      .then((res) => {
+        feasRef.current = res;
+        setFeasibility(res);
+        setLoadingFeasibility(false);
+        return res;
+      })
+      .catch((err) => {
+        setLoadingFeasibility(false);
+        setFeasibilityError(
+          err instanceof Error ? err.message : "Could not check valid destinations."
+        );
+        return null;
+      });
+    feasPromiseRef.current = req;
+  };
+
+  const handleDragOver = (event: DragOverEvent) => {
+    if (!event.over) {
+      setHoveredSlotKey(null);
+      return;
+    }
+    const data = event.over.data.current as { dayNum?: number; startBlock?: string } | undefined;
+    if (data?.dayNum && data?.startBlock) {
+      setHoveredSlotKey(`${data.dayNum}:${data.startBlock}`);
+    }
+  };
+
+  const handleDragEnd = async (event: DragEndEvent) => {
+    const dragged = activeEntry;
+    const over = event.over;
+    const inflight = feasPromiseRef.current;
+    let resolvedFeas = feasRef.current;
+
+    if (!resolvedFeas && inflight) {
+      resolvedFeas = await inflight;
+    }
+
+    resetDragState();
+
+    if (!dragged) return;
+    if (!over) {
+      onDropCancelled?.("Move cancelled — dropped outside the timetable grid.");
+      return;
+    }
+    if (!resolvedFeas) {
+      onDropCancelled?.("Move cancelled — could not verify valid destinations with the server.");
+      return;
+    }
+    if (resolvedFeas.locked) {
+      onDropCancelled?.(
+        resolvedFeas.lock_reason || "This timetable is published. Unpublish it first to edit."
+      );
+      return;
+    }
+
+    const overData = over.data.current as { dayNum?: number; startBlock?: string } | undefined;
+    if (!overData?.dayNum || !overData?.startBlock) {
+      onDropCancelled?.("Move cancelled — dropped outside a valid teaching slot.");
+      return;
+    }
+    const targetKey = `${overData.dayNum}:${overData.startBlock}`;
+    const slot = resolvedFeas.slots.find(
+      (s) => s.day === overData.dayNum && s.start_block === overData.startBlock
+    );
+    if (!slot) {
+      onDropCancelled?.("Move cancelled — selected slot is not available.");
+      return;
+    }
+    if (slot.is_current) {
+      return; // Dropped back onto original slot
+    }
+
+    if (slot.valid && slot.valid_rooms.length > 0) {
+      onDropMove?.(dragged, slot, slot.valid_rooms[0].room_code, resolvedFeas);
+      return;
+    }
+
+    if (slot.swap_candidates.length > 0 && onDropSwap) {
+      const occupying = cellEntriesBySlotRef.current.get(targetKey) ?? [];
+      const exactMatch = slot.swap_candidates.find((sc) =>
+        occupying.some(
+          (occ) =>
+            occ.session_code.toLowerCase() === sc.session_code.toLowerCase() &&
+            occ.occurrence === sc.occurrence
+        )
+      );
+      onDropSwap(dragged, exactMatch ?? slot.swap_candidates[0], resolvedFeas);
+      return;
+    }
+
+    const reason = slot.blocking_reasons[0];
+    const reasonText = reason
+      ? formatReasonLine(
+          reason.rule_label || reason.kind,
+          reason.display_message || reason.message
+        )
+      : "Rule violation";
+    onDropCancelled?.(
+      `Drop blocked on ${slot.day_name} (${slot.time_label}) — ${reasonText}`
+    );
+  };
+
+  const hoveredSlot = hoveredSlotKey ? slotMap.get(hoveredSlotKey) ?? null : null;
+  const validCount = useMemo(() => {
+    if (!feasibility) return 0;
+    const uniq = new Set<string>();
+    for (const s of feasibility.slots) {
+      if (s.valid && !s.is_current && s.valid_rooms.length > 0) {
+        uniq.add(`${s.day}:${s.primary_start_block}:${s.partner_start_block ?? ""}`);
+      }
+    }
+    return uniq.size;
+  }, [feasibility]);
+
+  const swapCount = useMemo(() => {
+    if (!feasibility) return 0;
+    const uniq = new Set<string>();
+    for (const s of feasibility.slots) {
+      for (const sc of s.swap_candidates) {
+        uniq.add(`${sc.session_code}:${sc.occurrence}`);
+      }
+    }
+    return uniq.size;
+  }, [feasibility]);
+
+  const tableContent = (
+    <div className="bdu-grid-wrap">
+      <table className="bdu-grid" aria-label={`${grid.label} Timetable`}>
+        <thead>
+          <tr>
+            <th className="bdu-time-col">Time (EC)</th>
+            {grid.days.map((day) => (
+              <th key={day}>{day}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {grid.rows.map((row, rIdx) => {
+            const isLunch = row.some((c) => c.type === "lunch");
+            return (
+              <tr key={rIdx} className={isLunch ? "bdu-lunch-row" : undefined}>
+                {row.map((cell: OfficerGridCell, cIdx: number) => {
+                  if (cell.type === "time") {
                     return (
-                      <td
+                      <td key={cIdx} className="bdu-time-col">
+                        <div>{cell.label || cell.time}</div>
+                        {cell.code && <div className="bdu-period-code">{cell.code}</div>}
+                      </td>
+                    );
+                  }
+                  if (cell.type === "lunch") {
+                    const text = cell.time
+                      ? `${cell.time} — ${cell.label || "Lunch break"}`
+                      : cell.label || "Lunch break";
+                    return (
+                      <td key={cIdx} colSpan={cell.colspan ?? grid.days.length + 1}>
+                        {text}
+                      </td>
+                    );
+                  }
+
+                  const coord = cellCoords.get(`${rIdx}:${cIdx}`);
+                  const dayNum = coord?.dayNum ?? 1;
+                  const startBlock = coord?.startBlock ?? `P${rIdx + 1}`;
+                  const slotKey = `${dayNum}:${startBlock}`;
+                  const slotInfo = activeEntry && feasibility ? slotMap.get(slotKey) ?? null : null;
+
+                  if (cell.type === "session") {
+                    const entries = cell.entries ?? [];
+                    const firstEntry = entries[0];
+                    const tone = firstEntry
+                      ? sessionToneClass(firstEntry.session_type)
+                      : sessionToneClass(cell.lines ?? []);
+                    const isSelected = entries.some((e) => entryKey(e) === selectedKey);
+
+                    return (
+                      <DroppableGridTd
                         key={cIdx}
+                        slotId={`slot:${dayNum}:${startBlock}`}
+                        dayNum={dayNum}
+                        startBlock={startBlock}
                         rowSpan={cell.rowspan ?? 1}
                         colSpan={cell.colspan ?? 1}
-                      />
+                        baseClassName={`bdu-cell-session ${tone} ${
+                          onSelectEntry ? "bdu-cell-clickable" : ""
+                        } ${isSelected ? "bdu-cell-selected" : ""}`}
+                        slotInfo={slotInfo}
+                        draggingActive={Boolean(activeEntry)}
+                        onHoverSlot={setHoveredSlotKey}
+                        onClick={() => {
+                          if (onSelectEntry && firstEntry) onSelectEntry(firstEntry);
+                        }}
+                      >
+                        {entries.map((entry) => (
+                          <DraggableSessionCard
+                            key={entryKey(entry)}
+                            entry={entry}
+                            gridKind={grid.kind}
+                            interactive={interactive}
+                            locked={locked}
+                            stopParentClick={entries.length > 1}
+                            onSelect={onSelectEntry}
+                            onOpenMovePicker={onOpenMovePicker}
+                          />
+                        ))}
+                      </DroppableGridTd>
                     );
-                  })}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                  }
+
+                  return (
+                    <DroppableGridTd
+                      key={cIdx}
+                      slotId={`slot:${dayNum}:${startBlock}`}
+                      dayNum={dayNum}
+                      startBlock={startBlock}
+                      rowSpan={cell.rowspan ?? 1}
+                      colSpan={cell.colspan ?? 1}
+                      baseClassName=""
+                      slotInfo={slotInfo}
+                      draggingActive={Boolean(activeEntry)}
+                      onHoverSlot={setHoveredSlotKey}
+                    />
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
+  );
+
+  if (!interactive) {
+    return (
+      <div>
+        <GridLegend />
+        {tableContent}
+      </div>
+    );
+  }
+
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={pointerWithin}
+      onDragStart={handleDragStart}
+      onDragOver={handleDragOver}
+      onDragEnd={handleDragEnd}
+      onDragCancel={() => {
+        resetDragState();
+        onDropCancelled?.("Move cancelled.");
+      }}
+    >
+      <div>
+        <GridLegend showDragHint={!locked} />
+
+        {/* Live Drag Inspector Bar */}
+        {activeEntry && (
+          <div className="drag-inspector no-print" role="status" data-testid="drag-inspector">
+            <div className="drag-inspector-top">
+              <div className="row" style={{ gap: 8 }}>
+                <strong>Moving: {activeEntry.course_name}</strong>
+                {activeEntry.session_type && (
+                  <span className="badge badge-primary">{activeEntry.session_type}</span>
+                )}
+                {feasibility?.unit_description && (
+                  <span className="badge badge-warning" data-testid="drag-unit-banner">
+                    <Info size={12} />
+                    {feasibility.unit_description}
+                  </span>
+                )}
+              </div>
+
+              <div className="row" style={{ gap: 10, fontSize: "0.76rem" }}>
+                {loadingFeasibility ? (
+                  <span className="badge badge-neutral" data-testid="drag-loading">
+                    Checking valid destinations...
+                  </span>
+                ) : feasibilityError ? (
+                  <span className="badge badge-danger">{feasibilityError}</span>
+                ) : feasibility ? (
+                  <>
+                    <span className="badge badge-success">
+                      <CheckCircle2 size={11} aria-hidden="true" />
+                      {validCount} valid move(s)
+                    </span>
+                    {swapCount > 0 && (
+                      <span className="badge badge-warning">
+                        <ArrowLeftRight size={11} aria-hidden="true" />
+                        {swapCount} swap(s)
+                      </span>
+                    )}
+                    <span className="badge badge-neutral">
+                      <Ban size={11} aria-hidden="true" />
+                      Hatched = blocked (hover for reason)
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+
+            {feasibility && !feasibility.has_any_valid_move && !feasibility.has_any_valid_swap && (
+              <div className="drag-inspector-detail is-blocked" data-testid="no-green-summary">
+                <strong>No valid destination available for this session.</strong> Blocked by:{" "}
+                {feasibility.blocking_summary
+                  .map((b) => `${b.rule_label} (${b.count})`)
+                  .join(", ")}
+                .
+              </div>
+            )}
+
+            {hoveredSlot && !hoveredSlot.is_current && (
+              <div
+                className={`drag-inspector-detail ${
+                  hoveredSlot.valid
+                    ? "is-valid"
+                    : hoveredSlot.swap_candidates.length > 0
+                      ? "is-swap"
+                      : "is-blocked"
+                }`}
+                data-testid="drag-hover-detail"
+              >
+                {hoveredSlot.valid && hoveredSlot.valid_rooms.length > 0 ? (
+                  <>
+                    <strong>
+                      Valid — {hoveredSlot.day_name}, {hoveredSlot.time_label}:
+                    </strong>{" "}
+                    Best room {hoveredSlot.valid_rooms[0].room_display}
+                    {hoveredSlot.valid_rooms[0].is_home_room ? " (Home room)" : ""} ·{" "}
+                    {hoveredSlot.valid_rooms.length} valid{" "}
+                    {hoveredSlot.valid_rooms.length === 1 ? "room" : "rooms"} · Quality:{" "}
+                    {hoveredSlot.valid_rooms[0].quality_delta.summary.join(", ")}.
+                  </>
+                ) : hoveredSlot.swap_candidates.length > 0 ? (
+                  <>
+                    <strong>
+                      Swap available — {hoveredSlot.day_name}, {hoveredSlot.time_label}:
+                    </strong>{" "}
+                    Swap with{" "}
+                    {hoveredSlot.swap_candidates[0].course_name ||
+                      hoveredSlot.swap_candidates[0].session_code}{" "}
+                    · Quality: {hoveredSlot.swap_candidates[0].quality_delta.summary.join(", ")}.
+                  </>
+                ) : (
+                  <>
+                    <strong>
+                      Blocked — {hoveredSlot.day_name}, {hoveredSlot.time_label}:
+                    </strong>{" "}
+                    {hoveredSlot.blocking_reasons
+                      .map((r) =>
+                        formatReasonLine(
+                          r.rule_label || r.kind,
+                          r.display_message || r.message
+                        )
+                      )
+                      .join(" · ")}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {tableContent}
+
+        <DragOverlay dropAnimation={null}>
+          {activeEntry ? (
+            <div className="drag-overlay-card">
+              <div className="cell-course">{activeEntry.course_name}</div>
+              <div className="cell-tags">
+                {activeEntry.session_type && (
+                  <span className="cell-tag">{activeEntry.session_type}</span>
+                )}
+                {activeEntry.group && <span className="cell-tag">{activeEntry.group}</span>}
+                {activeEntry.is_lab_pair && (
+                  <span className="cell-unit-pill">Moves G1 &amp; G2 together</span>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </DragOverlay>
+      </div>
+    </DndContext>
   );
 });
 
@@ -219,7 +910,6 @@ function extractPublicDayAgenda(timetable: PublicSectionTimetable): Record<strin
   const result: Record<string, DayAgendaItem[]> = {};
   for (const d of days) result[d] = [];
 
-  // Map row index -> time label for computing multi-period end times
   const rowTimeLabels: string[] = timetable.rows.map((row) => {
     const timeCell = row.find((c) => c.type === "time");
     if (timeCell) return timeCell.label || timeCell.time || "";
@@ -227,7 +917,6 @@ function extractPublicDayAgenda(timetable: PublicSectionTimetable): Record<strin
     return lunchCell?.time || "";
   });
 
-  // Track occupied (rowIdx, dayCol) cells so we accurately align sparse rowspan rows
   const occupied = new Set<string>();
 
   timetable.rows.forEach((row, rIdx) => {
@@ -262,13 +951,13 @@ function extractPublicDayAgenda(timetable: PublicSectionTimetable): Record<strin
 
       if (cell.type === "session") {
         const startLabel = rowTimeLabels[rIdx] || "";
-        const endLabel = rowTimeLabels[Math.min(rowTimeLabels.length - 1, rIdx + rowspan - 1)] || startLabel;
+        const endLabel =
+          rowTimeLabels[Math.min(rowTimeLabels.length - 1, rIdx + rowspan - 1)] || startLabel;
         const startPart = startLabel.split("-")[0] || startLabel;
         const endPart = endLabel.split("-")[1] || endLabel;
         const timeRange =
           rowspan > 1 && startPart && endPart ? `${startPart}-${endPart}` : startLabel;
 
-        // Split stacked entries (separated by "") cleanly
         const rawLines = cell.lines ?? [];
         const groups: string[][] = [[]];
         for (const line of rawLines) {
@@ -295,7 +984,7 @@ function extractPublicDayAgenda(timetable: PublicSectionTimetable): Record<strin
 }
 
 function defaultDayIndex(days: string[]): number {
-  const jsDay = new Date().getDay(); // 0=Sun, 1=Mon..5=Fri
+  const jsDay = new Date().getDay();
   if (jsDay >= 1 && jsDay <= days.length) return jsDay - 1;
   return 0;
 }

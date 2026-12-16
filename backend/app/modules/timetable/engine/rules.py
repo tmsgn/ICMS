@@ -145,9 +145,9 @@ def band_aligned(
     """True if [start_index, start_index+count) covers whole consecutive bands in one half-day."""
     if not band_mode:
         return True
-    span = list(range(start_index, start_index + count))
-    if not span:
+    if start_index < 0 or count <= 0 or start_index + count > len(blocks):
         return False
+    span = list(range(start_index, start_index + count))
     # never across lunch
     if any(blocks[i].kind != "teaching" for i in span):
         return False

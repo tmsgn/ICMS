@@ -554,6 +554,7 @@ def replace_version_placements(
     report: ValidationReport,
     *,
     manually_edited: bool = True,
+    metrics: dict[str, Any] | None = None,
 ) -> None:
     """Replace placed sessions and violations atomically after a manual adjustment."""
     db.execute(delete(TTPlacedSession).where(TTPlacedSession.version_id == version.id))
@@ -562,6 +563,8 @@ def replace_version_placements(
     _write_class_placements(db, version.term_id, version.id, placements)
     _write_violations(db, version.id, report)
     version.manually_edited = manually_edited
+    if metrics is not None:
+        version.metrics_json = dict(metrics)
     db.flush()
 
 

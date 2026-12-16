@@ -284,6 +284,9 @@ export interface OfficerGridEntry {
   course_name: string;
   session_type: string;
   group: string | null;
+  pair_key?: string | null;
+  is_lab_pair?: boolean;
+  is_combined?: boolean;
   teachers: string[];
   sections: string[];
   section_codes: string[];
@@ -298,6 +301,8 @@ export interface OfficerGridCell {
   code?: string;
   label?: string;
   time?: string;
+  day?: number;
+  start_block?: string;
   rowspan?: number;
   colspan?: number;
   lines?: string[];
@@ -311,12 +316,94 @@ export interface OfficerGridResponse {
   version_number: number;
   status: "draft" | "published";
   manually_edited: boolean;
+  last_modified?: string;
+  can_undo?: boolean;
+  can_redo?: boolean;
   kind: "section" | "teacher" | "room";
   key: string;
   label: string;
   days: string[];
+  day_numbers?: number[];
   rows: OfficerGridCell[][];
   cells: OfficerGridEntry[];
+}
+
+export interface QualityDeltaInfo {
+  idle_periods_delta: number;
+  long_days_delta: number;
+  room_changes_delta: number;
+  leaves_home_room: boolean;
+  uses_home_room: boolean;
+  summary: string[];
+}
+
+export interface ValidRoomOptionInfo {
+  room_code: string;
+  room_display: string;
+  is_home_room: boolean;
+  is_current_room: boolean;
+  quality_delta: QualityDeltaInfo;
+}
+
+export interface SwapCandidateInfo extends ClassPlacement {
+  quality_delta: QualityDeltaInfo;
+}
+
+export interface SlotFeasibilityInfo {
+  day: number;
+  day_name: string;
+  start_block: string;
+  start_minute: number;
+  end_minute: number;
+  time_label: string;
+  primary_start_block: string;
+  partner_start_block: string | null;
+  is_current: boolean;
+  valid: boolean;
+  valid_rooms: ValidRoomOptionInfo[];
+  blocking_reasons: ViolationItem[];
+  swap_candidates: SwapCandidateInfo[];
+}
+
+export interface FeasibleMovesResponse {
+  version_id: number;
+  last_modified: string;
+  locked: boolean;
+  lock_reason: string | null;
+  session_code: string;
+  occurrence: number;
+  course_name: string;
+  session_type: string;
+  is_lab_pair: boolean;
+  partner_session_code: string | null;
+  is_combined: boolean;
+  unit_description: string | null;
+  has_any_valid_move: boolean;
+  has_any_valid_swap: boolean;
+  blocking_summary: Array<{ kind: string; rule_label: string; count: number }>;
+  slots: SlotFeasibilityInfo[];
+  compute_ms: number;
+}
+
+export interface EditHistoryEntry {
+  seq: number;
+  op: string;
+  summary: string;
+  actor_id: number | null;
+  timestamp: string | null;
+  active: boolean;
+}
+
+export interface VersionHistoryResponse {
+  version_id: number;
+  last_modified: string;
+  can_undo: boolean;
+  can_redo: boolean;
+  cursor: number;
+  history_limit?: number;
+  history_trimmed?: boolean;
+  trimmed_count?: number;
+  edit_history: EditHistoryEntry[];
 }
 
 export interface ClassPlacement {
@@ -330,6 +417,8 @@ export interface ClassPlacement {
   course_name?: string;
   session_type?: string;
   group?: string | null;
+  pair_key?: string | null;
+  is_combined?: boolean;
   sections?: string[];
   teachers?: string[];
   day_name?: string;
@@ -353,6 +442,13 @@ export interface ViolationItem {
 }
 
 export interface VersionDetail extends VersionSummary {
+  last_modified?: string;
+  can_undo?: boolean;
+  can_redo?: boolean;
+  history_limit?: number;
+  history_trimmed?: boolean;
+  trimmed_count?: number;
+  edit_history?: EditHistoryEntry[];
   metrics: {
     group_days_over_8_periods?: number;
     days_starting_after_first_band?: number;
@@ -501,6 +597,14 @@ export const api = {
       `/timetable/versions/${versionId}/grid?kind=${encodeURIComponent(kind)}&key=${encodeURIComponent(key)}`
     ),
 
+  getFeasibleMoves: (versionId: number, placementRef: string) =>
+    apiRequest<FeasibleMovesResponse>(
+      `/timetable/versions/${versionId}/sessions/${encodeURIComponent(placementRef)}/feasible-moves`
+    ),
+
+  getVersionHistory: (versionId: number) =>
+    apiRequest<VersionHistoryResponse>(`/timetable/versions/${versionId}/history`),
+
   moveSession: (
     versionId: number,
     payload: {
@@ -509,12 +613,20 @@ export const api = {
       day: number;
       start_block: string;
       room_code: string;
+      move_pair?: boolean;
+      partner_start_block?: string | null;
+      expected_last_modified?: string | null;
     }
   ) =>
     apiRequest<{
       ok: boolean;
       version_id: number;
+      moved_pair?: boolean;
       display_message?: string;
+      last_modified?: string;
+      can_undo?: boolean;
+      can_redo?: boolean;
+      edit_history?: EditHistoryEntry[];
       violation_kinds: string[];
       violations: ViolationItem[];
     }>(`/timetable/versions/${versionId}/move`, { method: "POST", body: payload }),
@@ -526,15 +638,48 @@ export const api = {
       first_occurrence: number;
       second_session_code: string;
       second_occurrence: number;
+      expected_last_modified?: string | null;
     }
   ) =>
     apiRequest<{
       ok: boolean;
       version_id: number;
       display_message?: string;
+      last_modified?: string;
+      can_undo?: boolean;
+      can_redo?: boolean;
+      edit_history?: EditHistoryEntry[];
       violation_kinds: string[];
       violations: ViolationItem[];
     }>(`/timetable/versions/${versionId}/swap`, { method: "POST", body: payload }),
+
+  undoVersionEdit: (versionId: number, expectedLastModified?: string | null) =>
+    apiRequest<{
+      ok: boolean;
+      version_id: number;
+      display_message?: string;
+      last_modified?: string;
+      can_undo?: boolean;
+      can_redo?: boolean;
+      edit_history?: EditHistoryEntry[];
+    }>(`/timetable/versions/${versionId}/undo`, {
+      method: "POST",
+      body: { expected_last_modified: expectedLastModified ?? null },
+    }),
+
+  redoVersionEdit: (versionId: number, expectedLastModified?: string | null) =>
+    apiRequest<{
+      ok: boolean;
+      version_id: number;
+      display_message?: string;
+      last_modified?: string;
+      can_undo?: boolean;
+      can_redo?: boolean;
+      edit_history?: EditHistoryEntry[];
+    }>(`/timetable/versions/${versionId}/redo`, {
+      method: "POST",
+      body: { expected_last_modified: expectedLastModified ?? null },
+    }),
 
   publishVersion: (versionId: number) =>
     apiRequest<{ id: number; status: string; version_number: number }>(
