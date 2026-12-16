@@ -83,21 +83,28 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
 3. **Concatenated violated rule badge text (`room_clashgroup_clash`)**: Wrapped violated rule badges in a `display: flex; gap: 6px` container with explicit space separators in `web/src/pages/VersionViewerPage.tsx`, verified in browser.
 4. **Empty room dropdown when a version has 0 placements**: Added explicit empty-state message `"No room placements in this version."` in `web/src/pages/VersionViewerPage.tsx`.
 
-### Screenshots Saved (`docs/screenshots/`)
-- `docs/screenshots/01-login.png`
-- `docs/screenshots/02-import-preview.png`
-- `docs/screenshots/03-version-list.png`
-- `docs/screenshots/04-timetable-grid.png`
-- `docs/screenshots/05-public-page.png`
-- `docs/screenshots/06-public-dark.png`
-- `docs/screenshots/07-public-phone.png`
-- `docs/screenshots/08-violations-blocked.png`
-
-### Backend API Gaps Identified (No Backend Code Changed)
-1. `GET /timetable/versions/{version_id}` returns raw placements (`session_code`, `occurrence`, `day`, `start`, `end`, `room_code`) without teacher names, course names, or offering-to-section links. Adding an officer grid endpoint (e.g. `GET /timetable/versions/{id}/grid?kind=section|teacher|room&key=...`) or enriching placements would enable full per-teacher and exact per-section grids in the officer UI.
-2. No `GET /timetable/terms/{term_id}/import/batches` endpoint for term-scoped workbook import history (`GET /imports/timetable_workbook/batches` only lists generic `timetable_workbook` batches, whereas term imports use `kind="timetable_term_workbook"`).
-3. No `POST /timetable/terms/{term_id}/import/{batch_id}/cancel` endpoint for server-side cancellation of a term-scoped preview batch (currently cancelled client-side; expired previews clean up server-side after TTL).
-4. `GET /timetable/terms/{term_id}/versions` omits `violations_count` and summary `metrics`, requiring the UI to fetch `GET /timetable/versions/{id}` per version for list badges and metrics.
+### Web Redesign & Live Browser Review Loop (`feat/web-timetable`)
+- **Design documentation**: Added `docs/design/DESIGN_NOTES.md` (references: Linear, Stripe Dashboard, IBM Carbon, GitHub Primer, university mobile-first schedule UX; direction: *Academic Editorial Precision* with BDU Academic Navy `#0f3d5e`, layered light/dark tokens, unified Inter + JetBrains Mono `tabular-nums` typography across app and BDU grid, `lucide-react` 1.75px-stroke icons, SVG favicon, dynamic document titles, and plain-language officer labels with hover/click `HelpTip` explanations).
+- **Public website**: Added public landing page (`/`) explaining ICMS for students and staff, consistent public header & institutional footer (`PublicLayout`), and mobile-first `/timetable` with automatic **Day-by-Day Agenda View** (`Mon`–`Fri` tabs + stacked session cards + `Week grid` toggle) at `<= 720px` and A4 landscape print stylesheet.
+- **Concrete defects closed**:
+  - Removed all developer-facing text from the UI.
+  - Replaced button-styled `"Selected"` term badge with a non-button green-dot `"Active term"` indicator.
+  - Wired all 4 newly closed backend endpoints: officer `GET /timetable/versions/{id}/resources` + `GET /timetable/versions/{id}/grid?kind=section|teacher|room&key=...` (full course names, `Lec`/`Tut`/`Lab`, `G1`/`G2`, instructors, sections, rooms), `violations_count` + summary `metrics` on `GET /timetable/terms/{id}/versions`, per-term `GET /timetable/terms/{id}/import/batches`, and server-side `POST /timetable/terms/{id}/import/{batch_id}/cancel`.
+  - Replaced squeezed 5-column mobile table with Day-by-Day Agenda View (`<= 720px`).
+  - Labeled technical solver terms in plain language (`Schedule Quality`, `Penalty Score`, `Rule Checks`, `Idle Periods`, `Days >8`, `Room Changes`) with hover/click explanations.
+  - Replaced native file input with styled drag-and-drop `FileDropzone`, and added explicit empty states for empty rooms/sections/teachers/versions/history.
+- **Bugs found in the live browser review loop & fixed**:
+  1. `Saved Versions` table clipped `Room Changes`, `Seed`, and `Open` behind a horizontal scrollbar at `1280px` -> moved `seed` under `v#`, switched to compact multi-line headers (`.data-table-compact`), verified 0 horizontal clipping at `1280px`.
+  2. Mobile public header (`375x812`) squeezed brand text beside wrapped nav buttons -> stacked `.site-header-inner` vertically on `<= 720px` so brand stays single-line above a clean nav row, verified zero horizontal overflow.
+  3. Rendering 386+ `<option>` nodes in two `<select>` elements made `/versions/1` sluggish and exposed raw session codes -> memoized `BduOfficerGrid` and scoped Manual Adjust selectors to the active grid's ~10–20 sessions with human-readable labels (`Course (Type · Day Period · Room)`) plus optional checkbox for all term sessions; humanized snake_case room types (`Advanced Programming Lab`); fixed `"Exam EXCEL"` -> `"Exam Excel"`.
+  4. Cold direct navigation to `/staff/timetable/versions/1` threw a React Rules of Hooks error (`adjustOptions` `useMemo` placed after early loading/error returns) -> moved `useMemo` above early returns and re-verified cold `page.goto('/staff/timetable/versions/1')` with **0 console errors**.
+- **Before & After Screenshots (`docs/screenshots/`)**:
+  - Before redesign archived under `docs/screenshots/before/` (`01-login.png` through `08-violations-blocked.png`).
+  - After redesign saved under `docs/screenshots/`: `00-landing.png`, `00-landing-dark.png`, `01-login.png`, `02-import-preview.png`, `03-version-list.png`, `04-timetable-grid.png`, `04-timetable-grid-dark.png`, `05-public-page.png`, `06-public-dark.png`, `07-public-phone.png`, `08-violations-blocked.png`, `09-exam-schedule.png`.
+- **Automated Checks**:
+  - Vitest (`npm test` in `web/`): **19 passed (5 files), 0 failed**.
+  - Production build (`npm run build` in `web/`): `tsc -b && vite build` **passed** (`dist/assets/index-*.js` 321.78 kB, `index-*.css` 21.35 kB).
+  - Playwright E2E (`python web/e2e/smoke_timetable.py`): **1/1 passed** (expired JWT redirect, login, create term, import sample, generate, 0 violations, publish, landing page `/`, public `/timetable`, and `emulate_media(media="print")` check).
 
 ## Exact Next Step
-Review and merge PR for `feat/web-timetable` into `main` (`https://github.com/tmsgn/ICMS/pull/new/feat/web-timetable`).
+Review and merge PRs for `feat/timetable-api-gaps` and `feat/web-timetable` into `main` (`https://github.com/tmsgn/ICMS/pull/new/feat/web-timetable`).
