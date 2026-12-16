@@ -1,6 +1,6 @@
 # Timetable Module Progress
 
-Branch: `main` (`feat/web-timetable` merged into main directly via terminal on 2026-12-16 by owner authorization; `feat/timetable-database` merged into `main` directly via terminal on 2026-12-15 by owner authorization (GitHub web was down).)
+Branch: `feat/timetable-dragdrop` (branched from `main` after `feat/web-timetable` was merged into `main` directly via terminal on 2026-12-16 by owner authorization; `feat/timetable-database` was merged into `main` directly via terminal on 2026-12-15 by owner authorization.)
 Last updated: 2026-12-16
 
 ## Completed Tasks
@@ -112,5 +112,28 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Replaced JSON-only Exam Schedule setup with a structured form (Exam Days, Daily Exam Slots, Invigilators with available-day checkboxes, Exams with inline validation, add/remove rows, live summary, and collapsed-by-default `"Advanced: Edit as JSON"` toggle).
   - Refreshed `docs/screenshots/08-violations-blocked.png`, `08-violations-blocked-dark.png`, `04-manual-adjust.png`, and `09-exam-schedule.png` in the live browser.
 
+## Interactive Drag-and-Drop Scheduling (`feat/timetable-dragdrop`)
+- [x] **D1 — Fast Incremental Feasibility, Optimistic Concurrency & Undo/Redo Backend**:
+  - Added pure-Python `backend/app/modules/timetable/engine/feasibility.py` (`compute_feasible_moves`, `check_candidate_fast`, `resolve_pair_window`, `QualityDelta`) and atomic `move_lab_pair` / `find_pair_partner_index` in `engine/adjust.py`.
+  - Fixed a real bounds bug discovered by the exhaustive equivalence test in `engine/rules.py` (`band_aligned` raised `IndexError` when checking multi-period placements near the end of the day).
+  - Added `GET /timetable/versions/{version_id}/sessions/{placement_ref}/feasible-moves`, `GET /timetable/versions/{version_id}/history`, `POST /timetable/versions/{version_id}/undo`, and `POST /timetable/versions/{version_id}/redo`; updated `/move` and `/swap` with atomic lab-pair moves, optimistic concurrency (`expected_last_modified` -> `409 Conflict`), published-version lock (`409 Conflict` requiring Unpublish first), server-side undo/redo history in `TTVersion.settings_json`, and audit logging (`timetable_manual_edit`, `timetable_undo`, `timetable_redo`).
+  - **Equivalence & Performance**:
+    - Exhaustive equivalence (`test_feasibility.py`) passed with **0 disagreements** against full `validator.validate()` across both `band_mode=False` and `band_mode=True` synthetic schedules (>1,000 candidates) and 800+ slots across diverse lectures, lab pairs, single labs, and co-teacher sessions on the 386-session real sample.
+    - Pure engine `compute_feasible_moves` on 386-session real sample (12 probes): **mean 26.55 ms, max 65.85 ms** (target `< 500 ms`).
+    - Full HTTP API `GET /feasible-moves` on 386-session real sample (6 probes, DB load + feasibility + display formatting): **mean 69.24 ms, max 112.83 ms** (target `< 500 ms`).
+- [x] **D2 + D3 — Frontend Drag-and-Drop, Swaps, Quality Impact, Keyboard Picker & History**:
+  - Installed `@dnd-kit/core` (`MouseSensor` + `TouchSensor` + `KeyboardSensor`, `pointerWithin`, `DragOverlay`).
+  - Upgraded `web/src/components/BduGrid.tsx` (`BduOfficerGrid`) with single-request feasibility fetch on drag start, green valid cells (best room + room count + quality delta), amber swap cells (`Swap with <Course>` + quality delta), red blocked cells (plain-language hover/focus reason in live Drag Inspector bar + grouped blocking summary when no green cell exists), and `"Moves G1 and G2 labs together"` / `"Combined"` unit badges across `By Section`, `By Teacher`, and `By Room` views.
+  - Added accessible keyboard/screen-reader `MoveDestinationModal` (`"Move to..."` button on every session) listing only valid destinations with room `<select>` and quality deltas plus valid swaps.
+  - Upgraded `web/src/pages/VersionViewerPage.tsx` with header Undo/Redo buttons (`Ctrl+Z` / `Ctrl+Y`), post-drop confirmation toast with inline Room Switcher `<select>` and `Undo` button, visible **Manual Edit History** card, published-version lock banner, and replaced the typed room `<input>` in Manual Review & Adjust with a `<select id="move-room">` populated from valid rooms first.
+- **Verification & Screenshots**:
+  - Backend full suite (`python -m pytest -q`): **248 passed, 6 skipped (PostgreSQL-only), 0 failed** (including 6 engine feasibility/equivalence/perf tests, 6 drag-drop API tests, and auto-discovered 26-route permission matrix across all 5 roles).
+  - Frontend Vitest (`npm test`): **25 passed (6 files), 0 failed** (`w6.dragdrop.test.tsx`: 5 tests).
+  - Production build (`npm run build`): `tsc -b && vite build` **passed** (`dist/assets/index-*.js` 408.13 kB / 120.89 kB gzip, `index-*.css` 26.61 kB).
+  - `axe-core` audit (`python web/e2e/a11y_audit.py`): **0 critical, 0 serious, 0 moderate, 0 minor** across all 7 pages (43 rules passed on `/staff/timetable/versions/1`).
+  - Playwright E2E smoke (`python web/e2e/smoke_timetable.py`): **1/1 passed**.
+  - Live browser walkthrough on real 386-session sample (`1280x800`, 0 console errors): real drag of `CS-2B-DCCN-LEC` with green/amber/red highlights, hovered multiple distinct red cells (`group_clash`, `band`, `teacher_clash`, `workload`, `block`), blocked red drop cancelled cleanly, forced server 422 rejection via Manual Adjust, green drop with room switcher & `Manually edited`, atomic lab-pair move (`CS-2B-FDS-LAB-G2/G1` with `"Moves G1 & G2 together"`), session swap, Undo & Redo + Edit History, By Teacher / By Room `Move to...` modal, Publish lock, and PDF/Excel export.
+  - Screenshots saved under `docs/screenshots/`: `10-drag-highlights.png`, `11-drag-hover-reason.png`, `12-lab-pair-move.png`, `13-swap-sessions.png`, `14-undo-redo-history.png`.
+
 ## Exact Next Step
-Review and merge PRs for `feat/timetable-api-gaps` and `feat/web-timetable` into `main` (`https://github.com/tmsgn/ICMS/pull/new/feat/web-timetable`).
+Review and open the pull request for `feat/timetable-dragdrop` (`https://github.com/tmsgn/ICMS/pull/new/feat/timetable-dragdrop`). Do not merge until reviewed.
