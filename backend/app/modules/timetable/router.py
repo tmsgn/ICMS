@@ -31,6 +31,13 @@ from app.core.imports import (
 from app.core.roles import ROLE_ADMIN, ROLE_TIMETABLE_OFFICER, require_roles
 from app.core.security import CurrentUser
 
+from .display import (
+    enrich_class_placement,
+    format_move_success,
+    format_swap_success,
+    format_violation,
+    rule_label,
+)
 from .engine.adjust import move_session, swap_sessions
 from .engine.exam import solve_exams, validate_exams
 from .engine.keys import normalize_key
@@ -783,6 +790,7 @@ def get_version(
         db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
     )
     if version.schedule_type == "exam":
+        data = None
         placements = [
             {
                 "exam_code": p.exam_code,
@@ -793,15 +801,9 @@ def get_version(
             for p in load_exam_version_placements(db, version.id)
         ]
     else:
+        data = load_term_import_data(db, version.term_id)
         placements = [
-            {
-                "session_code": p.session_code,
-                "occurrence": p.occurrence,
-                "day": p.day,
-                "start": p.start,
-                "end": p.end,
-                "room_code": p.room_code,
-            }
+            enrich_class_placement(p, data)
             for p in load_version_placements(db, version.id)
         ]
     return {
@@ -816,7 +818,7 @@ def get_version(
         "manually_edited": version.manually_edited,
         "metrics": version.metrics_json,
         "placements": placements,
-        "violations": [{"kind": v.kind, "message": v.message} for v in violations],
+        "violations": [format_violation(v.kind, v.message, data) for v in violations],
     }
 
 
@@ -1072,8 +1074,9 @@ def manual_move(
             detail={
                 "message": "Manual move rejected due to constraint violations; stored timetable unchanged.",
                 "violation_kinds": list(adjusted.violation_kinds),
+                "rule_labels": [rule_label(k) for k in adjusted.violation_kinds],
                 "violations": [
-                    {"kind": v.kind, "message": v.message}
+                    format_violation(v.kind, v.message, data)
                     for v in adjusted.report.violations
                 ],
             },
@@ -1099,6 +1102,13 @@ def manual_move(
     return {
         "ok": True,
         "version_id": version.id,
+        "display_message": format_move_success(
+            data,
+            payload.session_code,
+            payload.day,
+            payload.start_block,
+            payload.room_code,
+        ),
         "violation_kinds": [],
         "violations": [],
     }
@@ -1134,8 +1144,9 @@ def manual_swap(
             detail={
                 "message": "Manual swap rejected due to constraint violations; stored timetable unchanged.",
                 "violation_kinds": list(adjusted.violation_kinds),
+                "rule_labels": [rule_label(k) for k in adjusted.violation_kinds],
                 "violations": [
-                    {"kind": v.kind, "message": v.message}
+                    format_violation(v.kind, v.message, data)
                     for v in adjusted.report.violations
                 ],
             },
@@ -1159,6 +1170,11 @@ def manual_swap(
     return {
         "ok": True,
         "version_id": version.id,
+        "display_message": format_swap_success(
+            data,
+            payload.first_session_code,
+            payload.second_session_code,
+        ),
         "violation_kinds": [],
         "violations": [],
     }
