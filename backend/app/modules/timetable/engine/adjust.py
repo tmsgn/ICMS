@@ -55,6 +55,47 @@ def _find_placement_index(
     )
 
 
+def find_pair_partner_index(
+    data: ImportData,
+    placements: tuple[Placement, ...],
+    session_code: str,
+    occurrence: int = 0,
+) -> int | None:
+    """Return placement index of the lab-pair partner if this session belongs to a 2-session pair."""
+    sessions = {normalize_key(s.code): s for s in data.sessions}
+    session = sessions.get(normalize_key(session_code))
+    if session is None:
+        return None
+    pkey = (getattr(session, "pair_key", "") or "").strip().casefold()
+    if not pkey:
+        return None
+
+    idx = _find_placement_index(placements, session_code, occurrence)
+    members: list[int] = []
+    for i, p in enumerate(placements):
+        s = sessions.get(normalize_key(p.session_code))
+        if s is not None and (getattr(s, "pair_key", "") or "").strip().casefold() == pkey:
+            members.append(i)
+    if len(members) != 2:
+        return None
+    return members[1] if members[0] == idx else members[0]
+
+
+def _resolve_block(data: ImportData, start_block: str):
+    block_key = normalize_key(start_block)
+    block = next(
+        (
+            item
+            for item in data.time_blocks
+            if item.kind == "teaching" and normalize_key(item.code) == block_key
+        ),
+        None,
+    )
+    if block is None:
+        raise ValueError(f"Unknown teaching time block '{start_block}'.")
+    return block
+
+
 def _sort_placements(placements: list[Placement]) -> tuple[Placement, ...]:
     return tuple(
         sorted(
@@ -84,17 +125,7 @@ def move_session(
     if session is None:
         raise ValueError(f"Unknown session '{session_code}'.")
 
-    block_key = normalize_key(start_block)
-    block = next(
-        (
-            item
-            for item in data.time_blocks
-            if item.kind == "teaching" and normalize_key(item.code) == block_key
-        ),
-        None,
-    )
-    if block is None:
-        raise ValueError(f"Unknown teaching time block '{start_block}'.")
+    block = _resolve_block(data, start_block)
 
     idx = _find_placement_index(placements, session_code, occurrence)
     updated = list(placements)
@@ -103,6 +134,54 @@ def move_session(
         day=int(day),
         start=block.start,
         end=block.start + session.duration_minutes,
+        room_code=room_code,
+    )
+    new_placements = _sort_placements(updated)
+    report = validate(data, new_placements)
+    return AdjustResult(placements=new_placements, report=report)
+
+
+def move_lab_pair(
+    data: ImportData,
+    placements: tuple[Placement, ...],
+    *,
+    session_code: str,
+    occurrence: int = 0,
+    day: int,
+    primary_start_block: str,
+    partner_start_block: str,
+    room_code: str,
+) -> AdjustResult:
+    """Move both members of a lab pair atomically to one half-day and room, then re-validate."""
+    sessions = {normalize_key(s.code): s for s in data.sessions}
+    primary_session = sessions.get(normalize_key(session_code))
+    if primary_session is None:
+        raise ValueError(f"Unknown session '{session_code}'.")
+
+    primary_idx = _find_placement_index(placements, session_code, occurrence)
+    partner_idx = find_pair_partner_index(data, placements, session_code, occurrence)
+    if partner_idx is None:
+        raise ValueError(f"Session '{session_code}' is not part of a 2-session lab pair.")
+
+    partner_placement = placements[partner_idx]
+    partner_session = sessions[normalize_key(partner_placement.session_code)]
+
+    p_block = _resolve_block(data, primary_start_block)
+    q_block = _resolve_block(data, partner_start_block)
+
+    updated = list(placements)
+    updated[primary_idx] = replace(
+        updated[primary_idx],
+        day=int(day),
+        start=p_block.start,
+        end=p_block.start + primary_session.duration_minutes,
+        room_code=room_code,
+    )
+    updated[partner_idx] = replace(
+        updated[partner_idx],
+        day=int(day),
+        start=q_block.start,
+        end=q_block.start + partner_session.duration_minutes,
         room_code=room_code,
     )
     new_placements = _sort_placements(updated)
