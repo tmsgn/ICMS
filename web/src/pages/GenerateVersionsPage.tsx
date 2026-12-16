@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
-  ArrowRight,
   GitCompareArrows,
   Play,
   RefreshCw,
@@ -40,6 +39,12 @@ function qualityLabel(solverStatus: string): string {
   if (s === "FEASIBLE") return "Feasible";
   if (s === "INFEASIBLE") return "No valid fit";
   return solverStatus;
+}
+
+function deltaLabel(a: number, b: number, vB: number): string {
+  const diff = a - b;
+  if (diff === 0) return `Same as v${vB}`;
+  return diff < 0 ? `${Math.abs(diff)} fewer vs v${vB}` : `${diff} more vs v${vB}`;
 }
 
 function placementSignature(p: ClassPlacement): string {
@@ -145,7 +150,6 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
     }
   }, [versionList, compareAId, compareBId]);
 
-  // Only fetch full details for the 2 versions selected in Compare
   const compareAQuery = useQuery({
     queryKey: ["timetable", "version", compareAId],
     queryFn: () => api.getVersion(compareAId!),
@@ -238,13 +242,13 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
         <div>
           <h1 className="page-title">Generate &amp; Versions</h1>
           <p className="page-subtitle">
-            Generate clash-free class timetables in the background, compare up to 10 saved versions
-            per term, and open any version to review, adjust, export, or publish.
+            Run background timetable generation, compare up to 10 saved versions per term, and open
+            any version to inspect, adjust, export, or publish
           </p>
         </div>
       </div>
 
-      {/* Generation Controls */}
+      {/* Generator Command Strip */}
       <section className="card" aria-labelledby="generate-controls-heading">
         <div className="card-header">
           <div>
@@ -252,22 +256,21 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
               Class Timetable Generator
             </h2>
             <p className="card-desc">
-              Runs in the background without blocking the dashboard. Use Regenerate to explore an
-              alternative layout with a fresh random seed.
+              Use Regenerate to explore an alternative layout with a fresh random seed
             </p>
           </div>
         </div>
 
         {actionError && (
           <div className="alert alert-error" role="alert">
-            <AlertCircle size={16} />
+            <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
             <div className="alert-body">{actionError}</div>
           </div>
         )}
 
         {terms.length === 0 ? (
           <EmptyState
-            icon={<SlidersHorizontal size={18} />}
+            icon={<SlidersHorizontal size={18} strokeWidth={1.5} />}
             title="No academic terms yet"
             description="Create a term and import a timetable workbook before generating schedules."
             action={
@@ -277,7 +280,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
             }
           />
         ) : (
-          <div className="form-grid">
+          <div className="command-strip">
             <div className="field">
               <label htmlFor="gen-term">Academic Term</label>
               <select
@@ -350,8 +353,8 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                 }
                 onClick={() => generateMutation.mutate()}
               >
-                <Play size={14} />
-                Generate
+                <Play size={15} strokeWidth={1.5} aria-hidden="true" />
+                <span>Generate</span>
               </button>
               <button
                 type="button"
@@ -364,25 +367,16 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                 }
                 onClick={() => regenerateMutation.mutate()}
               >
-                <RefreshCw size={14} />
-                Regenerate
+                <RefreshCw size={15} strokeWidth={1.5} aria-hidden="true" />
+                <span>Regenerate</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* Active Job Status */}
+        {/* Active Job Progress Strip */}
         {activeJobId && (
-          <div
-            style={{
-              marginTop: 16,
-              padding: 14,
-              borderRadius: "var(--radius-md)",
-              border: "1px solid var(--border-strong)",
-              background: "var(--bg-canvas)",
-            }}
-            data-testid="job-status-panel"
-          >
+          <div className="job-strip" data-testid="job-status-panel" role="status" aria-live="polite">
             <div className="row" style={{ justifyContent: "space-between" }}>
               <div className="row">
                 <strong className="mono">Job #{activeJobId}</strong>
@@ -394,7 +388,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   <span className="badge badge-neutral">starting</span>
                 )}
                 {activeJob?.seed !== null && activeJob?.seed !== undefined && (
-                  <span className="mono" style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                  <span className="mono" style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
                     Seed {activeJob.seed}
                   </span>
                 )}
@@ -408,8 +402,8 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                     disabled={cancelMutation.isPending}
                     onClick={() => cancelMutation.mutate(activeJobId)}
                   >
-                    <XCircle size={14} />
-                    Cancel Job
+                    <XCircle size={14} strokeWidth={1.5} aria-hidden="true" />
+                    <span>Cancel Job</span>
                   </button>
                 )}
                 {activeJob?.status === "done" && activeJob.version_id && (
@@ -418,20 +412,19 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                     className="btn btn-primary btn-sm"
                   >
                     Open Version #{activeJob.version_id}
-                    <ArrowRight size={14} />
                   </Link>
                 )}
               </div>
             </div>
 
             {activeJob?.error_message && (
-              <div className="alert alert-error" style={{ marginTop: 10, marginBottom: 0 }}>
-                <AlertCircle size={16} />
+              <div className="alert alert-error" style={{ marginTop: 12, marginBottom: 0 }}>
+                <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
                 <div className="alert-body">{activeJob.error_message}</div>
               </div>
             )}
             {activeJob?.diagnostics && activeJob.diagnostics.length > 0 && (
-              <ul style={{ margin: "10px 0 0", paddingLeft: 18, fontSize: "0.84rem" }}>
+              <ul style={{ margin: "12px 0 0", paddingLeft: 18, fontSize: "0.8125rem" }}>
                 {activeJob.diagnostics.map((d, idx) => (
                   <li key={idx}>{d}</li>
                 ))}
@@ -441,7 +434,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
         )}
       </section>
 
-      {/* Versions List */}
+      {/* Saved Versions Ledger */}
       <section className="card" aria-labelledby="versions-list-heading">
         <div className="card-header">
           <div>
@@ -449,17 +442,17 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
               Saved Versions ({versionList.length} / 10 max)
             </h2>
             <p className="card-desc">
-              Published versions are always protected when the 10-version cap trims older drafts.
+              Published versions are always protected when the 10-version cap trims older drafts
             </p>
           </div>
         </div>
 
         {versionsQuery.isLoading && (
-          <p style={{ color: "var(--text-muted)" }}>Loading versions...</p>
+          <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading versions…</p>
         )}
         {!versionsQuery.isLoading && versionList.length === 0 && (
           <EmptyState
-            icon={<SlidersHorizontal size={18} />}
+            icon={<SlidersHorizontal size={18} strokeWidth={1.5} />}
             title="No timetable versions yet"
             description="Click Generate above to create your first class schedule for this term."
           />
@@ -473,42 +466,52 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   <th>Version</th>
                   <th>Status</th>
                   <th>
-                    Quality
-                    <HelpTip
-                      label="Schedule Quality"
-                      text="Optimal means the best possible score was proven; Feasible means a valid zero-clash schedule was found within the time limit."
-                    />
+                    <span className="th-inline">
+                      Quality
+                      <HelpTip
+                        label="Schedule Quality"
+                        text="Optimal means the best possible score was proven; Feasible means a valid zero-clash schedule was found within the time limit."
+                      />
+                    </span>
                   </th>
                   <th className="num">
-                    Penalty
-                    <HelpTip
-                      label="Penalty Score"
-                      text="Lower is better. Reflects soft preferences such as fewer idle periods and fewer room changes."
-                    />
+                    <span className="th-inline">
+                      Penalty
+                      <HelpTip
+                        label="Penalty Score"
+                        text="Lower is better. Reflects soft preferences such as fewer idle periods and fewer room changes."
+                      />
+                    </span>
                   </th>
-                  <th>Rule Checks</th>
+                  <th>Rule checks</th>
                   <th className="num">
-                    Idle Periods
-                    <HelpTip
-                      label="Idle Periods"
-                      text="Total empty teaching periods between classes for a student group on the same day."
-                    />
-                  </th>
-                  <th className="num">
-                    Days &gt;8
-                    <HelpTip
-                      label="Days over 8 periods"
-                      text="Number of student group days with more than 8 teaching periods."
-                    />
+                    <span className="th-inline">
+                      Idle periods
+                      <HelpTip
+                        label="Idle Periods"
+                        text="Total empty teaching periods between classes for a student group on the same day."
+                      />
+                    </span>
                   </th>
                   <th className="num">
-                    Room Changes
-                    <HelpTip
-                      label="Room Changes"
-                      text="Number of sections assigned to more than one lecture room during the week."
-                    />
+                    <span className="th-inline">
+                      Days &gt;8
+                      <HelpTip
+                        label="Days over 8 periods"
+                        text="Number of student group days with more than 8 teaching periods."
+                      />
+                    </span>
                   </th>
-                  <th>Action</th>
+                  <th className="num">
+                    <span className="th-inline">
+                      Room changes
+                      <HelpTip
+                        label="Room Changes"
+                        text="Number of sections assigned to more than one lecture room during the week."
+                      />
+                    </span>
+                  </th>
+                  <th style={{ width: 92 }}>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -518,15 +521,16 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   return (
                     <tr key={v.id}>
                       <td>
-                        <div>
-                          <strong>v{v.version_number}</strong>
+                        <div className="row" style={{ gap: 6 }}>
+                          <span style={{ fontWeight: 600 }}>v{v.version_number}</span>
                           {v.manually_edited && (
-                            <span className="badge badge-warning" style={{ marginLeft: 6 }}>
-                              edited
-                            </span>
+                            <span className="badge badge-warning">edited</span>
                           )}
                         </div>
-                        <div className="mono" style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                        <div
+                          className="mono"
+                          style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 2 }}
+                        >
                           seed {v.seed ?? "—"}
                         </div>
                       </td>
@@ -588,14 +592,14 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
         <section className="card" aria-labelledby="compare-versions-heading">
           <div className="card-header">
             <div className="row" style={{ gap: 8 }}>
-              <GitCompareArrows size={18} />
+              <GitCompareArrows size={16} strokeWidth={1.5} aria-hidden="true" />
               <h2 id="compare-versions-heading" className="card-title">
                 Compare Two Versions
               </h2>
             </div>
           </div>
 
-          <div className="form-grid" style={{ marginBottom: 14 }}>
+          <div className="form-grid" style={{ maxWidth: 640, marginBottom: 16 }}>
             <div className="field">
               <label htmlFor="compare-a">Version A</label>
               <select
@@ -629,7 +633,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
           </div>
 
           {compareAId === compareBId && (
-            <p style={{ color: "var(--text-muted)", margin: 0 }}>
+            <p style={{ color: "var(--text-muted)", margin: 0, fontSize: "0.875rem" }}>
               Select two different versions to compare changed sessions and quality metrics.
             </p>
           )}
@@ -638,31 +642,37 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
             <div data-testid="version-comparison-panel">
               <div className="stat-grid">
                 <div className="stat-box">
-                  <div className="stat-label">Changed Placements</div>
+                  <div className="stat-label">Changed placements</div>
                   <div className="stat-value">
-                    {comparison.changedPlacements} / {comparison.totalPlacements} (
-                    {comparison.changedPct}%)
+                    {comparison.changedPlacements} / {comparison.totalPlacements}{" "}
+                    <span style={{ fontSize: "0.95rem", color: "var(--text-muted)", fontWeight: 400 }}>
+                      ({comparison.changedPct}%)
+                    </span>
+                  </div>
+                  <div className="stat-sub">of total scheduled sessions</div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">Days &gt;8 periods</div>
+                  <div className="stat-value">{comparison.longDaysA}</div>
+                  <div className="stat-sub">
+                    {deltaLabel(comparison.longDaysA, comparison.longDaysB, detailB.version_number)}{" "}
+                    ({comparison.longDaysB})
                   </div>
                 </div>
                 <div className="stat-box">
-                  <div className="stat-label">Days &gt;8 Periods</div>
-                  <div className="stat-value">
-                    v{detailA.version_number}: {comparison.longDaysA} vs v{detailB.version_number}:{" "}
-                    {comparison.longDaysB}
+                  <div className="stat-label">Room changes</div>
+                  <div className="stat-value">{comparison.multiRoomA}</div>
+                  <div className="stat-sub">
+                    {deltaLabel(comparison.multiRoomA, comparison.multiRoomB, detailB.version_number)}{" "}
+                    ({comparison.multiRoomB})
                   </div>
                 </div>
                 <div className="stat-box">
-                  <div className="stat-label">Room Changes</div>
-                  <div className="stat-value">
-                    v{detailA.version_number}: {comparison.multiRoomA} vs v{detailB.version_number}:{" "}
-                    {comparison.multiRoomB}
-                  </div>
-                </div>
-                <div className="stat-box">
-                  <div className="stat-label">Idle Periods</div>
-                  <div className="stat-value">
-                    v{detailA.version_number}: {comparison.gapsA} vs v{detailB.version_number}:{" "}
-                    {comparison.gapsB}
+                  <div className="stat-label">Idle periods</div>
+                  <div className="stat-value">{comparison.gapsA}</div>
+                  <div className="stat-sub">
+                    {deltaLabel(comparison.gapsA, comparison.gapsB, detailB.version_number)} (
+                    {comparison.gapsB})
                   </div>
                 </div>
               </div>
@@ -673,16 +683,14 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                     <thead>
                       <tr>
                         <th>Section</th>
-                        <th>v{detailA.version_number} Rooms</th>
-                        <th>v{detailB.version_number} Rooms</th>
+                        <th>v{detailA.version_number} rooms</th>
+                        <th>v{detailB.version_number} rooms</th>
                       </tr>
                     </thead>
                     <tbody>
                       {comparison.roomRows.map((row) => (
                         <tr key={row.section}>
-                          <td>
-                            <strong>{row.section}</strong>
-                          </td>
+                          <td style={{ fontWeight: 500 }}>{row.section}</td>
                           <td className="mono">
                             {row.roomsA} ({row.countA})
                           </td>

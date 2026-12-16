@@ -298,14 +298,14 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         <div>
           <h1 className="page-title">Exam Schedule</h1>
           <p className="page-subtitle">
-            Configure exam days, time slots, invigilators, and exams on a term, generate a
-            conflict-free schedule, and export exam PDF or Excel sheets.
+            Configure exam days, daily slots, invigilators, and exams on a term, generate a
+            clash-free schedule, and export official sheets
           </p>
         </div>
       </div>
 
       <div className="alert alert-info">
-        <Info size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+        <Info size={16} strokeWidth={1.5} aria-hidden="true" />
         <div className="alert-body">
           <strong>Scheduling scope:</strong> Exams are scheduled per section; individual students
           enrolled in courses across multiple sections are not tracked separately.
@@ -317,12 +317,16 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
           className={`alert ${banner.kind === "success" ? "alert-success" : "alert-error"}`}
           role={banner.kind === "error" ? "alert" : "status"}
         >
-          {banner.kind === "success" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          {banner.kind === "success" ? (
+            <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
+          ) : (
+            <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+          )}
           <div className="alert-body">{banner.text}</div>
         </div>
       )}
 
-      {/* Term Selector & Generator */}
+      {/* Term Selector & Generator Command Strip */}
       <section className="card" aria-labelledby="exam-controls-heading">
         <div className="card-header">
           <h2 id="exam-controls-heading" className="card-title">
@@ -332,7 +336,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
 
         {terms.length === 0 ? (
           <EmptyState
-            icon={<GraduationCap size={18} />}
+            icon={<GraduationCap size={18} strokeWidth={1.5} />}
             title="No academic terms yet"
             description="Create a term and import rooms and sections first before configuring exams."
             action={
@@ -342,7 +346,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
             }
           />
         ) : (
-          <div className="form-grid">
+          <div className="command-strip" style={{ gridTemplateColumns: "minmax(220px, 1.4fr) minmax(140px, 0.6fr) auto" }}>
             <div className="field">
               <label htmlFor="exam-term">Academic Term</label>
               <select
@@ -384,24 +388,15 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 disabled={!selectedTermId || generateMutation.isPending || isJobActive}
                 onClick={() => generateMutation.mutate()}
               >
-                <Play size={14} />
-                Generate Exam Schedule
+                <Play size={15} strokeWidth={1.5} aria-hidden="true" />
+                <span>Generate Exam Schedule</span>
               </button>
             </div>
           </div>
         )}
 
         {activeJobId && (
-          <div
-            style={{
-              marginTop: 16,
-              padding: 14,
-              borderRadius: "var(--radius-md)",
-              border: "1px solid var(--border-strong)",
-              background: "var(--bg-canvas)",
-            }}
-            data-testid="exam-job-panel"
-          >
+          <div className="job-strip" data-testid="exam-job-panel" role="status" aria-live="polite">
             <div className="row" style={{ justifyContent: "space-between" }}>
               <div className="row">
                 <strong className="mono">Exam Job #{activeJobId}</strong>
@@ -414,8 +409,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                     className="btn btn-danger btn-sm"
                     onClick={() => cancelMutation.mutate(activeJobId)}
                   >
-                    <XCircle size={14} />
-                    Cancel Job
+                    <XCircle size={14} strokeWidth={1.5} aria-hidden="true" />
+                    <span>Cancel Job</span>
                   </button>
                 )}
                 {activeJob?.status === "done" && activeJob.version_id && (
@@ -429,8 +424,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
               </div>
             </div>
             {activeJob?.error_message && (
-              <div className="alert alert-error" style={{ marginTop: 10, marginBottom: 0 }}>
-                <AlertCircle size={16} />
+              <div className="alert alert-error" style={{ marginTop: 12, marginBottom: 0 }}>
+                <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
                 <div className="alert-body">{activeJob.error_message}</div>
               </div>
             )}
@@ -502,11 +497,10 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
               </div>
               <div className="row">
                 {draft.exam_days.map((day, idx) => (
-                  <div key={idx} className="row" style={{ gap: 4 }}>
+                  <div key={idx} className="exam-day-chip">
                     <input
                       aria-label={`Exam day ${idx + 1}`}
-                      className="input"
-                      style={{ width: 120 }}
+                      className="exam-day-input"
                       value={day}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -519,6 +513,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                     <button
                       type="button"
                       className="btn-icon"
+                      style={{ width: 26, height: 26 }}
                       aria-label={`Remove exam day ${idx + 1}`}
                       onClick={() =>
                         setDraft((d) => ({
@@ -527,7 +522,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                         }))
                       }
                     >
-                      <Trash2 size={14} />
+                      <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
                     </button>
                   </div>
                 ))}
@@ -699,11 +694,11 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                           />
                         </td>
                         <td>
-                          <div className="row" style={{ gap: 10 }}>
+                          <div className="row" style={{ gap: 6 }}>
                             {validDays.map((day) => {
                               const checked = inv.available_days.includes(day);
                               return (
-                                <label key={day} className="row" style={{ gap: 4, fontSize: "0.8rem" }}>
+                                <label key={day} className="check-chip">
                                   <input
                                     type="checkbox"
                                     checked={checked}
@@ -720,7 +715,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                       }));
                                     }}
                                   />
-                                  {day}
+                                  <span>{day}</span>
                                 </label>
                               );
                             })}
@@ -780,17 +775,9 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
 
               <div className="stack">
                 {draft.exams.map((ex, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      padding: 14,
-                      borderRadius: "var(--radius-md)",
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-canvas)",
-                    }}
-                  >
-                    <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-                      <strong style={{ fontSize: "0.84rem" }}>Exam #{idx + 1}</strong>
+                  <div key={idx} className="exam-row-card">
+                    <div className="exam-row-header">
+                      <span style={{ fontSize: "0.875rem", fontWeight: 600 }}>Exam #{idx + 1}</span>
                       <button
                         type="button"
                         className="btn-icon"
@@ -802,7 +789,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                           }))
                         }
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
                       </button>
                     </div>
 
@@ -916,14 +903,14 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                     </div>
 
                     {invigilatorNames.length > 0 && (
-                      <div className="row" style={{ marginTop: 10, gap: 10 }}>
-                        <span style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--text-secondary)" }}>
+                      <div className="row" style={{ marginTop: 12, gap: 8 }}>
+                        <span style={{ fontSize: "0.8125rem", fontWeight: 500, color: "var(--text-secondary)" }}>
                           Invigilators:
                         </span>
                         {invigilatorNames.map((name) => {
                           const checked = ex.invigilators.includes(name);
                           return (
-                            <label key={name} className="row" style={{ gap: 4, fontSize: "0.8rem" }}>
+                            <label key={name} className="check-chip">
                               <input
                                 type="checkbox"
                                 checked={checked}
@@ -940,7 +927,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                   }));
                                 }}
                               />
-                              {name}
+                              <span>{name}</span>
                             </label>
                           );
                         })}
@@ -957,8 +944,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 className="btn btn-primary"
                 disabled={setupMutation.isPending}
               >
-                <Save size={14} />
-                {setupMutation.isPending ? "Saving..." : "Save Exam Setup"}
+                <Save size={15} strokeWidth={1.5} aria-hidden="true" />
+                <span>{setupMutation.isPending ? "Saving…" : "Save Exam Setup"}</span>
               </button>
             </div>
           </form>

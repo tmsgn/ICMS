@@ -142,6 +142,14 @@ function humanizeToken(raw: string): string {
   return raw.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function formatSolverQuality(solverStatus: string): string {
+  const s = solverStatus.toUpperCase();
+  if (s === "OPTIMAL") return "Optimal";
+  if (s === "FEASIBLE") return "Feasible";
+  if (s === "INFEASIBLE") return "No valid fit";
+  return solverStatus;
+}
+
 function formatOpLabel(op: string): string {
   if (op === "move_pair") return "Lab Pair";
   if (op === "swap") return "Swap";
@@ -708,7 +716,7 @@ export function VersionViewerPage() {
   if (versionQuery.isLoading) {
     return (
       <div className="card">
-        <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading timetable version...</p>
+        <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading timetable version…</p>
       </div>
     );
   }
@@ -717,12 +725,12 @@ export function VersionViewerPage() {
     return (
       <div className="card">
         <div className="alert alert-error" role="alert">
-          <AlertCircle size={16} />
+          <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
           <div className="alert-body">Could not load version #{versionId}.</div>
         </div>
         <Link to="/staff/timetable/generate" className="btn btn-sm">
-          <ArrowLeft size={14} />
-          Back to Generate &amp; Versions
+          <ArrowLeft size={15} strokeWidth={1.5} aria-hidden="true" />
+          <span>Back to Generate &amp; Versions</span>
         </Link>
       </div>
     );
@@ -761,8 +769,8 @@ export function VersionViewerPage() {
           className="btn btn-ghost btn-sm"
           style={{ paddingLeft: 4 }}
         >
-          <ArrowLeft size={14} />
-          Back to {isExam ? "Exam Schedule" : "Generate & Versions"}
+          <ArrowLeft size={15} strokeWidth={1.5} aria-hidden="true" />
+          <span>Back to {isExam ? "Exam Schedule" : "Generate & Versions"}</span>
         </Link>
       </div>
 
@@ -771,7 +779,7 @@ export function VersionViewerPage() {
           <h1 className="page-title">
             {isExam ? "Exam" : "Class"} Timetable — Version v{version.version_number}
           </h1>
-          <div className="row" style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
+          <div className="row" style={{ fontSize: "0.8125rem", color: "var(--text-muted)", marginTop: 6 }}>
             <span
               className={`badge ${
                 version.status === "published" ? "badge-success" : "badge-neutral"
@@ -780,9 +788,9 @@ export function VersionViewerPage() {
               {version.status === "published" && <span className="status-dot" />}
               {version.status}
             </span>
-            <span>Quality: {version.solver_status}</span>
-            <span className="mono">Seed: {version.seed ?? "—"}</span>
-            <span className="mono">Penalty: {version.objective_value ?? "—"}</span>
+            <span>Quality: {formatSolverQuality(version.solver_status)}</span>
+            <span className="mono">Seed {version.seed ?? "—"}</span>
+            <span className="mono">Penalty {version.objective_value ?? "—"}</span>
             {version.manually_edited && (
               <span className="badge badge-warning" data-testid="manually-edited-badge">
                 Manually edited
@@ -791,14 +799,14 @@ export function VersionViewerPage() {
           </div>
         </div>
 
-        {/* Undo/Redo + Publish & Export Actions */}
+        {/* Grouped Studio Action Bar */}
         <div className="stack" style={{ alignItems: "flex-end", gap: 6 }}>
-          <div className="row">
+          <div className="row" style={{ gap: 8 }}>
             {!isExam && (
-              <>
+              <div className="toolbar-group">
                 <button
                   type="button"
-                  className="btn"
+                  className="btn btn-sm"
                   data-testid="undo-btn"
                   disabled={isPublished || !version.can_undo || undoMutation.isPending}
                   title={
@@ -810,12 +818,15 @@ export function VersionViewerPage() {
                   }
                   onClick={() => undoMutation.mutate()}
                 >
-                  <Undo2 size={14} />
-                  Undo
+                  <Undo2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Undo</span>
+                  <kbd className="kbd" aria-hidden="true">
+                    Ctrl Z
+                  </kbd>
                 </button>
                 <button
                   type="button"
-                  className="btn"
+                  className="btn btn-sm"
                   data-testid="redo-btn"
                   disabled={isPublished || !version.can_redo || redoMutation.isPending}
                   title={
@@ -827,58 +838,61 @@ export function VersionViewerPage() {
                   }
                   onClick={() => redoMutation.mutate()}
                 >
-                  <Redo2 size={14} />
-                  Redo
+                  <Redo2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Redo</span>
                 </button>
-              </>
+                <span className="toolbar-divider" aria-hidden="true" />
+              </div>
             )}
 
-            {version.status === "published" ? (
+            <div className="toolbar-group">
+              {version.status === "published" ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={unpublishMutation.isPending}
+                  onClick={() => unpublishMutation.mutate()}
+                >
+                  {unpublishMutation.isPending ? "Unpublishing…" : "Unpublish"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={hasViolations || publishMutation.isPending}
+                  title={blockReason}
+                  onClick={() => publishMutation.mutate()}
+                >
+                  <Globe size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{publishMutation.isPending ? "Publishing…" : "Publish"}</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                className="btn"
-                disabled={unpublishMutation.isPending}
-                onClick={() => unpublishMutation.mutate()}
-              >
-                {unpublishMutation.isPending ? "Unpublishing..." : "Unpublish"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={hasViolations || publishMutation.isPending}
+                className="btn btn-sm"
+                disabled={hasViolations}
                 title={blockReason}
-                onClick={() => publishMutation.mutate()}
+                onClick={() => handleExport("pdf")}
               >
-                <Globe size={14} />
-                {publishMutation.isPending ? "Publishing..." : "Publish"}
+                <Download size={14} strokeWidth={1.5} aria-hidden="true" />
+                <span>Export PDF</span>
               </button>
-            )}
-
-            <button
-              type="button"
-              className="btn"
-              disabled={hasViolations}
-              title={blockReason}
-              onClick={() => handleExport("pdf")}
-            >
-              <Download size={14} />
-              Export PDF
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={hasViolations}
-              title={blockReason}
-              onClick={() => handleExport("excel")}
-            >
-              <FileSpreadsheet size={14} />
-              Export Excel
-            </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={hasViolations}
+                title={blockReason}
+                onClick={() => handleExport("excel")}
+              >
+                <FileSpreadsheet size={14} strokeWidth={1.5} aria-hidden="true" />
+                <span>Export Excel</span>
+              </button>
+            </div>
           </div>
           {hasViolations && (
             <div
-              style={{ fontSize: "0.8rem", color: "var(--danger)", fontWeight: 600 }}
+              style={{ fontSize: "0.8125rem", color: "var(--danger)", fontWeight: 500 }}
               data-testid="disabled-actions-reason"
             >
               Publish and Export are disabled while {violations.length} violation(s) exist.
@@ -892,26 +906,30 @@ export function VersionViewerPage() {
           className={`alert ${actionBanner.kind === "success" ? "alert-success" : "alert-error"}`}
           role={actionBanner.kind === "error" ? "alert" : "status"}
         >
-          {actionBanner.kind === "success" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          {actionBanner.kind === "success" ? (
+            <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
+          ) : (
+            <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+          )}
           <div className="alert-body">{actionBanner.text}</div>
         </div>
       )}
 
       {/* Post-drop Toast with Room Switcher & Undo */}
       {moveToast && (
-        <div className="move-toast" role="status" data-testid="move-toast">
+        <div className="move-toast" role="status" aria-live="polite" data-testid="move-toast">
           <div className="row" style={{ gap: 8 }}>
-            <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+            <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" style={{ flexShrink: 0 }} />
             <span>{moveToast.message}</span>
           </div>
           <div className="move-toast-actions">
             {moveToast.roomContext && moveToast.roomContext.valid_rooms.length > 1 && !isPublished && (
-              <label className="row" style={{ gap: 6, fontSize: "0.78rem", fontWeight: 600 }}>
+              <label className="row" style={{ gap: 6, fontSize: "0.78rem", fontWeight: 500 }}>
                 <span>Room:</span>
                 <select
                   aria-label="Switch room for moved session"
                   className="select"
-                  style={{ padding: "4px 8px", fontSize: "0.78rem" }}
+                  style={{ height: 30, padding: "0 8px", fontSize: "0.78rem", width: "auto" }}
                   value={moveToast.roomContext.current_room}
                   disabled={applyMoveMutation.isPending}
                   onChange={(e) => {
@@ -946,8 +964,8 @@ export function VersionViewerPage() {
                 disabled={undoMutation.isPending}
                 onClick={() => undoMutation.mutate()}
               >
-                <Undo2 size={13} />
-                Undo
+                <Undo2 size={13} strokeWidth={1.5} aria-hidden="true" />
+                <span>Undo</span>
               </button>
             )}
             <button
@@ -963,8 +981,13 @@ export function VersionViewerPage() {
 
       {/* Cancelled / Blocked Drop Notice */}
       {dropNotice && (
-        <div className="alert alert-warning" role="status" data-testid="drop-cancelled-notice">
-          <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+        <div
+          className="alert alert-warning"
+          role="status"
+          aria-live="polite"
+          data-testid="drop-cancelled-notice"
+        >
+          <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
           <div className="alert-body">{dropNotice}</div>
           <button
             type="button"
@@ -976,29 +999,38 @@ export function VersionViewerPage() {
         </div>
       )}
 
-      {/* Validation Report */}
-      <section className="card" aria-labelledby="violations-heading" data-testid="violation-panel">
-        <div className="card-header">
-          <h2 id="violations-heading" className="card-title">
-            Rule Validation Report
-          </h2>
-          <span className={`badge ${hasViolations ? "badge-danger" : "badge-success"}`}>
-            {violations.length} {violations.length === 1 ? "violation" : "violations"}
-          </span>
-        </div>
-
-        {!hasViolations ? (
-          <div className="alert alert-success" style={{ marginBottom: 0 }}>
-            <CheckCircle2 size={16} />
-            <div className="alert-body">
-              0 violations — this version satisfies all hard timetable rules and is ready to publish
-              or export.
-            </div>
+      {/* Validation Status: Compact single-line strip when 0 violations, prominent card when >0 */}
+      {!hasViolations ? (
+        <section
+          className="validation-strip"
+          aria-labelledby="violations-heading"
+          data-testid="violation-panel"
+        >
+          <div className="validation-strip-left">
+            <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
+            <span id="violations-heading" style={{ fontWeight: 500 }}>
+              Rule Validation Report:
+            </span>
+            <span>
+              0 violations — satisfies all hard timetable rules and is ready to publish or export.
+            </span>
           </div>
-        ) : (
+          <span className="badge badge-success">0 violations</span>
+        </section>
+      ) : (
+        <section className="card" aria-labelledby="violations-heading" data-testid="violation-panel">
+          <div className="card-header">
+            <h2 id="violations-heading" className="card-title">
+              Rule Validation Report
+            </h2>
+            <span className="badge badge-danger">
+              {violations.length} {violations.length === 1 ? "violation" : "violations"}
+            </span>
+          </div>
+
           <div className="stack">
             <div className="alert alert-error" style={{ marginBottom: 0 }}>
-              <AlertCircle size={16} />
+              <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
               <div className="alert-body">
                 {violations.length} rule violation(s) detected. Resolve all violations before
                 publishing or exporting.
@@ -1016,24 +1048,17 @@ export function VersionViewerPage() {
               ))}
             </ul>
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
-      {/* Class Schedule Viewer + Manual Adjust */}
+      {/* Class Schedule Viewer + Operations Workbench */}
       {!isExam ? (
         <>
           <section className="card" aria-labelledby="grid-viewer-heading">
-            <div className="card-header">
-              <div>
-                <h2 id="grid-viewer-heading" className="card-title">
-                  Timetable Grid (BDU 10-Period Layout)
-                </h2>
-                <p className="card-desc">
-                  Drag any session to see server-verified destinations (green), valid swaps (amber),
-                  and dimmed blocked slots (hover for reason), or click <strong>Move to...</strong>{" "}
-                  for a keyboard picker.
-                </p>
-              </div>
+            <div className="card-header" style={{ marginBottom: 12 }}>
+              <h2 id="grid-viewer-heading" className="card-title">
+                Timetable Grid (BDU 10-Period Layout)
+              </h2>
               <div className="tabs" role="tablist" aria-label="Grid View Mode">
                 <button
                   type="button"
@@ -1042,8 +1067,8 @@ export function VersionViewerPage() {
                   className="tab-btn"
                   onClick={() => setViewMode("section")}
                 >
-                  <Users size={14} />
-                  By Section
+                  <Users size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <span>By Section</span>
                 </button>
                 <button
                   type="button"
@@ -1052,8 +1077,8 @@ export function VersionViewerPage() {
                   className="tab-btn"
                   onClick={() => setViewMode("teacher")}
                 >
-                  <UserCheck size={14} />
-                  By Teacher
+                  <UserCheck size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <span>By Teacher</span>
                 </button>
                 <button
                   type="button"
@@ -1062,15 +1087,15 @@ export function VersionViewerPage() {
                   className="tab-btn"
                   onClick={() => setViewMode("room")}
                 >
-                  <Building2 size={14} />
-                  By Room
+                  <Building2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <span>By Room</span>
                 </button>
               </div>
             </div>
 
             {isPublished && (
               <div className="alert alert-info" role="status" data-testid="published-lock-banner">
-                <Lock size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                <Lock size={16} strokeWidth={1.5} aria-hidden="true" />
                 <div className="alert-body">
                   <strong>Published timetable is locked.</strong> Click <strong>Unpublish</strong>{" "}
                   above before dragging, moving, or swapping sessions.
@@ -1079,18 +1104,18 @@ export function VersionViewerPage() {
             )}
 
             {resourcesQuery.isLoading ? (
-              <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading schedule resources...</p>
+              <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading schedule resources…</p>
             ) : (
               <div className="stack">
                 {viewMode === "section" &&
                   (sections.length === 0 ? (
                     <EmptyState
-                      icon={<Users size={18} />}
+                      icon={<Users size={18} strokeWidth={1.5} />}
                       title="No sections in this term"
                       description="Import a workbook with sections to view section schedules."
                     />
                   ) : (
-                    <div className="field" style={{ maxWidth: 360 }}>
+                    <div className="field" style={{ maxWidth: 380 }}>
                       <label htmlFor="section-picker">Section ({sections.length})</label>
                       <select
                         id="section-picker"
@@ -1110,12 +1135,12 @@ export function VersionViewerPage() {
                 {viewMode === "teacher" &&
                   (teachers.length === 0 ? (
                     <EmptyState
-                      icon={<UserCheck size={18} />}
+                      icon={<UserCheck size={18} strokeWidth={1.5} />}
                       title="No instructors in this term"
                       description="Import a workbook with instructors to view teacher schedules."
                     />
                   ) : (
-                    <div className="field" style={{ maxWidth: 360 }}>
+                    <div className="field" style={{ maxWidth: 380 }}>
                       <label htmlFor="teacher-picker">Instructor ({teachers.length})</label>
                       <select
                         id="teacher-picker"
@@ -1135,12 +1160,12 @@ export function VersionViewerPage() {
                 {viewMode === "room" &&
                   (rooms.length === 0 ? (
                     <EmptyState
-                      icon={<Building2 size={18} />}
+                      icon={<Building2 size={18} strokeWidth={1.5} />}
                       title="No rooms in this term"
                       description="Import a workbook with rooms to view room occupancy schedules."
                     />
                   ) : (
-                    <div className="field" style={{ maxWidth: 360 }}>
+                    <div className="field" style={{ maxWidth: 380 }}>
                       <label htmlFor="room-picker">Room ({rooms.length})</label>
                       <select
                         id="room-picker"
@@ -1162,12 +1187,12 @@ export function VersionViewerPage() {
                   ))}
 
                 {activeResourceKey && gridQuery.isLoading && (
-                  <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading grid...</p>
+                  <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading grid…</p>
                 )}
 
                 {activeResourceKey && gridQuery.isError && (
                   <div className="alert alert-error" role="alert">
-                    <AlertCircle size={16} />
+                    <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
                     <div className="alert-body">Could not load the selected timetable grid.</div>
                   </div>
                 )}
@@ -1175,7 +1200,7 @@ export function VersionViewerPage() {
                 {gridQuery.data &&
                   (classPlacements.length === 0 ? (
                     <EmptyState
-                      icon={<Building2 size={18} />}
+                      icon={<Building2 size={18} strokeWidth={1.5} />}
                       title="No sessions placed in this version"
                       description="This version does not contain any placed sessions."
                     />
@@ -1196,251 +1221,322 @@ export function VersionViewerPage() {
             )}
           </section>
 
-          {/* Manual Edit History Panel */}
-          <section className="card" aria-labelledby="history-heading" data-testid="edit-history-panel">
-            <div className="card-header">
-              <div>
-                <h2 id="history-heading" className="card-title">
-                  <History size={16} style={{ verticalAlign: "middle", marginRight: 6 }} />
-                  Manual Edit History
-                </h2>
-                <p className="card-desc">
-                  Server-persisted moves and swaps on this version. Every change, undo, and redo is
-                  audited.
-                </p>
-              </div>
-              <div className="row" style={{ gap: 6 }}>
-                <span className="badge badge-neutral">
-                  {editHistory.filter((e) => e.active).length} active edit(s)
-                </span>
-              </div>
-            </div>
-
-            {version.history_trimmed && (
-              <div
-                className="alert alert-info"
-                role="status"
-                data-testid="history-trimmed-note"
-                style={{ marginBottom: 12 }}
-              >
-                <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-                <div className="alert-body">
-                  Showing the most recent {version.history_limit ?? 100} manual edits (
-                  {version.trimmed_count ?? 0} older edit
-                  {(version.trimmed_count ?? 0) === 1 ? "" : "s"} trimmed from undo history; full
-                  trail remains in the audit log).
+          {/* Two-Column Operations Workbench: Manual Review & Adjust + Edit History */}
+          <div className="workbench-split">
+            {/* Manual Adjust Panel */}
+            <section
+              className="card"
+              style={{ marginBottom: 0 }}
+              aria-labelledby="manual-adjust-heading"
+            >
+              <div className="card-header">
+                <div>
+                  <h2 id="manual-adjust-heading" className="card-title">
+                    Manual Review &amp; Adjust
+                  </h2>
+                  <p className="card-desc">
+                    Every move or swap is re-validated against all hard constraints before saving
+                  </p>
+                </div>
+                <div className="tabs" role="tablist" aria-label="Adjustment Mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={adjustTab === "move"}
+                    className="tab-btn"
+                    onClick={() => {
+                      setAdjustTab("move");
+                      setAdjustError(null);
+                      setAdjustSuccess(null);
+                    }}
+                  >
+                    <Move size={14} strokeWidth={1.5} aria-hidden="true" />
+                    <span>Move Session</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={adjustTab === "swap"}
+                    className="tab-btn"
+                    onClick={() => {
+                      setAdjustTab("swap");
+                      setAdjustError(null);
+                      setAdjustSuccess(null);
+                    }}
+                  >
+                    <ArrowLeftRight size={14} strokeWidth={1.5} aria-hidden="true" />
+                    <span>Swap Sessions</span>
+                  </button>
                 </div>
               </div>
-            )}
 
-            {editHistory.length === 0 ? (
-              <p style={{ color: "var(--text-muted)", margin: 0, fontSize: "0.84rem" }}>
-                No manual edits yet. Drag a session in the grid or use Move to... to start editing.
-              </p>
-            ) : (
-              <ul className="history-list">
-                {editHistory.map((item) => (
-                  <li
-                    key={item.seq}
-                    className={`history-item ${item.active ? "" : "history-item-undone"}`}
-                  >
-                    <div className="row" style={{ gap: 8 }}>
-                      <span className="mono" style={{ fontWeight: 700 }}>
-                        #{item.seq}
-                      </span>
-                      <span className={`badge ${item.active ? "badge-primary" : "badge-neutral"}`}>
-                        {formatOpLabel(item.op)}
-                      </span>
-                      <span>{item.summary}</span>
-                    </div>
-                    <div className="row" style={{ gap: 8, fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                      {!item.active && <span className="badge badge-neutral">Undone</span>}
-                      <span>{formatShortTime(item.timestamp)}</span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* Manual Adjust Panel */}
-          <section className="card" aria-labelledby="manual-adjust-heading">
-            <div className="card-header">
-              <div>
-                <h2 id="manual-adjust-heading" className="card-title">
-                  Manual Review &amp; Adjust
-                </h2>
-                <p className="card-desc">
-                  Every move or swap is re-validated against all hard constraints before saving.
-                  Invalid changes are rejected automatically.
-                </p>
-              </div>
-              <div className="tabs" role="tablist" aria-label="Adjustment Mode">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={adjustTab === "move"}
-                  className="tab-btn"
-                  onClick={() => {
-                    setAdjustTab("move");
-                    setAdjustError(null);
-                    setAdjustSuccess(null);
-                  }}
-                >
-                  <Move size={14} />
-                  Move Session
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={adjustTab === "swap"}
-                  className="tab-btn"
-                  onClick={() => {
-                    setAdjustTab("swap");
-                    setAdjustError(null);
-                    setAdjustSuccess(null);
-                  }}
-                >
-                  <ArrowLeftRight size={14} />
-                  Swap Sessions
-                </button>
-              </div>
-            </div>
-
-            {adjustSuccess && (
-              <div className="alert alert-success" role="status">
-                <CheckCircle2 size={16} />
-                <div className="alert-body">{adjustSuccess}</div>
-              </div>
-            )}
-
-            {adjustError && (
-              <div className="alert alert-error" role="alert" data-testid="adjust-error-banner">
-                <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-                <div className="alert-body">
-                  <strong>{adjustError.message}</strong>
-                  {adjustError.kinds.length > 0 && (
-                    <div
-                      style={{
-                        marginTop: 6,
-                        display: "flex",
-                        flexWrap: "wrap",
-                        alignItems: "center",
-                        gap: 6,
-                      }}
-                    >
-                      <span>Rule(s) violated:</span>
-                      {adjustError.kinds.map((k, idx) => (
-                        <React.Fragment key={k}>
-                          <span className="badge badge-danger">
-                            {adjustError.labels[idx] || getRuleLabel(k)}
-                          </span>
-                          <code className="rule-id-muted">({k})</code>
-                          {idx < adjustError.kinds.length - 1 ? " " : ""}
-                        </React.Fragment>
-                      ))}
-                    </div>
-                  )}
-                  {adjustError.violations.length > 0 && (
-                    <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                      {adjustError.violations.map((v, i) => (
-                        <li key={i}>
-                          <strong>{getRuleLabel(v.kind, v.rule_label)}</strong>
-                          <code className="rule-id-muted">({v.kind})</code>:{" "}
-                          {v.display_message || v.message}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+              {adjustSuccess && (
+                <div className="alert alert-success" role="status">
+                  <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
+                  <div className="alert-body">{adjustSuccess}</div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {classPlacements.length === 0 ? (
-              <p style={{ color: "var(--text-muted)", margin: 0 }}>
-                No placements available to adjust in this version.
-              </p>
-            ) : (
-              <div className="stack">
-                {classPlacements.length > 25 && (
-                  <label
-                    className="row"
-                    style={{ gap: 6, fontSize: "0.8rem", color: "var(--text-muted)" }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={showAllPlacements}
-                      onChange={(e) => setShowAllPlacements(e.target.checked)}
-                    />
-                    Show all {classPlacements.length} sessions in this term (otherwise showing
-                    sessions from the current grid view)
-                  </label>
-                )}
-
-                {adjustTab === "move" ? (
-                  <>
-                    {adjustFeasQuery.data?.unit_description && (
-                      <div className="alert alert-info" style={{ marginBottom: 0 }}>
-                        <AlertCircle size={15} />
-                        <div className="alert-body">{adjustFeasQuery.data.unit_description}</div>
+              {adjustError && (
+                <div className="alert alert-error" role="alert" data-testid="adjust-error-banner">
+                  <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                  <div className="alert-body">
+                    <strong>{adjustError.message}</strong>
+                    {adjustError.kinds.length > 0 && (
+                      <div
+                        style={{
+                          marginTop: 6,
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          gap: 6,
+                        }}
+                      >
+                        <span>Rule(s) violated:</span>
+                        {adjustError.kinds.map((k, idx) => (
+                          <React.Fragment key={k}>
+                            <span className="badge badge-danger">
+                              {adjustError.labels[idx] || getRuleLabel(k)}
+                            </span>
+                            <code className="rule-id-muted">({k})</code>
+                            {idx < adjustError.kinds.length - 1 ? " " : ""}
+                          </React.Fragment>
+                        ))}
                       </div>
                     )}
+                    {adjustError.violations.length > 0 && (
+                      <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                        {adjustError.violations.map((v, i) => (
+                          <li key={i}>
+                            <strong>{getRuleLabel(v.kind, v.rule_label)}</strong>
+                            <code className="rule-id-muted">({v.kind})</code>:{" "}
+                            {v.display_message || v.message}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              )}
 
-                    {selectedAdjustSlot &&
-                      !selectedAdjustSlot.valid &&
-                      !selectedAdjustSlot.is_current &&
-                      selectedAdjustSlot.blocking_reasons.length > 0 && (
-                        <div
-                          className="alert alert-warning"
-                          style={{ marginBottom: 0 }}
-                          data-testid="adjust-slot-warning"
-                        >
-                          <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-                          <div className="alert-body">
-                            <strong>Selected slot has no valid room:</strong>{" "}
-                            {selectedAdjustSlot.blocking_reasons
-                              .map((r) =>
-                                formatReasonLine(
-                                  r.rule_label || r.kind,
-                                  r.display_message || r.message
-                                )
-                              )
-                              .join(" · ")}
-                          </div>
+              {classPlacements.length === 0 ? (
+                <p style={{ color: "var(--text-muted)", margin: 0 }}>
+                  No placements available to adjust in this version.
+                </p>
+              ) : (
+                <div className="stack">
+                  {classPlacements.length > 25 && (
+                    <label
+                      className="row"
+                      style={{ gap: 6, fontSize: "0.8125rem", color: "var(--text-muted)" }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={showAllPlacements}
+                        onChange={(e) => setShowAllPlacements(e.target.checked)}
+                      />
+                      <span>
+                        Show all {classPlacements.length} sessions in this term (otherwise showing
+                        sessions from the current grid view)
+                      </span>
+                    </label>
+                  )}
+
+                  {adjustTab === "move" ? (
+                    <>
+                      {adjustFeasQuery.data?.unit_description && (
+                        <div className="alert alert-info" style={{ marginBottom: 0 }}>
+                          <AlertCircle size={15} strokeWidth={1.5} aria-hidden="true" />
+                          <div className="alert-body">{adjustFeasQuery.data.unit_description}</div>
                         </div>
                       )}
 
+                      {selectedAdjustSlot &&
+                        !selectedAdjustSlot.valid &&
+                        !selectedAdjustSlot.is_current &&
+                        selectedAdjustSlot.blocking_reasons.length > 0 && (
+                          <div
+                            className="alert alert-warning"
+                            style={{ marginBottom: 0 }}
+                            data-testid="adjust-slot-warning"
+                          >
+                            <AlertCircle size={15} strokeWidth={1.5} aria-hidden="true" />
+                            <div className="alert-body">
+                              <strong>Selected slot has no valid room:</strong>{" "}
+                              {selectedAdjustSlot.blocking_reasons
+                                .map((r) =>
+                                  formatReasonLine(
+                                    r.rule_label || r.kind,
+                                    r.display_message || r.message
+                                  )
+                                )
+                                .join(" · ")}
+                            </div>
+                          </div>
+                        )}
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!selectedPlacement) return;
+                          applyMoveMutation.mutate({
+                            session_code: selectedPlacement.session_code,
+                            occurrence: selectedPlacement.occurrence,
+                            day: moveDay,
+                            start_block: selectedAdjustSlot?.primary_start_block || moveStartBlock,
+                            partner_start_block: selectedAdjustSlot?.partner_start_block ?? null,
+                            room_code: moveRoom,
+                            expected_last_modified:
+                              adjustFeasQuery.data?.last_modified ?? version.last_modified ?? null,
+                            fromForm: true,
+                          });
+                        }}
+                        className="form-grid"
+                      >
+                        <div className="field" style={{ gridColumn: "1 / -1" }}>
+                          <label htmlFor="move-session">Session Placement</label>
+                          <select
+                            id="move-session"
+                            className="select"
+                            value={selectedPlacementKey}
+                            disabled={isPublished}
+                            onChange={(e) => {
+                              const found = classPlacements.find(
+                                (p) => entryKey(p) === e.target.value
+                              );
+                              if (found) handleSelectPlacement(found);
+                            }}
+                          >
+                            {adjustOptions.map((opt) => (
+                              <option key={opt.key} value={opt.key}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="field">
+                          <label htmlFor="move-day">Target Day</label>
+                          <select
+                            id="move-day"
+                            className="select"
+                            value={moveDay}
+                            disabled={isPublished}
+                            onChange={(e) => setMoveDay(Number(e.target.value))}
+                          >
+                            {BDU_DAYS.map((d) => (
+                              <option key={d.num} value={d.num}>
+                                {d.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="field">
+                          <label htmlFor="move-period">Target Start Period</label>
+                          <select
+                            id="move-period"
+                            className="select"
+                            value={moveStartBlock}
+                            disabled={isPublished}
+                            onChange={(e) => setMoveStartBlock(e.target.value)}
+                          >
+                            {BDU_TEACHING_BLOCKS.map((b) => (
+                              <option key={b.code} value={b.code}>
+                                {b.code} ({b.ethiopianLabel})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="field">
+                          <label htmlFor="move-room">
+                            Target Room{" "}
+                            {validRoomsForAdjustSlot.length > 0 && (
+                              <span style={{ color: "var(--success)", fontWeight: 500 }}>
+                                ({validRoomsForAdjustSlot.length} valid)
+                              </span>
+                            )}
+                          </label>
+                          <select
+                            id="move-room"
+                            className="select"
+                            value={moveRoom}
+                            disabled={isPublished}
+                            onChange={(e) => setMoveRoom(e.target.value)}
+                            required
+                          >
+                            {validRoomsForAdjustSlot.length > 0 && (
+                              <optgroup label="Valid rooms for this slot">
+                                {validRoomsForAdjustSlot.map((vr) => (
+                                  <option key={vr.room_code} value={vr.room_code}>
+                                    {vr.room_display}
+                                    {vr.is_home_room ? " (Home)" : ""}
+                                    {vr.quality_delta.summary[0]
+                                      ? ` — ${vr.quality_delta.summary[0]}`
+                                      : ""}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            {otherTermRooms.length > 0 && (
+                              <optgroup
+                                label={
+                                  validRoomsForAdjustSlot.length > 0
+                                    ? "Other term rooms (blocked at this slot)"
+                                    : "Term rooms"
+                                }
+                              >
+                                {otherTermRooms.map((r) => (
+                                  <option key={r.code} value={r.code}>
+                                    {r.label}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                          </select>
+                        </div>
+
+                        <div style={{ gridColumn: "1 / -1" }}>
+                          <button
+                            type="submit"
+                            className="btn btn-primary"
+                            disabled={
+                              isPublished ||
+                              !selectedPlacement ||
+                              !moveRoom ||
+                              applyMoveMutation.isPending
+                            }
+                          >
+                            {applyMoveMutation.isPending ? "Validating Move…" : "Apply Move"}
+                          </button>
+                        </div>
+                      </form>
+                    </>
+                  ) : (
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
-                        if (!selectedPlacement) return;
-                        applyMoveMutation.mutate({
-                          session_code: selectedPlacement.session_code,
-                          occurrence: selectedPlacement.occurrence,
-                          day: moveDay,
-                          start_block: selectedAdjustSlot?.primary_start_block || moveStartBlock,
-                          partner_start_block: selectedAdjustSlot?.partner_start_block ?? null,
-                          room_code: moveRoom,
-                          expected_last_modified:
-                            adjustFeasQuery.data?.last_modified ?? version.last_modified ?? null,
+                        if (!selectedPlacement || !secondPlacement) return;
+                        applySwapMutation.mutate({
+                          first_session_code: selectedPlacement.session_code,
+                          first_occurrence: selectedPlacement.occurrence,
+                          second_session_code: secondPlacement.session_code,
+                          second_occurrence: secondPlacement.occurrence,
+                          expected_last_modified: version.last_modified ?? null,
                           fromForm: true,
                         });
                       }}
-                      className="form-grid"
+                      className="stack"
                     >
                       <div className="field">
-                        <label htmlFor="move-session">Session Placement</label>
+                        <label htmlFor="swap-first">First Placement</label>
                         <select
-                          id="move-session"
+                          id="swap-first"
                           className="select"
                           value={selectedPlacementKey}
                           disabled={isPublished}
-                          onChange={(e) => {
-                            const found = classPlacements.find(
-                              (p) => entryKey(p) === e.target.value
-                            );
-                            if (found) handleSelectPlacement(found);
-                          }}
+                          onChange={(e) => setSelectedPlacementKey(e.target.value)}
                         >
                           {adjustOptions.map((opt) => (
                             <option key={opt.key} value={opt.key}>
@@ -1451,169 +1547,120 @@ export function VersionViewerPage() {
                       </div>
 
                       <div className="field">
-                        <label htmlFor="move-day">Target Day</label>
+                        <label htmlFor="swap-second">Second Placement</label>
                         <select
-                          id="move-day"
+                          id="swap-second"
                           className="select"
-                          value={moveDay}
+                          value={swapSecondKey}
                           disabled={isPublished}
-                          onChange={(e) => setMoveDay(Number(e.target.value))}
+                          onChange={(e) => setSwapSecondKey(e.target.value)}
                         >
-                          {BDU_DAYS.map((d) => (
-                            <option key={d.num} value={d.num}>
-                              {d.name}
+                          {adjustOptions.map((opt) => (
+                            <option key={opt.key} value={opt.key}>
+                              {opt.label}
                             </option>
                           ))}
                         </select>
                       </div>
 
-                      <div className="field">
-                        <label htmlFor="move-period">Target Start Period</label>
-                        <select
-                          id="move-period"
-                          className="select"
-                          value={moveStartBlock}
-                          disabled={isPublished}
-                          onChange={(e) => setMoveStartBlock(e.target.value)}
+                      <div>
+                        <button
+                          type="submit"
+                          className="btn btn-primary"
+                          disabled={
+                            isPublished ||
+                            !selectedPlacement ||
+                            !secondPlacement ||
+                            selectedPlacementKey === swapSecondKey ||
+                            applySwapMutation.isPending
+                          }
                         >
-                          {BDU_TEACHING_BLOCKS.map((b) => (
-                            <option key={b.code} value={b.code}>
-                              {b.code} ({b.ethiopianLabel})
-                            </option>
-                          ))}
-                        </select>
+                          {applySwapMutation.isPending ? "Validating Swap…" : "Swap Placements"}
+                        </button>
                       </div>
-
-                      <div className="field">
-                        <label htmlFor="move-room">
-                          Target Room{" "}
-                          {validRoomsForAdjustSlot.length > 0 && (
-                            <span style={{ color: "var(--success)", fontWeight: 500 }}>
-                              ({validRoomsForAdjustSlot.length} valid)
-                            </span>
-                          )}
-                        </label>
-                        <select
-                          id="move-room"
-                          className="select"
-                          value={moveRoom}
-                          disabled={isPublished}
-                          onChange={(e) => setMoveRoom(e.target.value)}
-                          required
-                        >
-                          {validRoomsForAdjustSlot.length > 0 && (
-                            <optgroup label="Valid rooms for this slot">
-                              {validRoomsForAdjustSlot.map((vr) => (
-                                <option key={vr.room_code} value={vr.room_code}>
-                                  {vr.room_display}
-                                  {vr.is_home_room ? " (Home)" : ""}
-                                  {vr.quality_delta.summary[0]
-                                    ? ` — ${vr.quality_delta.summary[0]}`
-                                    : ""}
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                          {otherTermRooms.length > 0 && (
-                            <optgroup
-                              label={
-                                validRoomsForAdjustSlot.length > 0
-                                  ? "Other term rooms (blocked at this slot)"
-                                  : "Term rooms"
-                              }
-                            >
-                              {otherTermRooms.map((r) => (
-                                <option key={r.code} value={r.code}>
-                                  {r.label}
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                        </select>
-                      </div>
-
-                      <button
-                        type="submit"
-                        className="btn btn-primary"
-                        disabled={
-                          isPublished ||
-                          !selectedPlacement ||
-                          !moveRoom ||
-                          applyMoveMutation.isPending
-                        }
-                      >
-                        {applyMoveMutation.isPending ? "Validating Move..." : "Apply Move"}
-                      </button>
                     </form>
-                  </>
-                ) : (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!selectedPlacement || !secondPlacement) return;
-                      applySwapMutation.mutate({
-                        first_session_code: selectedPlacement.session_code,
-                        first_occurrence: selectedPlacement.occurrence,
-                        second_session_code: secondPlacement.session_code,
-                        second_occurrence: secondPlacement.occurrence,
-                        expected_last_modified: version.last_modified ?? null,
-                        fromForm: true,
-                      });
-                    }}
-                    className="form-grid"
-                  >
-                    <div className="field">
-                      <label htmlFor="swap-first">First Placement</label>
-                      <select
-                        id="swap-first"
-                        className="select"
-                        value={selectedPlacementKey}
-                        disabled={isPublished}
-                        onChange={(e) => setSelectedPlacementKey(e.target.value)}
-                      >
-                        {adjustOptions.map((opt) => (
-                          <option key={opt.key} value={opt.key}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  )}
+                </div>
+              )}
+            </section>
 
-                    <div className="field">
-                      <label htmlFor="swap-second">Second Placement</label>
-                      <select
-                        id="swap-second"
-                        className="select"
-                        value={swapSecondKey}
-                        disabled={isPublished}
-                        onChange={(e) => setSwapSecondKey(e.target.value)}
-                      >
-                        {adjustOptions.map((opt) => (
-                          <option key={opt.key} value={opt.key}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="btn btn-primary"
-                      disabled={
-                        isPublished ||
-                        !selectedPlacement ||
-                        !secondPlacement ||
-                        selectedPlacementKey === swapSecondKey ||
-                        applySwapMutation.isPending
-                      }
-                    >
-                      {applySwapMutation.isPending ? "Validating Swap..." : "Swap Placements"}
-                    </button>
-                  </form>
-                )}
+            {/* Manual Edit History Panel */}
+            <section
+              className="card"
+              style={{ marginBottom: 0 }}
+              aria-labelledby="history-heading"
+              data-testid="edit-history-panel"
+            >
+              <div className="card-header">
+                <div>
+                  <h2 id="history-heading" className="card-title">
+                    <History
+                      size={15}
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                      style={{ verticalAlign: "middle", marginRight: 6 }}
+                    />
+                    Manual Edit History
+                  </h2>
+                  <p className="card-desc">
+                    Server-persisted moves and swaps (audited)
+                  </p>
+                </div>
+                <span className="badge badge-neutral">
+                  {editHistory.filter((e) => e.active).length} active edit(s)
+                </span>
               </div>
-            )}
-          </section>
+
+              {version.history_trimmed && (
+                <div
+                  className="alert alert-info"
+                  role="status"
+                  data-testid="history-trimmed-note"
+                  style={{ marginBottom: 12 }}
+                >
+                  <AlertCircle size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <div className="alert-body">
+                    Showing the most recent {version.history_limit ?? 100} manual edits (
+                    {version.trimmed_count ?? 0} older edit
+                    {(version.trimmed_count ?? 0) === 1 ? "" : "s"} trimmed from undo history; full
+                    trail remains in the audit log).
+                  </div>
+                </div>
+              )}
+
+              {editHistory.length === 0 ? (
+                <p style={{ color: "var(--text-muted)", margin: 0, fontSize: "0.875rem" }}>
+                  No manual edits yet. Drag a session in the grid or use Move to… to start editing.
+                </p>
+              ) : (
+                <ul className="history-list">
+                  {editHistory.map((item) => (
+                    <li
+                      key={item.seq}
+                      className={`history-item ${item.active ? "" : "history-item-undone"}`}
+                    >
+                      <div className="row" style={{ gap: 8 }}>
+                        <span className="mono" style={{ fontWeight: 500 }}>
+                          #{item.seq}
+                        </span>
+                        <span className={`badge ${item.active ? "badge-primary" : "badge-neutral"}`}>
+                          {formatOpLabel(item.op)}
+                        </span>
+                        <span>{item.summary}</span>
+                      </div>
+                      <div
+                        className="row"
+                        style={{ gap: 8, fontSize: "0.75rem", color: "var(--text-muted)" }}
+                      >
+                        {!item.active && <span className="badge badge-neutral">Undone</span>}
+                        <span className="mono">{formatShortTime(item.timestamp)}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
         </>
       ) : (
         /* Exam Schedule Grid */

@@ -117,8 +117,8 @@ export function GridLegend({ showDragHint = false }: { showDragHint?: boolean })
       </span>
       {showDragHint && (
         <span className="legend-item" style={{ marginLeft: "auto" }}>
-          Drag a session to see valid (green), swap (amber), and dimmed blocked slots, or use{" "}
-          <strong>Move to...</strong>
+          Drag a session to see valid (green), swap (amber), and hatched blocked slots, or use{" "}
+          <strong>Move to…</strong>
         </span>
       )}
     </div>
@@ -183,7 +183,7 @@ function DraggableSessionCard({
             aria-hidden="true"
             {...listeners}
           >
-            <GripVertical size={13} />
+            <GripVertical size={14} strokeWidth={1.5} />
           </span>
         )}
       </div>
@@ -224,8 +224,8 @@ function DraggableSessionCard({
             onOpenMovePicker(entry);
           }}
         >
-          <Move size={11} />
-          Move to...
+          <Move size={12} strokeWidth={1.5} aria-hidden="true" />
+          <span>Move to…</span>
         </button>
       )}
     </div>
@@ -793,7 +793,7 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
               <div className="row" style={{ gap: 10, fontSize: "0.76rem" }}>
                 {loadingFeasibility ? (
                   <span className="badge badge-neutral" data-testid="drag-loading">
-                    Checking valid destinations...
+                    Checking valid destinations…
                   </span>
                 ) : feasibilityError ? (
                   <span className="badge badge-danger">{feasibilityError}</span>

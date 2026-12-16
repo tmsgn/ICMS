@@ -1,6 +1,6 @@
 import React from "react";
 import { Link, NavLink } from "react-router-dom";
-import { Calendar, LogIn, Moon, Sun, LayoutDashboard } from "lucide-react";
+import { Calendar, Moon, Sun, LayoutDashboard } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { BrandMark } from "./ui";
 
@@ -15,12 +15,18 @@ export function PublicLayout({
 
   return (
     <div className="site-wrap">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       <header className="site-header no-print">
         <div className="site-header-inner">
           <Link to="/" className="site-brand">
-            <BrandMark size={30} />
+            <BrandMark size={28} />
             <div>
-              <div className="site-brand-name">Bahir Dar University</div>
+              <div className="site-brand-name" translate="no">
+                Bahir Dar University
+              </div>
               <div className="site-brand-sub">Integrated Campus Management System</div>
             </div>
           </Link>
@@ -37,45 +43,51 @@ export function PublicLayout({
               to="/timetable"
               className={({ isActive }) => `site-nav-link${isActive ? " active" : ""}`}
             >
-              <span className="row" style={{ gap: 5 }}>
-                <Calendar size={14} strokeWidth={1.85} />
-                Class Timetable
-              </span>
+              <Calendar size={15} strokeWidth={1.5} aria-hidden="true" />
+              <span>Class Timetable</span>
             </NavLink>
             {headerActions}
+            <span className="site-nav-divider" aria-hidden="true" />
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-sm btn-ghost"
               onClick={toggleTheme}
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             >
-              {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+              {theme === "dark" ? (
+                <Sun size={15} strokeWidth={1.5} aria-hidden="true" />
+              ) : (
+                <Moon size={15} strokeWidth={1.5} aria-hidden="true" />
+              )}
               <span>{theme === "dark" ? "Light" : "Dark"}</span>
             </button>
             {user ? (
               <Link to="/staff/home" className="btn btn-sm btn-primary">
-                <LayoutDashboard size={14} />
-                Staff Portal
+                <LayoutDashboard size={15} strokeWidth={1.5} aria-hidden="true" />
+                <span>Staff Portal</span>
               </Link>
             ) : (
               <Link to="/login" className="btn btn-sm btn-primary">
-                <LogIn size={14} />
-                Staff Sign In
+                <span>Staff Sign In</span>
               </Link>
             )}
           </nav>
         </div>
       </header>
 
-      <main className="site-main">{children}</main>
+      <main id="main-content" className="site-main">
+        {children}
+      </main>
 
       <footer className="site-footer no-print">
         <div className="site-footer-inner">
           <div>
-            <strong>Bahir Dar University — Faculty of Computing</strong> · Integrated Campus
-            Management System (ICMS)
+            <span style={{ color: "var(--text)", fontWeight: 500 }}>
+              Bahir Dar University, Faculty of Computing
+            </span>{" "}
+            — Integrated Campus Management System
           </div>
-          <div className="row" style={{ gap: 14 }}>
+          <div className="row" style={{ gap: 16 }}>
             <Link to="/timetable">Published Timetables</Link>
             <Link to="/login">Staff Portal</Link>
           </div>
