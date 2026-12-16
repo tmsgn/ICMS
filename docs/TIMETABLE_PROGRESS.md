@@ -153,5 +153,9 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Playwright E2E smoke (`python web/e2e/smoke_timetable.py`, Alembic upgraded through `0004_tt_manual_edits`): **1/1 passed**.
   - Screenshots saved under `docs/screenshots/`: `19-tablet-touch-drag.png` (portrait `768x1024` touch drag with 0 px horizontal overflow) and `20-floating-inspector-zero-shift.png` (desktop `1280x800` zero-shift floating bottom HUD).
 
+### Production UI Redesign & Offline Fonts (`feat/web-redesign`, merged into `main`)
+- Merged `feat/web-redesign` (including `feat/timetable-dragdrop-polish` commits `c1b0b41` and `4868d44`, the complete UI/UX redesign, self-hosted `@fontsource/instrument-sans` 400/500/600 and `@fontsource/ibm-plex-mono` 400/500 offline fonts, updated `docs/design/DESIGN_NOTES.md`, and 13 refreshed screenshots in `docs/screenshots/`) directly into `main` via terminal on 2026-12-16 by explicit owner authorization (`7bfb401`, zero conflicts).
+- Post-merge verification on `main`: backend **249 passed, 6 skipped (PostgreSQL-only; Docker daemon not running), 0 failed**; web Vitest **26 passed (6 files), 0 failed**; production build (`tsc -b && vite build`) **passed** with bundled `.woff2` fonts; 10-state `axe-core` audit **0 critical, 0 serious, 0 moderate, 0 minor** (407 checks passed); Playwright E2E smoke **1/1 passed**; offline Chromium font check confirmed all 5 font weights loaded with **0 external network requests**.
+
 ## Exact Next Step
-Review and merge `feat/timetable-dragdrop-polish` into `main` (ready for PR). Timetable module is complete and green; ready for Dorm and Cafeteria module integration.
+Timetable module (backend engine, DB/migrations through `0004_tt_manual_edits`, Excel imports, officer/public APIs, exam scheduling, PDF/Excel exports, live drag-and-drop scheduling, and production-redesigned offline-capable web dashboard) is merged and green on `main`. Ready for Dorm and Cafeteria module integration.
