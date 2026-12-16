@@ -400,6 +400,9 @@ export interface VersionHistoryResponse {
   can_undo: boolean;
   can_redo: boolean;
   cursor: number;
+  history_limit?: number;
+  history_trimmed?: boolean;
+  trimmed_count?: number;
   edit_history: EditHistoryEntry[];
 }
 
@@ -442,6 +445,9 @@ export interface VersionDetail extends VersionSummary {
   last_modified?: string;
   can_undo?: boolean;
   can_redo?: boolean;
+  history_limit?: number;
+  history_trimmed?: boolean;
+  trimmed_count?: number;
   edit_history?: EditHistoryEntry[];
   metrics: {
     group_days_over_8_periods?: number;

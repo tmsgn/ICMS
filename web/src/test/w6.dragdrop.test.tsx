@@ -556,10 +556,14 @@ describe("W6: Drag-and-Drop Feasibility, Swaps, Keyboard Picker, Undo/Redo", () 
 
     // Verify all 3 highlight states render from server feasibility!
     await screen.findByTestId("drop-valid-2-P1");
-    expect(screen.getByTestId("drop-valid-2-P1")).toHaveTextContent(/Home · NDA-1 \(\+1\)/i);
+    expect(screen.getByTestId("drop-valid-2-P1")).toHaveTextContent(/Home · NDA-1 · 1 more room/i);
     expect(screen.getByTestId("drop-valid-2-P1")).toHaveTextContent(/-1 idle period/i);
     expect(screen.getByTestId("drop-swap-3-P1")).toHaveTextContent(/Swap with Operating Systems/i);
-    expect(screen.getByTestId("drop-blocked-4-P1")).toHaveTextContent(/Instructor double-booked/i);
+    // Blocked cell stays visually quiet (non-color icon + sr-only/title reason, no red text wall)
+    expect(screen.getByTestId("drop-blocked-4-P1")).toHaveAttribute(
+      "data-block-reason",
+      expect.stringMatching(/Instructor double-booked.*Dr\. Ada/i)
+    );
 
     // Drop on green cell (Tuesday P1)
     fireDragDrop(250, 120);
@@ -822,5 +826,48 @@ describe("W6: Drag-and-Drop Feasibility, Swaps, Keyboard Picker, Undo/Redo", () 
     );
     expect(screen.getByTestId("undo-btn")).toBeDisabled();
     expect(screen.queryByTestId("move-to-btn-SE-3A-DB-LEC-0")).not.toBeInTheDocument();
+  });
+
+  it("shows a visible note when manual edit history has been trimmed to 100 entries", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/timetable/versions/42/resources")) {
+        return new Response(JSON.stringify(RESOURCES), { status: 200 });
+      }
+      if (url.includes("/timetable/versions/42/grid")) {
+        return new Response(JSON.stringify(makeGrid({ manuallyEdited: true })), { status: 200 });
+      }
+      if (url.endsWith("/timetable/versions/42")) {
+        return new Response(
+          JSON.stringify({
+            ...makeVersion({
+              manuallyEdited: true,
+              canUndo: true,
+              history: [
+                {
+                  seq: 6,
+                  op: "move",
+                  summary: "Moved Database Systems to Tuesday",
+                  actor_id: 1,
+                  timestamp: "2026-12-16T10:00:00Z",
+                  active: true,
+                },
+              ],
+            }),
+            history_limit: 100,
+            history_trimmed: true,
+            trimmed_count: 5,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    renderViewer("42");
+
+    const note = await screen.findByTestId("history-trimmed-note");
+    expect(note).toHaveTextContent(/most recent 100 manual edits/i);
+    expect(note).toHaveTextContent(/5 older edits trimmed/i);
   });
 });

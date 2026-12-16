@@ -36,6 +36,7 @@ import {
   BduOfficerGrid,
   blockCodeForStartMinute,
   entryKey,
+  formatReasonLine,
 } from "../components/BduGrid";
 import { MoveDestinationModal } from "../components/MoveDestinationModal";
 import { EmptyState, useDocumentTitle } from "../components/ui";
@@ -68,7 +69,7 @@ const FALLBACK_RULE_LABELS: Record<string, string> = {
   lunch: "Overlaps lunch break",
   lunch_overlap: "Overlaps lunch break",
   day: "Invalid teaching day",
-  block: "Invalid period slot",
+  block: "Not enough consecutive periods",
   room: "Unknown room",
   room_capacity: "Room capacity too small",
   room_type: "Wrong room type",
@@ -1029,8 +1030,8 @@ export function VersionViewerPage() {
                 </h2>
                 <p className="card-desc">
                   Drag any session to see server-verified destinations (green), valid swaps (amber),
-                  and blocked slots (red), or click <strong>Move to...</strong> for a keyboard
-                  picker.
+                  and dimmed blocked slots (hover for reason), or click <strong>Move to...</strong>{" "}
+                  for a keyboard picker.
                 </p>
               </div>
               <div className="tabs" role="tablist" aria-label="Grid View Mode">
@@ -1215,6 +1216,23 @@ export function VersionViewerPage() {
               </div>
             </div>
 
+            {version.history_trimmed && (
+              <div
+                className="alert alert-info"
+                role="status"
+                data-testid="history-trimmed-note"
+                style={{ marginBottom: 12 }}
+              >
+                <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div className="alert-body">
+                  Showing the most recent {version.history_limit ?? 100} manual edits (
+                  {version.trimmed_count ?? 0} older edit
+                  {(version.trimmed_count ?? 0) === 1 ? "" : "s"} trimmed from undo history; full
+                  trail remains in the audit log).
+                </div>
+              </div>
+            )}
+
             {editHistory.length === 0 ? (
               <p style={{ color: "var(--text-muted)", margin: 0, fontSize: "0.84rem" }}>
                 No manual edits yet. Drag a session in the grid or use Move to... to start editing.
@@ -1381,7 +1399,12 @@ export function VersionViewerPage() {
                           <div className="alert-body">
                             <strong>Selected slot has no valid room:</strong>{" "}
                             {selectedAdjustSlot.blocking_reasons
-                              .map((r) => `${r.rule_label || r.kind}: ${r.display_message || r.message}`)
+                              .map((r) =>
+                                formatReasonLine(
+                                  r.rule_label || r.kind,
+                                  r.display_message || r.message
+                                )
+                              )
                               .join(" · ")}
                           </div>
                         </div>

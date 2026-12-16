@@ -14,7 +14,7 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { ArrowLeftRight, GripVertical, Info, Move } from "lucide-react";
+import { ArrowLeftRight, Ban, CheckCircle2, GripVertical, Info, Move } from "lucide-react";
 import {
   FeasibleMovesResponse,
   OfficerGridCell,
@@ -81,6 +81,25 @@ function agendaToneClass(lines: string[]): string {
   return "";
 }
 
+export function formatReasonLine(ruleLabel: string | undefined, detail: string): string {
+  const cleanDetail = (detail || "").trim();
+  const cleanLabel = (ruleLabel || "").trim();
+  if (!cleanLabel) return cleanDetail;
+  if (!cleanDetail) return cleanLabel;
+  const normLabel = cleanLabel.toLowerCase();
+  const normDetail = cleanDetail.toLowerCase();
+  if (normDetail.startsWith(normLabel) || normDetail.includes(normLabel)) {
+    return cleanDetail;
+  }
+  return `${cleanLabel} — ${cleanDetail}`;
+}
+
+export function formatMoreRooms(validCount: number): string {
+  const extra = validCount - 1;
+  if (extra <= 0) return "";
+  return extra === 1 ? " · 1 more room" : ` · ${extra} more rooms`;
+}
+
 export function GridLegend({ showDragHint = false }: { showDragHint?: boolean }) {
   return (
     <div className="grid-legend no-print" aria-label="Session type legend">
@@ -98,7 +117,7 @@ export function GridLegend({ showDragHint = false }: { showDragHint?: boolean })
       </span>
       {showDragHint && (
         <span className="legend-item" style={{ marginLeft: "auto" }}>
-          Drag a session to see valid (green), swap (amber), and blocked (red) slots, or use{" "}
+          Drag a session to see valid (green), swap (amber), and dimmed blocked slots, or use{" "}
           <strong>Move to...</strong>
         </span>
       )}
@@ -163,7 +182,6 @@ function DraggableSessionCard({
             title="Drag to move or swap"
             aria-hidden="true"
             {...listeners}
-            {...attributes}
           >
             <GripVertical size={13} />
           </span>
@@ -197,7 +215,7 @@ function DraggableSessionCard({
         <button
           type="button"
           className="cell-move-btn no-print"
-          aria-label={`Move ${entry.course_name} to another slot`}
+          aria-label={`Move to another slot: ${entry.course_name}`}
           data-testid={`move-to-btn-${entry.session_code}-${entry.occurrence}`}
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
@@ -277,11 +295,14 @@ function DroppableGridTd({
 
   const hoverTitle =
     dropState === "blocked" && firstReason
-      ? `${firstReason.rule_label || firstReason.kind}: ${firstReason.display_message || firstReason.message}`
+      ? formatReasonLine(
+          firstReason.rule_label || firstReason.kind,
+          firstReason.display_message || firstReason.message
+        )
       : dropState === "valid" && bestRoom
-        ? `${slotInfo!.valid_rooms.length} valid room(s) — best: ${bestRoom.room_display}${
-            bestRoom.is_home_room ? " (Home)" : ""
-          } · ${bestRoom.quality_delta.summary.join(", ")}`
+        ? `${slotInfo!.valid_rooms.length} valid ${
+            slotInfo!.valid_rooms.length === 1 ? "room" : "rooms"
+          } — best: ${bestRoom.room_display}${bestRoom.is_home_room ? " (Home)" : ""} · ${bestRoom.quality_delta.summary.join(", ")}`
         : dropState === "swap" && firstSwap
           ? `Swap with ${firstSwap.course_name || firstSwap.session_code} (${firstSwap.quality_delta.summary.join(", ")})`
           : undefined;
@@ -297,6 +318,7 @@ function DroppableGridTd({
       data-slot={`${dayNum}:${startBlock}`}
       data-drop-state={dropState !== "none" ? dropState : undefined}
       title={hoverTitle}
+      aria-label={dropState !== "none" && hoverTitle ? hoverTitle : undefined}
       tabIndex={dropState === "blocked" || dropState === "valid" || dropState === "swap" ? 0 : undefined}
       onMouseEnter={() => {
         if (draggingActive) onHoverSlot(slotKey);
@@ -311,9 +333,10 @@ function DroppableGridTd({
       {dropState === "valid" && bestRoom && slotInfo && (
         <div className="drop-hint drop-hint-valid" data-testid={`drop-valid-${dayNum}-${startBlock}`}>
           <span>
+            <CheckCircle2 size={12} aria-hidden="true" style={{ verticalAlign: "middle", marginRight: 3 }} />
             {bestRoom.is_home_room ? "Home · " : ""}
             {bestRoom.room_display}
-            {slotInfo.valid_rooms.length > 1 ? ` (+${slotInfo.valid_rooms.length - 1})` : ""}
+            {formatMoreRooms(slotInfo.valid_rooms.length)}
           </span>
           <span className="drop-quality-chip">
             {bestRoom.quality_delta.summary[0] || "No quality change"}
@@ -324,7 +347,7 @@ function DroppableGridTd({
       {dropState === "swap" && firstSwap && (
         <div className="drop-hint drop-hint-swap" data-testid={`drop-swap-${dayNum}-${startBlock}`}>
           <span>
-            <ArrowLeftRight size={11} style={{ verticalAlign: "middle", marginRight: 3 }} />
+            <ArrowLeftRight size={11} aria-hidden="true" style={{ verticalAlign: "middle", marginRight: 3 }} />
             Swap with {firstSwap.course_name || firstSwap.session_code}
           </span>
           <span className="drop-quality-chip">
@@ -334,12 +357,15 @@ function DroppableGridTd({
       )}
 
       {dropState === "blocked" && firstReason && (
-        <div
-          className="drop-hint drop-hint-blocked"
+        <span
+          className="drop-blocked-mark"
           data-testid={`drop-blocked-${dayNum}-${startBlock}`}
+          data-block-reason={hoverTitle}
+          title={hoverTitle}
         >
-          <span>{firstReason.rule_label || firstReason.kind}</span>
-        </div>
+          <Ban size={11} aria-hidden="true" />
+          <span className="sr-only">{hoverTitle}</span>
+        </span>
       )}
     </td>
   );
@@ -574,7 +600,10 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
 
     const reason = slot.blocking_reasons[0];
     const reasonText = reason
-      ? `${reason.rule_label || reason.kind}: ${reason.display_message || reason.message}`
+      ? formatReasonLine(
+          reason.rule_label || reason.kind,
+          reason.display_message || reason.message
+        )
       : "Rule violation";
     onDropCancelled?.(
       `Drop blocked on ${slot.day_name} (${slot.time_label}) — ${reasonText}`
@@ -761,11 +790,20 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
                   <span className="badge badge-danger">{feasibilityError}</span>
                 ) : feasibility ? (
                   <>
-                    <span className="badge badge-success">{validCount} valid move(s)</span>
+                    <span className="badge badge-success">
+                      <CheckCircle2 size={11} aria-hidden="true" />
+                      {validCount} valid move(s)
+                    </span>
                     {swapCount > 0 && (
-                      <span className="badge badge-warning">{swapCount} swap(s)</span>
+                      <span className="badge badge-warning">
+                        <ArrowLeftRight size={11} aria-hidden="true" />
+                        {swapCount} swap(s)
+                      </span>
                     )}
-                    <span className="badge badge-danger">Red = blocked</span>
+                    <span className="badge badge-neutral">
+                      <Ban size={11} aria-hidden="true" />
+                      Hatched = blocked (hover for reason)
+                    </span>
                   </>
                 ) : null}
               </div>
@@ -819,7 +857,12 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
                       Blocked — {hoveredSlot.day_name}, {hoveredSlot.time_label}:
                     </strong>{" "}
                     {hoveredSlot.blocking_reasons
-                      .map((r) => `${r.rule_label || r.kind}: ${r.display_message || r.message}`)
+                      .map((r) =>
+                        formatReasonLine(
+                          r.rule_label || r.kind,
+                          r.display_message || r.message
+                        )
+                      )
                       .join(" · ")}
                   </>
                 )}

@@ -39,6 +39,12 @@
   --danger-soft: #feeceb;
   --danger-border: #f5b8b4;
 
+  /* Quiet blocked drop-zone pattern */
+  --blocked-bg: #f1f5f9;
+  --blocked-hatch: rgba(100, 116, 139, 0.14);
+  --blocked-border: #cbd5e1;
+  --blocked-text: #475569;
+
   /* Timetable session accents */
   --lec-bg: #f1f5fe;
   --lec-border: #2563eb;
@@ -86,6 +92,12 @@
   --danger: #f87171;
   --danger-soft: #34161a;
   --danger-border: #6d262e;
+
+  /* Quiet blocked drop-zone pattern */
+  --blocked-bg: #151e2c;
+  --blocked-hatch: rgba(148, 163, 184, 0.12);
+  --blocked-border: #334155;
+  --blocked-text: #94a3b8;
 
   --lec-bg: #152238;
   --lec-border: #60a5fa;
@@ -1598,7 +1610,15 @@ a:hover {
 }
 
 .cell-entry-draggable[data-dragging="true"] {
-  opacity: 0.35;
+  outline: 2px dashed var(--brand);
+  outline-offset: 2px;
+  background: var(--bg-subtle);
+}
+
+.cell-entry-draggable[data-dragging="true"] .cell-course,
+.cell-entry-draggable[data-dragging="true"] .cell-meta,
+.cell-entry-draggable[data-dragging="true"] .cell-room {
+  color: var(--text-secondary);
 }
 
 .cell-entry-header {
@@ -1679,13 +1699,54 @@ a:hover {
 }
 
 .bdu-drop-blocked {
-  background: var(--danger-soft) !important;
-  box-shadow: inset 0 0 0 1.5px var(--danger-border) !important;
+  position: relative;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--blocked-bg),
+    var(--blocked-bg) 7px,
+    var(--blocked-hatch) 7px,
+    var(--blocked-hatch) 14px
+  ) !important;
+  border-left-color: var(--blocked-border) !important;
+  box-shadow: inset 0 0 0 1px var(--blocked-border) !important;
   cursor: not-allowed;
 }
 
-.bdu-drop-blocked.bdu-drop-over {
-  box-shadow: inset 0 0 0 2.5px var(--danger) !important;
+.bdu-drop-blocked .cell-course,
+.bdu-drop-blocked .cell-room {
+  color: var(--text-secondary);
+}
+
+.bdu-drop-blocked .cell-meta,
+.bdu-drop-blocked .cell-tag,
+.bdu-drop-blocked .cell-unit-pill {
+  color: var(--blocked-text);
+  background: var(--bg-surface);
+  border-color: var(--blocked-border);
+}
+
+.bdu-drop-blocked.bdu-drop-over,
+.bdu-drop-blocked:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--danger) !important;
+}
+
+.drop-blocked-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--blocked-border);
+  color: var(--blocked-text);
+  margin-top: 2px;
+}
+
+.bdu-drop-blocked.bdu-drop-over .drop-blocked-mark {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .bdu-drop-current {
