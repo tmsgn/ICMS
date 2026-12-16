@@ -1,6 +1,6 @@
 # Timetable Module Progress
 
-Branch: `feat/timetable-dragdrop` (branched from `main` after `feat/web-timetable` was merged into `main` directly via terminal on 2026-12-16 by owner authorization; `feat/timetable-database` was merged into `main` directly via terminal on 2026-12-15 by owner authorization.)
+Branch: `main` (`feat/timetable-dragdrop` merged into `main` directly via terminal on 2026-12-16 by owner authorization; `feat/web-timetable` merged into `main` directly via terminal on 2026-12-16 by owner authorization; `feat/timetable-database` merged into `main` directly via terminal on 2026-12-15 by owner authorization.)
 Last updated: 2026-12-16
 
 ## Completed Tasks
@@ -137,4 +137,4 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Screenshots saved under `docs/screenshots/`: before polish (`10-drag-highlights.png`, `11-drag-hover-reason.png`, `12-lab-pair-move.png`, `13-swap-sessions.png`, `14-undo-redo-history.png`) and after polish (`15-drag-quiet-light.png`, `16-drag-quiet-dark.png`, `17-lab-pair-both-bands.png`, `18-move-picker-dark.png`).
 
 ## Exact Next Step
-Review and open the pull request for `feat/timetable-dragdrop` (`https://github.com/tmsgn/ICMS/pull/new/feat/timetable-dragdrop`). Do not merge until reviewed.
+Timetable module (backend engine, DB/migrations, Excel imports, officer/public APIs, exam scheduling, PDF/Excel exports, redesigned web dashboard, and live drag-and-drop scheduling with feasibility, swaps, quality deltas, and undo/redo) is merged and green on `main`. Ready for Dorm and Cafeteria module integration.
