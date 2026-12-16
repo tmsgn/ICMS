@@ -1110,6 +1110,115 @@
         }
       }
     },
+    "/timetable/versions/{version_id}/sessions/{placement_ref}/feasible-moves": {
+      "get": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Get Feasible Moves",
+        "description": "Compute all valid destination slots, ranked rooms, blocking reasons, and swap options.",
+        "operationId": "get_feasible_moves_timetable_versions__version_id__sessions__placement_ref__feasible_moves_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "placement_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Placement Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Feasible Moves Timetable Versions  Version Id  Sessions  Placement Ref  Feasible Moves Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/versions/{version_id}/history": {
+      "get": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Get Version History",
+        "description": "Return manual edit history and undo/redo state for one class version.",
+        "operationId": "get_version_history_timetable_versions__version_id__history_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Version History Timetable Versions  Version Id  History Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/timetable/versions/{version_id}/move": {
       "post": {
         "tags": [
@@ -1211,6 +1320,140 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Manual Swap Timetable Versions  Version Id  Swap Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/versions/{version_id}/undo": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Undo Manual Edit",
+        "description": "Undo the most recent manual move or swap on a draft class version.",
+        "operationId": "undo_manual_edit_timetable_versions__version_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UndoRedoRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Undo Manual Edit Timetable Versions  Version Id  Undo Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/versions/{version_id}/redo": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Redo Manual Edit",
+        "description": "Redo the next undone manual move or swap on a draft class version.",
+        "operationId": "redo_manual_edit_timetable_versions__version_id__redo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UndoRedoRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Redo Manual Edit Timetable Versions  Version Id  Redo Post"
                 }
               }
             }
@@ -2136,6 +2379,33 @@
           "room_code": {
             "type": "string",
             "title": "Room Code"
+          },
+          "move_pair": {
+            "type": "boolean",
+            "title": "Move Pair",
+            "default": true
+          },
+          "partner_start_block": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partner Start Block"
+          },
+          "expected_last_modified": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Last Modified"
           }
         },
         "type": "object",
@@ -2166,6 +2436,17 @@
             "type": "integer",
             "title": "Second Occurrence",
             "default": 0
+          },
+          "expected_last_modified": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Last Modified"
           }
         },
         "type": "object",
@@ -2174,6 +2455,23 @@
           "second_session_code"
         ],
         "title": "SwapRequest"
+      },
+      "UndoRedoRequest": {
+        "properties": {
+          "expected_last_modified": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Last Modified"
+          }
+        },
+        "type": "object",
+        "title": "UndoRedoRequest"
       },
       "ValidationError": {
         "properties": {

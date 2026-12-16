@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -10,7 +10,11 @@ import {
   Download,
   FileSpreadsheet,
   Globe,
+  History,
+  Lock,
   Move,
+  Redo2,
+  Undo2,
   UserCheck,
   Users,
 } from "lucide-react";
@@ -19,7 +23,11 @@ import {
   ApiError,
   ClassPlacement,
   ExamPlacement,
+  FeasibleMovesResponse,
   OfficerGridEntry,
+  SlotFeasibilityInfo,
+  SwapCandidateInfo,
+  ValidRoomOptionInfo,
   ViolationItem,
 } from "../api/client";
 import {
@@ -29,6 +37,7 @@ import {
   blockCodeForStartMinute,
   entryKey,
 } from "../components/BduGrid";
+import { MoveDestinationModal } from "../components/MoveDestinationModal";
 import { EmptyState, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
 
@@ -40,6 +49,16 @@ interface RejectedDetail {
   violation_kinds?: string[];
   rule_labels?: string[];
   violations?: ViolationItem[];
+}
+
+interface DropRoomContext {
+  session_code: string;
+  occurrence: number;
+  day: number;
+  start_block: string;
+  partner_start_block: string | null;
+  current_room: string;
+  valid_rooms: ValidRoomOptionInfo[];
 }
 
 const FALLBACK_RULE_LABELS: Record<string, string> = {
@@ -60,8 +79,8 @@ const FALLBACK_RULE_LABELS: Record<string, string> = {
   repeated_day: "Repeated on the same day",
   unknown_session: "Unknown course session",
   band: "Outside allowed teaching band",
-  pair: "Linked sessions on same day",
-  lab_mix: "Lab mixed with lecture in same half-day",
+  pair: "Lab pair must stay together",
+  lab_mix: "Only one lab allowed per half-day",
   invigilator_clash: "Invigilator double-booked",
   invigilator_availability: "Invigilator unavailable",
   section_daily_limit: "Section exceeds daily exam limit",
@@ -71,7 +90,10 @@ const FALLBACK_RULE_LABELS: Record<string, string> = {
 function getRuleLabel(kind: string, explicit?: string): string {
   if (explicit && explicit.trim()) return explicit;
   const norm = kind.trim().toLowerCase();
-  return FALLBACK_RULE_LABELS[norm] ?? norm.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+  return (
+    FALLBACK_RULE_LABELS[norm] ??
+    norm.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())
+  );
 }
 
 function formatPlacementFallbackLabel(p: ClassPlacement): string {
@@ -116,9 +138,23 @@ function extractRejectInfo(err: unknown): {
 }
 
 function humanizeToken(raw: string): string {
-  return raw
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+  return raw.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatOpLabel(op: string): string {
+  if (op === "move_pair") return "Lab Pair";
+  if (op === "swap") return "Swap";
+  return "Move";
+}
+
+function formatShortTime(iso: string | null): string {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
 }
 
 export function VersionViewerPage() {
@@ -140,6 +176,19 @@ export function VersionViewerPage() {
   const [moveRoom, setMoveRoom] = useState<string>("");
   const [swapSecondKey, setSwapSecondKey] = useState<string>("");
 
+  // Drag-and-drop + Toast + Accessible Picker modal state
+  const [dropNotice, setDropNotice] = useState<string | null>(null);
+  const [moveToast, setMoveToast] = useState<{
+    message: string;
+    canUndo: boolean;
+    roomContext?: DropRoomContext | null;
+  } | null>(null);
+
+  const [pickerEntry, setPickerEntry] = useState<OfficerGridEntry | null>(null);
+  const [pickerFeas, setPickerFeas] = useState<FeasibleMovesResponse | null>(null);
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [pickerError, setPickerError] = useState<string | null>(null);
+
   const [adjustSuccess, setAdjustSuccess] = useState<string | null>(null);
   const [adjustError, setAdjustError] = useState<{
     message: string;
@@ -160,6 +209,7 @@ export function VersionViewerPage() {
 
   const version = versionQuery.data;
   const isExam = version?.schedule_type === "exam";
+  const isPublished = version?.status === "published";
 
   useDocumentTitle(
     version
@@ -230,24 +280,6 @@ export function VersionViewerPage() {
     }
   }, [classPlacements, selectedPlacementKey, swapSecondKey]);
 
-  const handleSelectGridEntry = (entry: OfficerGridEntry) => {
-    setSelectedPlacementKey(entryKey(entry));
-    setMoveDay(entry.day);
-    setMoveStartBlock(entry.start_block || blockCodeForStartMinute(entry.start));
-    setMoveRoom(entry.room);
-    setAdjustError(null);
-    setAdjustSuccess(null);
-  };
-
-  const handleSelectPlacement = (p: ClassPlacement) => {
-    setSelectedPlacementKey(entryKey(p));
-    setMoveDay(p.day);
-    setMoveStartBlock(blockCodeForStartMinute(p.start));
-    setMoveRoom(p.room_code);
-    setAdjustError(null);
-    setAdjustSuccess(null);
-  };
-
   const selectedPlacement = useMemo(
     () => classPlacements.find((p) => entryKey(p) === selectedPlacementKey) ?? null,
     [classPlacements, selectedPlacementKey]
@@ -257,6 +289,63 @@ export function VersionViewerPage() {
     () => classPlacements.find((p) => entryKey(p) === swapSecondKey) ?? null,
     [classPlacements, swapSecondKey]
   );
+
+  // Feasibility query for the Manual Adjust room dropdown (draft class versions only)
+  const selectedRef = selectedPlacement
+    ? `${selectedPlacement.session_code}:${selectedPlacement.occurrence}`
+    : "";
+  const adjustFeasQuery = useQuery({
+    queryKey: [
+      "timetable",
+      "version",
+      numericId,
+      "feasible",
+      selectedRef,
+      version?.last_modified ?? "",
+    ],
+    queryFn: () => api.getFeasibleMoves(numericId, selectedRef),
+    enabled: Boolean(version && !isExam && !isPublished && selectedRef && adjustTab === "move"),
+    staleTime: 10_000,
+  });
+
+  const selectedAdjustSlot = useMemo(() => {
+    const slots = adjustFeasQuery.data?.slots ?? [];
+    return slots.find((s) => s.day === moveDay && s.start_block === moveStartBlock) ?? null;
+  }, [adjustFeasQuery.data, moveDay, moveStartBlock]);
+
+  const validRoomsForAdjustSlot = selectedAdjustSlot?.valid_rooms ?? [];
+
+  // Keep moveRoom aligned with valid rooms when officer changes day/period in Manual Adjust
+  useEffect(() => {
+    if (validRoomsForAdjustSlot.length > 0) {
+      if (!validRoomsForAdjustSlot.some((r) => r.room_code === moveRoom)) {
+        setMoveRoom(validRoomsForAdjustSlot[0].room_code);
+      }
+    }
+  }, [validRoomsForAdjustSlot, moveRoom]);
+
+  const refreshAllVersionData = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["timetable", "version", numericId] });
+    queryClient.invalidateQueries({ queryKey: ["timetable", "versions"] });
+  }, [queryClient, numericId]);
+
+  const handleSelectGridEntry = useCallback((entry: OfficerGridEntry) => {
+    setSelectedPlacementKey(entryKey(entry));
+    setMoveDay(entry.day);
+    setMoveStartBlock(entry.start_block || blockCodeForStartMinute(entry.start));
+    setMoveRoom(entry.room);
+    setAdjustError(null);
+    setAdjustSuccess(null);
+  }, []);
+
+  const handleSelectPlacement = useCallback((p: ClassPlacement) => {
+    setSelectedPlacementKey(entryKey(p));
+    setMoveDay(p.day);
+    setMoveStartBlock(blockCodeForStartMinute(p.start));
+    setMoveRoom(p.room_code);
+    setAdjustError(null);
+    setAdjustSuccess(null);
+  }, []);
 
   const adjustOptions = useMemo(() => {
     const gridCells = gridQuery.data?.cells ?? [];
@@ -297,61 +386,183 @@ export function VersionViewerPage() {
     swapSecondKey,
   ]);
 
-  const moveMutation = useMutation({
-    mutationFn: () => {
-      if (!selectedPlacement) throw new Error("Select a session first.");
-      return api.moveSession(numericId, {
-        session_code: selectedPlacement.session_code,
-        occurrence: selectedPlacement.occurrence,
-        day: moveDay,
-        start_block: moveStartBlock,
-        room_code: moveRoom.trim(),
-      });
-    },
-    onSuccess: (res) => {
+  const applyMoveMutation = useMutation({
+    mutationFn: (vars: {
+      session_code: string;
+      occurrence: number;
+      day: number;
+      start_block: string;
+      room_code: string;
+      partner_start_block?: string | null;
+      expected_last_modified?: string | null;
+      roomContext?: DropRoomContext | null;
+      fromForm?: boolean;
+    }) =>
+      api.moveSession(numericId, {
+        session_code: vars.session_code,
+        occurrence: vars.occurrence,
+        day: vars.day,
+        start_block: vars.start_block,
+        room_code: vars.room_code,
+        move_pair: true,
+        partner_start_block: vars.partner_start_block ?? null,
+        expected_last_modified: vars.expected_last_modified ?? version?.last_modified ?? null,
+      }),
+    onSuccess: (res, vars) => {
       setAdjustError(null);
-      const dName = BDU_DAYS.find((d) => d.num === moveDay)?.name ?? `Day ${moveDay}`;
-      const blk = BDU_TEACHING_BLOCKS.find((b) => b.code === moveStartBlock);
-      const timeStr = blk ? `${blk.ethiopianLabel} EC` : moveStartBlock;
-      const courseLabel = selectedPlacement?.course_name || "session";
-      setAdjustSuccess(
+      setDropNotice(null);
+      const dName = BDU_DAYS.find((d) => d.num === vars.day)?.name ?? `Day ${vars.day}`;
+      const blk = BDU_TEACHING_BLOCKS.find((b) => b.code === vars.start_block);
+      const timeStr = blk ? `${blk.ethiopianLabel} EC` : vars.start_block;
+      const msg =
         res.display_message ||
-          `Moved ${courseLabel} to ${dName}, ${timeStr} in ${moveRoom} (0 violations).`
-      );
-      queryClient.invalidateQueries({ queryKey: ["timetable", "version", numericId] });
-    },
-    onError: (err) => {
+        `Moved session to ${dName}, ${timeStr} in ${vars.room_code} (0 violations).`;
       setAdjustSuccess(null);
-      setAdjustError(extractRejectInfo(err));
+      setMoveToast({
+        message: msg,
+        canUndo: res.can_undo ?? true,
+        roomContext: vars.roomContext
+          ? { ...vars.roomContext, current_room: vars.room_code }
+          : null,
+      });
+      setPickerEntry(null);
+      refreshAllVersionData();
+    },
+    onError: (err, vars) => {
+      if (err instanceof ApiError && err.status === 409) {
+        refreshAllVersionData();
+      }
+      if (vars.fromForm) {
+        setAdjustSuccess(null);
+        setAdjustError(extractRejectInfo(err));
+      } else {
+        const info = extractRejectInfo(err);
+        const detailSuffix =
+          info.labels.length > 0 ? ` (${info.labels.join(", ")})` : "";
+        setDropNotice(`${info.message}${detailSuffix}`);
+        setPickerError(`${info.message}${detailSuffix}`);
+      }
     },
   });
 
-  const swapMutation = useMutation({
-    mutationFn: () => {
-      if (!selectedPlacement || !secondPlacement) {
-        throw new Error("Select two placements to swap.");
-      }
-      return api.swapSessions(numericId, {
-        first_session_code: selectedPlacement.session_code,
-        first_occurrence: selectedPlacement.occurrence,
-        second_session_code: secondPlacement.session_code,
-        second_occurrence: secondPlacement.occurrence,
-      });
-    },
-    onSuccess: (res) => {
+  const applySwapMutation = useMutation({
+    mutationFn: (vars: {
+      first_session_code: string;
+      first_occurrence: number;
+      second_session_code: string;
+      second_occurrence: number;
+      expected_last_modified?: string | null;
+      fromForm?: boolean;
+    }) =>
+      api.swapSessions(numericId, {
+        first_session_code: vars.first_session_code,
+        first_occurrence: vars.first_occurrence,
+        second_session_code: vars.second_session_code,
+        second_occurrence: vars.second_occurrence,
+        expected_last_modified: vars.expected_last_modified ?? version?.last_modified ?? null,
+      }),
+    onSuccess: (res, vars) => {
       setAdjustError(null);
-      const firstLabel = selectedPlacement?.course_name || "first session";
-      const secondLabel = secondPlacement?.course_name || "second session";
-      setAdjustSuccess(
-        res.display_message || `Swapped ${firstLabel} and ${secondLabel} (0 violations).`
-      );
-      queryClient.invalidateQueries({ queryKey: ["timetable", "version", numericId] });
-    },
-    onError: (err) => {
+      setDropNotice(null);
+      const msg = res.display_message || "Swapped sessions (0 violations).";
       setAdjustSuccess(null);
-      setAdjustError(extractRejectInfo(err));
+      setMoveToast({ message: msg, canUndo: res.can_undo ?? true, roomContext: null });
+      setPickerEntry(null);
+      refreshAllVersionData();
+    },
+    onError: (err, vars) => {
+      if (err instanceof ApiError && err.status === 409) {
+        refreshAllVersionData();
+      }
+      if (vars.fromForm) {
+        setAdjustSuccess(null);
+        setAdjustError(extractRejectInfo(err));
+      } else {
+        const info = extractRejectInfo(err);
+        setDropNotice(info.message);
+        setPickerError(info.message);
+      }
     },
   });
+
+  const undoMutation = useMutation({
+    mutationFn: () => api.undoVersionEdit(numericId, version?.last_modified ?? null),
+    onSuccess: (res) => {
+      setDropNotice(null);
+      setAdjustError(null);
+      setMoveToast({
+        message: res.display_message || "Undid last manual change.",
+        canUndo: res.can_undo ?? false,
+        roomContext: null,
+      });
+      refreshAllVersionData();
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        refreshAllVersionData();
+      }
+      setActionBanner({
+        kind: "error",
+        text: err instanceof ApiError ? err.message : "Could not undo change.",
+      });
+    },
+  });
+
+  const redoMutation = useMutation({
+    mutationFn: () => api.redoVersionEdit(numericId, version?.last_modified ?? null),
+    onSuccess: (res) => {
+      setDropNotice(null);
+      setAdjustError(null);
+      setMoveToast({
+        message: res.display_message || "Redid manual change.",
+        canUndo: res.can_undo ?? true,
+        roomContext: null,
+      });
+      refreshAllVersionData();
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        refreshAllVersionData();
+      }
+      setActionBanner({
+        kind: "error",
+        text: err instanceof ApiError ? err.message : "Could not redo change.",
+      });
+    },
+  });
+
+  // Keyboard shortcuts Ctrl+Z / Ctrl+Y for Undo / Redo when not editing form inputs
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isExam || isPublished) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "SELECT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+        if (version?.can_undo && !undoMutation.isPending) {
+          e.preventDefault();
+          undoMutation.mutate();
+        }
+      } else if (
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "z")
+      ) {
+        if (version?.can_redo && !redoMutation.isPending) {
+          e.preventDefault();
+          redoMutation.mutate();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isExam, isPublished, version?.can_undo, version?.can_redo, undoMutation, redoMutation]);
 
   const publishMutation = useMutation({
     mutationFn: () => api.publishVersion(numericId),
@@ -360,8 +571,8 @@ export function VersionViewerPage() {
         kind: "success",
         text: "Version published. It is now visible to students on the public timetable page.",
       });
-      queryClient.invalidateQueries({ queryKey: ["timetable", "version", numericId] });
-      queryClient.invalidateQueries({ queryKey: ["timetable", "versions"] });
+      setMoveToast(null);
+      refreshAllVersionData();
     },
     onError: (err) => {
       setActionBanner({
@@ -375,8 +586,7 @@ export function VersionViewerPage() {
     mutationFn: () => api.unpublishVersion(numericId),
     onSuccess: () => {
       setActionBanner({ kind: "success", text: "Version unpublished and returned to draft." });
-      queryClient.invalidateQueries({ queryKey: ["timetable", "version", numericId] });
-      queryClient.invalidateQueries({ queryKey: ["timetable", "versions"] });
+      refreshAllVersionData();
     },
     onError: (err) => {
       setActionBanner({
@@ -385,6 +595,79 @@ export function VersionViewerPage() {
       });
     },
   });
+
+  const handleFetchFeasible = useCallback(
+    (entry: OfficerGridEntry) =>
+      api.getFeasibleMoves(numericId, `${entry.session_code}:${entry.occurrence}`),
+    [numericId]
+  );
+
+  const handleDropMove = useCallback(
+    (
+      entry: OfficerGridEntry,
+      slot: SlotFeasibilityInfo,
+      roomCode: string,
+      feas: FeasibleMovesResponse
+    ) => {
+      applyMoveMutation.mutate({
+        session_code: entry.session_code,
+        occurrence: entry.occurrence,
+        day: slot.day,
+        start_block: slot.primary_start_block,
+        partner_start_block: slot.partner_start_block,
+        room_code: roomCode,
+        expected_last_modified: feas.last_modified,
+        roomContext:
+          slot.valid_rooms.length > 1
+            ? {
+                session_code: entry.session_code,
+                occurrence: entry.occurrence,
+                day: slot.day,
+                start_block: slot.primary_start_block,
+                partner_start_block: slot.partner_start_block,
+                current_room: roomCode,
+                valid_rooms: slot.valid_rooms,
+              }
+            : null,
+      });
+    },
+    [applyMoveMutation]
+  );
+
+  const handleDropSwap = useCallback(
+    (entry: OfficerGridEntry, candidate: SwapCandidateInfo, feas: FeasibleMovesResponse) => {
+      applySwapMutation.mutate({
+        first_session_code: entry.session_code,
+        first_occurrence: entry.occurrence,
+        second_session_code: candidate.session_code,
+        second_occurrence: candidate.occurrence,
+        expected_last_modified: feas.last_modified,
+      });
+    },
+    [applySwapMutation]
+  );
+
+  const handleOpenMovePicker = useCallback(
+    (entry: OfficerGridEntry) => {
+      setPickerEntry(entry);
+      setPickerFeas(null);
+      setPickerError(null);
+      setPickerLoading(true);
+      api
+        .getFeasibleMoves(numericId, `${entry.session_code}:${entry.occurrence}`)
+        .then((res) => {
+          setPickerFeas(res);
+          setPickerLoading(false);
+        })
+        .catch((err) => {
+          setPickerError(
+            err instanceof Error ? err.message : "Could not load valid destinations."
+          );
+          setPickerLoading(false);
+        });
+    },
+    [numericId]
+  );
 
   const handleExport = async (format: "pdf" | "excel") => {
     if (!version) return;
@@ -452,10 +735,22 @@ export function VersionViewerPage() {
 
   const examDays = Array.from(new Set(examPlacements.map((p) => p.day)));
   const examSlots = Array.from(new Set(examPlacements.map((p) => p.slot_code)));
-  const roomCodesForMove =
+  const allTermRoomOptions =
     rooms.length > 0
-      ? rooms.map((r) => r.code)
-      : Array.from(new Set(classPlacements.map((p) => p.room_code))).sort();
+      ? rooms.map((r) => ({
+          code: r.code,
+          label:
+            r.display_name && r.display_name !== r.code
+              ? `${r.code} — ${r.display_name}`
+              : r.code,
+        }))
+      : Array.from(new Set(classPlacements.map((p) => p.room_code)))
+          .sort()
+          .map((code) => ({ code, label: code }));
+
+  const validRoomCodeSet = new Set(validRoomsForAdjustSlot.map((r) => r.room_code));
+  const otherTermRooms = allTermRoomOptions.filter((r) => !validRoomCodeSet.has(r.code));
+  const editHistory = version.edit_history ?? [];
 
   return (
     <div>
@@ -488,14 +783,55 @@ export function VersionViewerPage() {
             <span className="mono">Seed: {version.seed ?? "—"}</span>
             <span className="mono">Penalty: {version.objective_value ?? "—"}</span>
             {version.manually_edited && (
-              <span className="badge badge-warning">Manually edited</span>
+              <span className="badge badge-warning" data-testid="manually-edited-badge">
+                Manually edited
+              </span>
             )}
           </div>
         </div>
 
-        {/* Publish & Export Actions */}
+        {/* Undo/Redo + Publish & Export Actions */}
         <div className="stack" style={{ alignItems: "flex-end", gap: 6 }}>
           <div className="row">
+            {!isExam && (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  data-testid="undo-btn"
+                  disabled={isPublished || !version.can_undo || undoMutation.isPending}
+                  title={
+                    isPublished
+                      ? "Unpublish this version to undo changes"
+                      : version.can_undo
+                        ? "Undo last manual change (Ctrl+Z)"
+                        : "Nothing to undo"
+                  }
+                  onClick={() => undoMutation.mutate()}
+                >
+                  <Undo2 size={14} />
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  data-testid="redo-btn"
+                  disabled={isPublished || !version.can_redo || redoMutation.isPending}
+                  title={
+                    isPublished
+                      ? "Unpublish this version to redo changes"
+                      : version.can_redo
+                        ? "Redo last undone change (Ctrl+Y)"
+                        : "Nothing to redo"
+                  }
+                  onClick={() => redoMutation.mutate()}
+                >
+                  <Redo2 size={14} />
+                  Redo
+                </button>
+              </>
+            )}
+
             {version.status === "published" ? (
               <button
                 type="button"
@@ -560,6 +896,85 @@ export function VersionViewerPage() {
         </div>
       )}
 
+      {/* Post-drop Toast with Room Switcher & Undo */}
+      {moveToast && (
+        <div className="move-toast" role="status" data-testid="move-toast">
+          <div className="row" style={{ gap: 8 }}>
+            <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+            <span>{moveToast.message}</span>
+          </div>
+          <div className="move-toast-actions">
+            {moveToast.roomContext && moveToast.roomContext.valid_rooms.length > 1 && !isPublished && (
+              <label className="row" style={{ gap: 6, fontSize: "0.78rem", fontWeight: 600 }}>
+                <span>Room:</span>
+                <select
+                  aria-label="Switch room for moved session"
+                  className="select"
+                  style={{ padding: "4px 8px", fontSize: "0.78rem" }}
+                  value={moveToast.roomContext.current_room}
+                  disabled={applyMoveMutation.isPending}
+                  onChange={(e) => {
+                    const ctx = moveToast.roomContext;
+                    if (!ctx) return;
+                    applyMoveMutation.mutate({
+                      session_code: ctx.session_code,
+                      occurrence: ctx.occurrence,
+                      day: ctx.day,
+                      start_block: ctx.start_block,
+                      partner_start_block: ctx.partner_start_block,
+                      room_code: e.target.value,
+                      expected_last_modified: version.last_modified ?? null,
+                      roomContext: ctx,
+                    });
+                  }}
+                >
+                  {moveToast.roomContext.valid_rooms.map((vr) => (
+                    <option key={vr.room_code} value={vr.room_code}>
+                      {vr.room_display}
+                      {vr.is_home_room ? " (Home)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {moveToast.canUndo && !isPublished && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="toast-undo-btn"
+                disabled={undoMutation.isPending}
+                onClick={() => undoMutation.mutate()}
+              >
+                <Undo2 size={13} />
+                Undo
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setMoveToast(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Cancelled / Blocked Drop Notice */}
+      {dropNotice && (
+        <div className="alert alert-warning" role="status" data-testid="drop-cancelled-notice">
+          <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div className="alert-body">{dropNotice}</div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setDropNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Validation Report */}
       <section className="card" aria-labelledby="violations-heading" data-testid="violation-panel">
         <div className="card-header">
@@ -613,8 +1028,9 @@ export function VersionViewerPage() {
                   Timetable Grid (BDU 10-Period Layout)
                 </h2>
                 <p className="card-desc">
-                  Inspect schedules by section, instructor, or room. Click any session cell to load
-                  it into Manual Adjust below.
+                  Drag any session to see server-verified destinations (green), valid swaps (amber),
+                  and blocked slots (red), or click <strong>Move to...</strong> for a keyboard
+                  picker.
                 </p>
               </div>
               <div className="tabs" role="tablist" aria-label="Grid View Mode">
@@ -650,6 +1066,16 @@ export function VersionViewerPage() {
                 </button>
               </div>
             </div>
+
+            {isPublished && (
+              <div className="alert alert-info" role="status" data-testid="published-lock-banner">
+                <Lock size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div className="alert-body">
+                  <strong>Published timetable is locked.</strong> Click <strong>Unpublish</strong>{" "}
+                  above before dragging, moving, or swapping sessions.
+                </div>
+              </div>
+            )}
 
             {resourcesQuery.isLoading ? (
               <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading schedule resources...</p>
@@ -757,9 +1183,65 @@ export function VersionViewerPage() {
                       grid={gridQuery.data}
                       selectedKey={selectedPlacementKey}
                       onSelectEntry={handleSelectGridEntry}
+                      locked={isPublished}
+                      onFetchFeasibleMoves={handleFetchFeasible}
+                      onDropMove={handleDropMove}
+                      onDropSwap={handleDropSwap}
+                      onDropCancelled={(msg) => setDropNotice(msg)}
+                      onOpenMovePicker={handleOpenMovePicker}
                     />
                   ))}
               </div>
+            )}
+          </section>
+
+          {/* Manual Edit History Panel */}
+          <section className="card" aria-labelledby="history-heading" data-testid="edit-history-panel">
+            <div className="card-header">
+              <div>
+                <h2 id="history-heading" className="card-title">
+                  <History size={16} style={{ verticalAlign: "middle", marginRight: 6 }} />
+                  Manual Edit History
+                </h2>
+                <p className="card-desc">
+                  Server-persisted moves and swaps on this version. Every change, undo, and redo is
+                  audited.
+                </p>
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <span className="badge badge-neutral">
+                  {editHistory.filter((e) => e.active).length} active edit(s)
+                </span>
+              </div>
+            </div>
+
+            {editHistory.length === 0 ? (
+              <p style={{ color: "var(--text-muted)", margin: 0, fontSize: "0.84rem" }}>
+                No manual edits yet. Drag a session in the grid or use Move to... to start editing.
+              </p>
+            ) : (
+              <ul className="history-list">
+                {editHistory.map((item) => (
+                  <li
+                    key={item.seq}
+                    className={`history-item ${item.active ? "" : "history-item-undone"}`}
+                  >
+                    <div className="row" style={{ gap: 8 }}>
+                      <span className="mono" style={{ fontWeight: 700 }}>
+                        #{item.seq}
+                      </span>
+                      <span className={`badge ${item.active ? "badge-primary" : "badge-neutral"}`}>
+                        {formatOpLabel(item.op)}
+                      </span>
+                      <span>{item.summary}</span>
+                    </div>
+                    <div className="row" style={{ gap: 8, fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                      {!item.active && <span className="badge badge-neutral">Undone</span>}
+                      <span>{formatShortTime(item.timestamp)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             )}
           </section>
 
@@ -863,7 +1345,10 @@ export function VersionViewerPage() {
             ) : (
               <div className="stack">
                 {classPlacements.length > 25 && (
-                  <label className="row" style={{ gap: 6, fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                  <label
+                    className="row"
+                    style={{ gap: 6, fontSize: "0.8rem", color: "var(--text-muted)" }}
+                  >
                     <input
                       type="checkbox"
                       checked={showAllPlacements}
@@ -873,95 +1358,184 @@ export function VersionViewerPage() {
                     sessions from the current grid view)
                   </label>
                 )}
+
                 {adjustTab === "move" ? (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      moveMutation.mutate();
-                    }}
-                    className="form-grid"
-                  >
-                    <div className="field">
-                      <label htmlFor="move-session">Session Placement</label>
-                      <select
-                        id="move-session"
-                        className="select"
-                        value={selectedPlacementKey}
-                        onChange={(e) => {
-                          const found = classPlacements.find((p) => entryKey(p) === e.target.value);
-                          if (found) handleSelectPlacement(found);
-                        }}
-                      >
-                        {adjustOptions.map((opt) => (
-                          <option key={opt.key} value={opt.key}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  <>
+                    {adjustFeasQuery.data?.unit_description && (
+                      <div className="alert alert-info" style={{ marginBottom: 0 }}>
+                        <AlertCircle size={15} />
+                        <div className="alert-body">{adjustFeasQuery.data.unit_description}</div>
+                      </div>
+                    )}
 
-                    <div className="field">
-                      <label htmlFor="move-day">Target Day</label>
-                      <select
-                        id="move-day"
-                        className="select"
-                        value={moveDay}
-                        onChange={(e) => setMoveDay(Number(e.target.value))}
-                      >
-                        {BDU_DAYS.map((d) => (
-                          <option key={d.num} value={d.num}>
-                            {d.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    {selectedAdjustSlot &&
+                      !selectedAdjustSlot.valid &&
+                      !selectedAdjustSlot.is_current &&
+                      selectedAdjustSlot.blocking_reasons.length > 0 && (
+                        <div
+                          className="alert alert-warning"
+                          style={{ marginBottom: 0 }}
+                          data-testid="adjust-slot-warning"
+                        >
+                          <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                          <div className="alert-body">
+                            <strong>Selected slot has no valid room:</strong>{" "}
+                            {selectedAdjustSlot.blocking_reasons
+                              .map((r) => `${r.rule_label || r.kind}: ${r.display_message || r.message}`)
+                              .join(" · ")}
+                          </div>
+                        </div>
+                      )}
 
-                    <div className="field">
-                      <label htmlFor="move-period">Target Start Period</label>
-                      <select
-                        id="move-period"
-                        className="select"
-                        value={moveStartBlock}
-                        onChange={(e) => setMoveStartBlock(e.target.value)}
-                      >
-                        {BDU_TEACHING_BLOCKS.map((b) => (
-                          <option key={b.code} value={b.code}>
-                            {b.code} ({b.ethiopianLabel})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="move-room">Target Room</label>
-                      <input
-                        id="move-room"
-                        className="input mono"
-                        list="available-rooms-list"
-                        value={moveRoom}
-                        onChange={(e) => setMoveRoom(e.target.value)}
-                        required
-                      />
-                      <datalist id="available-rooms-list">
-                        {roomCodesForMove.map((r) => (
-                          <option key={r} value={r} />
-                        ))}
-                      </datalist>
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="btn btn-primary"
-                      disabled={!selectedPlacement || moveMutation.isPending}
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!selectedPlacement) return;
+                        applyMoveMutation.mutate({
+                          session_code: selectedPlacement.session_code,
+                          occurrence: selectedPlacement.occurrence,
+                          day: moveDay,
+                          start_block: selectedAdjustSlot?.primary_start_block || moveStartBlock,
+                          partner_start_block: selectedAdjustSlot?.partner_start_block ?? null,
+                          room_code: moveRoom,
+                          expected_last_modified:
+                            adjustFeasQuery.data?.last_modified ?? version.last_modified ?? null,
+                          fromForm: true,
+                        });
+                      }}
+                      className="form-grid"
                     >
-                      {moveMutation.isPending ? "Validating Move..." : "Apply Move"}
-                    </button>
-                  </form>
+                      <div className="field">
+                        <label htmlFor="move-session">Session Placement</label>
+                        <select
+                          id="move-session"
+                          className="select"
+                          value={selectedPlacementKey}
+                          disabled={isPublished}
+                          onChange={(e) => {
+                            const found = classPlacements.find(
+                              (p) => entryKey(p) === e.target.value
+                            );
+                            if (found) handleSelectPlacement(found);
+                          }}
+                        >
+                          {adjustOptions.map((opt) => (
+                            <option key={opt.key} value={opt.key}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="move-day">Target Day</label>
+                        <select
+                          id="move-day"
+                          className="select"
+                          value={moveDay}
+                          disabled={isPublished}
+                          onChange={(e) => setMoveDay(Number(e.target.value))}
+                        >
+                          {BDU_DAYS.map((d) => (
+                            <option key={d.num} value={d.num}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="move-period">Target Start Period</label>
+                        <select
+                          id="move-period"
+                          className="select"
+                          value={moveStartBlock}
+                          disabled={isPublished}
+                          onChange={(e) => setMoveStartBlock(e.target.value)}
+                        >
+                          {BDU_TEACHING_BLOCKS.map((b) => (
+                            <option key={b.code} value={b.code}>
+                              {b.code} ({b.ethiopianLabel})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="move-room">
+                          Target Room{" "}
+                          {validRoomsForAdjustSlot.length > 0 && (
+                            <span style={{ color: "var(--success)", fontWeight: 500 }}>
+                              ({validRoomsForAdjustSlot.length} valid)
+                            </span>
+                          )}
+                        </label>
+                        <select
+                          id="move-room"
+                          className="select"
+                          value={moveRoom}
+                          disabled={isPublished}
+                          onChange={(e) => setMoveRoom(e.target.value)}
+                          required
+                        >
+                          {validRoomsForAdjustSlot.length > 0 && (
+                            <optgroup label="Valid rooms for this slot">
+                              {validRoomsForAdjustSlot.map((vr) => (
+                                <option key={vr.room_code} value={vr.room_code}>
+                                  {vr.room_display}
+                                  {vr.is_home_room ? " (Home)" : ""}
+                                  {vr.quality_delta.summary[0]
+                                    ? ` — ${vr.quality_delta.summary[0]}`
+                                    : ""}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {otherTermRooms.length > 0 && (
+                            <optgroup
+                              label={
+                                validRoomsForAdjustSlot.length > 0
+                                  ? "Other term rooms (blocked at this slot)"
+                                  : "Term rooms"
+                              }
+                            >
+                              {otherTermRooms.map((r) => (
+                                <option key={r.code} value={r.code}>
+                                  {r.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={
+                          isPublished ||
+                          !selectedPlacement ||
+                          !moveRoom ||
+                          applyMoveMutation.isPending
+                        }
+                      >
+                        {applyMoveMutation.isPending ? "Validating Move..." : "Apply Move"}
+                      </button>
+                    </form>
+                  </>
                 ) : (
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      swapMutation.mutate();
+                      if (!selectedPlacement || !secondPlacement) return;
+                      applySwapMutation.mutate({
+                        first_session_code: selectedPlacement.session_code,
+                        first_occurrence: selectedPlacement.occurrence,
+                        second_session_code: secondPlacement.session_code,
+                        second_occurrence: secondPlacement.occurrence,
+                        expected_last_modified: version.last_modified ?? null,
+                        fromForm: true,
+                      });
                     }}
                     className="form-grid"
                   >
@@ -971,6 +1545,7 @@ export function VersionViewerPage() {
                         id="swap-first"
                         className="select"
                         value={selectedPlacementKey}
+                        disabled={isPublished}
                         onChange={(e) => setSelectedPlacementKey(e.target.value)}
                       >
                         {adjustOptions.map((opt) => (
@@ -987,6 +1562,7 @@ export function VersionViewerPage() {
                         id="swap-second"
                         className="select"
                         value={swapSecondKey}
+                        disabled={isPublished}
                         onChange={(e) => setSwapSecondKey(e.target.value)}
                       >
                         {adjustOptions.map((opt) => (
@@ -1001,13 +1577,14 @@ export function VersionViewerPage() {
                       type="submit"
                       className="btn btn-primary"
                       disabled={
+                        isPublished ||
                         !selectedPlacement ||
                         !secondPlacement ||
                         selectedPlacementKey === swapSecondKey ||
-                        swapMutation.isPending
+                        applySwapMutation.isPending
                       }
                     >
-                      {swapMutation.isPending ? "Validating Swap..." : "Swap Placements"}
+                      {applySwapMutation.isPending ? "Validating Swap..." : "Swap Placements"}
                     </button>
                   </form>
                 )}
@@ -1066,6 +1643,26 @@ export function VersionViewerPage() {
             </div>
           )}
         </section>
+      )}
+
+      {/* Accessible Keyboard "Move to..." Picker Modal */}
+      {pickerEntry && (
+        <MoveDestinationModal
+          entry={pickerEntry}
+          feasibility={pickerFeas}
+          loading={pickerLoading}
+          error={pickerError}
+          busy={applyMoveMutation.isPending || applySwapMutation.isPending}
+          onClose={() => setPickerEntry(null)}
+          onConfirmMove={(slot, roomCode) => {
+            if (!pickerFeas) return;
+            handleDropMove(pickerEntry, slot, roomCode, pickerFeas);
+          }}
+          onConfirmSwap={(candidate) => {
+            if (!pickerFeas) return;
+            handleDropSwap(pickerEntry, candidate, pickerFeas);
+          }}
+        />
       )}
     </div>
   );
