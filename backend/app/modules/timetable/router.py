@@ -79,15 +79,23 @@ from .models import (
     TTViolation,
 )
 from .repository import (
+    bump_version_revision,
+    get_next_redo_row,
+    get_next_undo_row,
     load_exam_version_placements,
     load_term_exam_data,
     load_term_import_data,
     load_version_placements,
+    mark_edit_redone,
+    mark_edit_undone,
     publish_version,
+    record_manual_edit_row,
     replace_version_placements,
     save_exam_version,
     save_solver_version,
+    serialize_version_history,
     unpublish_version,
+    version_last_modified_token,
 )
 from .template import template_bytes
 
@@ -274,55 +282,6 @@ def _summary_metrics(metrics_json: dict[str, Any] | None) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ optimistic concurrency & edit history
 
-MAX_EDIT_HISTORY = 100
-
-
-def _history_meta(version: TTVersion) -> dict[str, Any]:
-    raw = (version.settings_json or {}).get("_manual_history")
-    if isinstance(raw, dict):
-        entries = list(raw.get("entries") or [])
-        revision = int(raw.get("revision") or 0)
-        cursor = int(raw.get("cursor") if raw.get("cursor") is not None else len(entries))
-        cursor = max(0, min(cursor, len(entries)))
-        trimmed_count = int(raw.get("trimmed_count") or 0)
-        default_next_seq = (
-            max((int(e.get("seq", 0)) for e in entries), default=0) + 1
-            if entries
-            else trimmed_count + 1
-        )
-        next_seq = int(raw.get("next_seq") or default_next_seq)
-        return {
-            "revision": revision,
-            "cursor": cursor,
-            "entries": entries,
-            "trimmed_count": trimmed_count,
-            "next_seq": next_seq,
-        }
-    return {"revision": 0, "cursor": 0, "entries": [], "trimmed_count": 0, "next_seq": 1}
-
-
-def _write_history_meta(version: TTVersion, meta: dict[str, Any]) -> None:
-    updated = dict(version.settings_json or {})
-    updated["_manual_history"] = {
-        "revision": int(meta["revision"]),
-        "cursor": int(meta["cursor"]),
-        "entries": list(meta["entries"]),
-        "trimmed_count": int(meta.get("trimmed_count", 0)),
-        "next_seq": int(meta.get("next_seq", 1)),
-    }
-    version.settings_json = updated
-
-
-def _last_modified_token(version: TTVersion) -> str:
-    return f"rev-{_history_meta(version)['revision']}"
-
-
-def _bump_revision(version: TTVersion) -> str:
-    meta = _history_meta(version)
-    meta["revision"] += 1
-    _write_history_meta(version, meta)
-    return f"rev-{meta['revision']}"
-
 
 def _ensure_editable_and_current(
     version: TTVersion, expected_last_modified: str | None
@@ -332,7 +291,7 @@ def _ensure_editable_and_current(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot edit a published timetable. Unpublish this version first.",
         )
-    current_token = _last_modified_token(version)
+    current_token = version_last_modified_token(version)
     if expected_last_modified is not None and expected_last_modified != current_token:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -384,68 +343,6 @@ def _apply_placement_delta(
     if len(matched) != len(by_ref):
         raise ValueError("One or more placements in edit history no longer exist.")
     return tuple(applied)
-
-
-def _record_manual_edit(
-    version: TTVersion,
-    *,
-    op: str,
-    summary: str,
-    actor_id: int,
-    before: list[Placement],
-    after: list[Placement],
-) -> dict[str, Any]:
-    meta = _history_meta(version)
-    entries = list(meta["entries"][: meta["cursor"]])
-    seq = int(meta["next_seq"])
-    meta["next_seq"] = seq + 1
-    entries.append(
-        {
-            "seq": seq,
-            "op": op,
-            "summary": summary,
-            "actor_id": actor_id,
-            "timestamp": _utcnow().isoformat(),
-            "before": [_placement_to_dict(p) for p in before],
-            "after": [_placement_to_dict(p) for p in after],
-        }
-    )
-    if len(entries) > MAX_EDIT_HISTORY:
-        overflow = len(entries) - MAX_EDIT_HISTORY
-        entries = entries[overflow:]
-        meta["trimmed_count"] = int(meta.get("trimmed_count", 0)) + overflow
-    meta["entries"] = entries
-    meta["cursor"] = len(entries)
-    meta["revision"] += 1
-    _write_history_meta(version, meta)
-    return meta
-
-
-def _serialize_history(version: TTVersion) -> dict[str, Any]:
-    meta = _history_meta(version)
-    entries = meta["entries"]
-    cursor = meta["cursor"]
-    trimmed_count = int(meta.get("trimmed_count", 0))
-    return {
-        "last_modified": f"rev-{meta['revision']}",
-        "can_undo": cursor > 0,
-        "can_redo": cursor < len(entries),
-        "cursor": cursor,
-        "history_limit": MAX_EDIT_HISTORY,
-        "history_trimmed": trimmed_count > 0,
-        "trimmed_count": trimmed_count,
-        "edit_history": [
-            {
-                "seq": int(item.get("seq", idx + 1)),
-                "op": str(item.get("op", "")),
-                "summary": str(item.get("summary", "")),
-                "actor_id": item.get("actor_id"),
-                "timestamp": item.get("timestamp"),
-                "active": idx < cursor,
-            }
-            for idx, item in enumerate(entries)
-        ],
-    }
 
 
 def _parse_placement_ref(placement_ref: str) -> tuple[str, int]:
@@ -1015,7 +912,7 @@ def get_version(
             enrich_class_placement(p, data)
             for p in load_version_placements(db, version.id)
         ]
-    hist = _serialize_history(version)
+    hist = serialize_version_history(db, version)
     return {
         "id": version.id,
         "term_id": version.term_id,
@@ -1254,7 +1151,7 @@ def get_version_grid(
 
     flat_cells.sort(key=lambda c: (c["day"], c["start"], c["session_code"], c["occurrence"]))
 
-    hist = _serialize_history(version)
+    hist = serialize_version_history(db, version)
     return {
         "version_id": version.id,
         "term_id": version.term_id,
@@ -1317,7 +1214,7 @@ def get_feasible_moves(
     elif is_combined:
         unit_description = f"Combined session ({len(primary_sess.section_codes)} sections move together)"
 
-    last_modified = _last_modified_token(version)
+    last_modified = version_last_modified_token(version)
     if version.status == "published":
         return {
             "version_id": version.id,
@@ -1445,7 +1342,7 @@ def get_version_history(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
-    return {"version_id": version.id, **_serialize_history(version)}
+    return {"version_id": version.id, **serialize_version_history(db, version)}
 
 
 @router.post("/versions/{version_id}/move")
@@ -1590,16 +1487,17 @@ def manual_move(
         metrics=metrics,
     )
     if before_items:
-        _record_manual_edit(
+        record_manual_edit_row(
+            db,
             version,
             op="move_pair" if moved_pair else "move",
             summary=display_msg,
             actor_id=user.id,
-            before=before_items,
-            after=after_items,
+            before_dicts=[_placement_to_dict(p) for p in before_items],
+            after_dicts=[_placement_to_dict(p) for p in after_items],
         )
     else:
-        _bump_revision(version)
+        bump_version_revision(version)
 
     log_audit(
         db,
@@ -1619,7 +1517,7 @@ def manual_move(
         },
     )
     db.commit()
-    hist = _serialize_history(version)
+    hist = serialize_version_history(db, version)
     return {
         "ok": True,
         "version_id": version.id,
@@ -1699,16 +1597,17 @@ def manual_swap(
         metrics=metrics,
     )
     if before_items:
-        _record_manual_edit(
+        record_manual_edit_row(
+            db,
             version,
             op="swap",
             summary=display_msg,
             actor_id=user.id,
-            before=before_items,
-            after=after_items,
+            before_dicts=[_placement_to_dict(p) for p in before_items],
+            after_dicts=[_placement_to_dict(p) for p in after_items],
         )
     else:
-        _bump_revision(version)
+        bump_version_revision(version)
 
     log_audit(
         db,
@@ -1724,7 +1623,7 @@ def manual_swap(
         },
     )
     db.commit()
-    hist = _serialize_history(version)
+    hist = serialize_version_history(db, version)
     return {
         "ok": True,
         "version_id": version.id,
@@ -1755,15 +1654,14 @@ def undo_manual_edit(
     req = payload or UndoRedoRequest()
     _ensure_editable_and_current(version, req.expected_last_modified)
 
-    meta = _history_meta(version)
-    if meta["cursor"] <= 0:
+    entry = get_next_undo_row(db, version.id)
+    if entry is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Nothing to undo.")
 
-    entry = meta["entries"][meta["cursor"] - 1]
     data = load_term_import_data(db, version.term_id)
     current = load_version_placements(db, version.id)
     try:
-        reverted = _apply_placement_delta(current, entry["before"])
+        reverted = _apply_placement_delta(current, entry.before_json)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
@@ -1780,9 +1678,7 @@ def undo_manual_edit(
             },
         )
 
-    meta["cursor"] -= 1
-    meta["revision"] += 1
-    _write_history_meta(version, meta)
+    still_edited = mark_edit_undone(db, version, entry)
 
     metrics = version_metrics(data, reverted)
     replace_version_placements(
@@ -1790,7 +1686,7 @@ def undo_manual_edit(
         version,
         reverted,
         report,
-        manually_edited=(meta["cursor"] > 0 or int(meta.get("trimmed_count", 0)) > 0),
+        manually_edited=still_edited,
         metrics=metrics,
     )
     log_audit(
@@ -1799,14 +1695,14 @@ def undo_manual_edit(
         action="timetable_undo",
         entity_type="timetable_version",
         entity_id=version.id,
-        details={"reverted_seq": entry.get("seq"), "summary": entry.get("summary")},
+        details={"reverted_seq": entry.seq, "summary": entry.summary},
     )
     db.commit()
-    hist = _serialize_history(version)
+    hist = serialize_version_history(db, version)
     return {
         "ok": True,
         "version_id": version.id,
-        "display_message": f"Undid: {entry.get('summary', 'manual edit')}",
+        "display_message": f"Undid: {entry.summary or 'manual edit'}",
         "last_modified": hist["last_modified"],
         "can_undo": hist["can_undo"],
         "can_redo": hist["can_redo"],
@@ -1831,15 +1727,14 @@ def redo_manual_edit(
     req = payload or UndoRedoRequest()
     _ensure_editable_and_current(version, req.expected_last_modified)
 
-    meta = _history_meta(version)
-    if meta["cursor"] >= len(meta["entries"]):
+    entry = get_next_redo_row(db, version.id)
+    if entry is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Nothing to redo.")
 
-    entry = meta["entries"][meta["cursor"]]
     data = load_term_import_data(db, version.term_id)
     current = load_version_placements(db, version.id)
     try:
-        reapplied = _apply_placement_delta(current, entry["after"])
+        reapplied = _apply_placement_delta(current, entry.after_json)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
@@ -1856,9 +1751,7 @@ def redo_manual_edit(
             },
         )
 
-    meta["cursor"] += 1
-    meta["revision"] += 1
-    _write_history_meta(version, meta)
+    mark_edit_redone(db, version, entry)
 
     metrics = version_metrics(data, reapplied)
     replace_version_placements(
@@ -1875,14 +1768,14 @@ def redo_manual_edit(
         action="timetable_redo",
         entity_type="timetable_version",
         entity_id=version.id,
-        details={"reapplied_seq": entry.get("seq"), "summary": entry.get("summary")},
+        details={"reapplied_seq": entry.seq, "summary": entry.summary},
     )
     db.commit()
-    hist = _serialize_history(version)
+    hist = serialize_version_history(db, version)
     return {
         "ok": True,
         "version_id": version.id,
-        "display_message": f"Redid: {entry.get('summary', 'manual edit')}",
+        "display_message": f"Redid: {entry.summary or 'manual edit'}",
         "last_modified": hist["last_modified"],
         "can_undo": hist["can_undo"],
         "can_redo": hist["can_redo"],
@@ -1906,7 +1799,7 @@ def publish_version_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
-    _bump_revision(version)
+    bump_version_revision(version)
     log_audit(
         db,
         actor_id=user.id,
@@ -1920,7 +1813,7 @@ def publish_version_endpoint(
         "id": version.id,
         "status": version.status,
         "version_number": version.version_number,
-        "last_modified": _last_modified_token(version),
+        "last_modified": version_last_modified_token(version),
     }
 
 
@@ -1935,7 +1828,7 @@ def unpublish_version_endpoint(
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
-    _bump_revision(version)
+    bump_version_revision(version)
     log_audit(
         db,
         actor_id=user.id,
@@ -1949,7 +1842,7 @@ def unpublish_version_endpoint(
         "id": version.id,
         "status": version.status,
         "version_number": version.version_number,
-        "last_modified": _last_modified_token(version),
+        "last_modified": version_last_modified_token(version),
     }
 
 

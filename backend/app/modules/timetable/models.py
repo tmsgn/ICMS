@@ -373,6 +373,11 @@ class TTVersion(Base):
     violations: Mapped[list[TTViolation]] = relationship(
         back_populates="version", cascade="all, delete-orphan"
     )
+    manual_edits: Mapped[list[TTManualEdit]] = relationship(
+        back_populates="version",
+        cascade="all, delete-orphan",
+        order_by="TTManualEdit.seq",
+    )
 
 
 class TTGenerationJob(Base):
@@ -443,6 +448,36 @@ class TTViolation(Base):
     )
 
     version: Mapped[TTVersion] = relationship(back_populates="violations")
+
+
+class TTManualEdit(Base):
+    """Normalized undo/redo manual edit log for a timetable version (capped at 100 entries)."""
+
+    __tablename__ = "tt_manual_edits"
+    __table_args__ = (
+        UniqueConstraint("version_id", "seq", name="uq_tt_manual_edits_version_seq"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    version_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("tt_versions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    op: Mapped[str] = mapped_column(String(24), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    before_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONBVariant, nullable=False, default=list
+    )
+    after_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONBVariant, nullable=False, default=list
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )
+
+    version: Mapped[TTVersion] = relationship(back_populates="manual_edits")
 
 
 # ------------------------------------------------------------------ exam schedule entities

@@ -42,6 +42,7 @@ from .models import (
     TTExamPlacement,
     TTExamSlot,
     TTGenerationJob,
+    TTManualEdit,
     TTOffering,
     TTPlacedSession,
     TTRoom,
@@ -630,3 +631,172 @@ def mark_running_jobs_failed(db: Session) -> int:
     if running:
         db.flush()
     return len(running)
+
+
+# ------------------------------------------------------------------ normalized manual edit history
+
+MAX_EDIT_HISTORY = 100
+
+
+def _manual_meta(version: TTVersion) -> dict[str, int]:
+    raw = (version.settings_json or {}).get("_manual_meta")
+    if isinstance(raw, dict):
+        return {
+            "revision": int(raw.get("revision") or 0),
+            "trimmed_count": int(raw.get("trimmed_count") or 0),
+            "next_seq": int(raw.get("next_seq") or 1),
+        }
+    return {"revision": 0, "trimmed_count": 0, "next_seq": 1}
+
+
+def _write_manual_meta(version: TTVersion, meta: dict[str, int]) -> None:
+    updated = dict(version.settings_json or {})
+    updated.pop("_manual_history", None)  # ensure legacy inline list is never written
+    updated["_manual_meta"] = {
+        "revision": int(meta["revision"]),
+        "trimmed_count": int(meta["trimmed_count"]),
+        "next_seq": int(meta["next_seq"]),
+    }
+    version.settings_json = updated
+
+
+def version_last_modified_token(version: TTVersion) -> str:
+    return f"rev-{_manual_meta(version)['revision']}"
+
+
+def bump_version_revision(version: TTVersion) -> str:
+    meta = _manual_meta(version)
+    meta["revision"] += 1
+    _write_manual_meta(version, meta)
+    return f"rev-{meta['revision']}"
+
+
+def list_manual_edits(db: Session, version_id: int) -> list[TTManualEdit]:
+    return list(
+        db.scalars(
+            select(TTManualEdit)
+            .where(TTManualEdit.version_id == version_id)
+            .order_by(TTManualEdit.seq)
+        )
+    )
+
+
+def record_manual_edit_row(
+    db: Session,
+    version: TTVersion,
+    *,
+    op: str,
+    summary: str,
+    actor_id: int | None,
+    before_dicts: list[dict[str, Any]],
+    after_dicts: list[dict[str, Any]],
+    max_entries: int = MAX_EDIT_HISTORY,
+) -> TTManualEdit:
+    """Persist one manual edit in ``tt_manual_edits``, truncating redo tail and capping at ``max_entries``."""
+    # Clear any undone redo-tail entries before appending a new branch of edits
+    db.execute(
+        delete(TTManualEdit).where(
+            TTManualEdit.version_id == version.id,
+            TTManualEdit.is_active.is_(False),
+        )
+    )
+    db.flush()
+
+    meta = _manual_meta(version)
+    seq = meta["next_seq"]
+    meta["next_seq"] = seq + 1
+
+    row = TTManualEdit(
+        version_id=version.id,
+        seq=seq,
+        op=op,
+        summary=summary,
+        actor_id=actor_id,
+        before_json=list(before_dicts),
+        after_json=list(after_dicts),
+        is_active=True,
+        created_at=_utcnow(),
+    )
+    db.add(row)
+    db.flush()
+
+    # Enforce 100-entry cap by dropping oldest rows
+    rows = list_manual_edits(db, version.id)
+    if len(rows) > max_entries:
+        overflow = len(rows) - max_entries
+        drop_ids = [r.id for r in rows[:overflow]]
+        db.execute(delete(TTManualEdit).where(TTManualEdit.id.in_(drop_ids)))
+        meta["trimmed_count"] += overflow
+        db.flush()
+
+    meta["revision"] += 1
+    _write_manual_meta(version, meta)
+    return row
+
+
+def get_next_undo_row(db: Session, version_id: int) -> TTManualEdit | None:
+    return db.scalar(
+        select(TTManualEdit)
+        .where(TTManualEdit.version_id == version_id, TTManualEdit.is_active.is_(True))
+        .order_by(TTManualEdit.seq.desc())
+        .limit(1)
+    )
+
+
+def get_next_redo_row(db: Session, version_id: int) -> TTManualEdit | None:
+    return db.scalar(
+        select(TTManualEdit)
+        .where(TTManualEdit.version_id == version_id, TTManualEdit.is_active.is_(False))
+        .order_by(TTManualEdit.seq.asc())
+        .limit(1)
+    )
+
+
+def mark_edit_undone(db: Session, version: TTVersion, row: TTManualEdit) -> bool:
+    """Mark one edit inactive, bump revision, and return whether the version remains manually edited."""
+    row.is_active = False
+    meta = _manual_meta(version)
+    meta["revision"] += 1
+    _write_manual_meta(version, meta)
+    db.flush()
+    remaining_active = db.scalar(
+        select(func.count(TTManualEdit.id)).where(
+            TTManualEdit.version_id == version.id, TTManualEdit.is_active.is_(True)
+        )
+    )
+    return int(remaining_active or 0) > 0 or meta["trimmed_count"] > 0
+
+
+def mark_edit_redone(db: Session, version: TTVersion, row: TTManualEdit) -> None:
+    row.is_active = True
+    meta = _manual_meta(version)
+    meta["revision"] += 1
+    _write_manual_meta(version, meta)
+    db.flush()
+
+
+def serialize_version_history(db: Session, version: TTVersion) -> dict[str, Any]:
+    meta = _manual_meta(version)
+    rows = list_manual_edits(db, version.id)
+    active_count = sum(1 for r in rows if r.is_active)
+    trimmed_count = meta["trimmed_count"]
+    return {
+        "last_modified": f"rev-{meta['revision']}",
+        "can_undo": active_count > 0,
+        "can_redo": active_count < len(rows),
+        "cursor": active_count,
+        "history_limit": MAX_EDIT_HISTORY,
+        "history_trimmed": trimmed_count > 0,
+        "trimmed_count": trimmed_count,
+        "edit_history": [
+            {
+                "seq": r.seq,
+                "op": r.op,
+                "summary": r.summary,
+                "actor_id": r.actor_id,
+                "timestamp": r.created_at.isoformat() if r.created_at else None,
+                "active": bool(r.is_active),
+            }
+            for r in rows
+        ],
+    }
