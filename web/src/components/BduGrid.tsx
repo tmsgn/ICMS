@@ -753,6 +753,7 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
     <DndContext
       sensors={sensors}
       collisionDetection={pointerWithin}
+      autoScroll={{ layoutShiftCompensation: false }}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
       onDragEnd={handleDragEnd}
@@ -764,9 +765,17 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
       <div>
         <GridLegend showDragHint={!locked} />
 
-        {/* Live Drag Inspector Bar */}
+        {/* Live Drag Inspector HUD (moves to top when hovering bottom rows P8-P10 so it never covers target) */}
         {activeEntry && (
-          <div className="drag-inspector no-print" role="status" data-testid="drag-inspector">
+          <div
+            className={`drag-inspector no-print ${
+              hoveredSlot && ["P8", "P9", "P10"].includes(hoveredSlot.start_block)
+                ? "drag-inspector-at-top"
+                : ""
+            }`.trim()}
+            role="status"
+            data-testid="drag-inspector"
+          >
             <div className="drag-inspector-top">
               <div className="row" style={{ gap: 8 }}>
                 <strong>Moving: {activeEntry.course_name}</strong>
