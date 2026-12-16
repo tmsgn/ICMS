@@ -8,6 +8,7 @@ database-persisted job status (queued -> running -> done | failed | cancelled).
 from __future__ import annotations
 
 import threading
+import time
 from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any
@@ -33,15 +34,19 @@ from app.core.security import CurrentUser
 
 from .display import (
     enrich_class_placement,
+    format_lab_pair_move_success,
     format_move_success,
     format_swap_success,
+    format_time_range,
     format_violation,
     rule_label,
 )
-from .engine.adjust import move_session, swap_sessions
+from .engine.adjust import find_pair_partner_index, move_lab_pair, move_session, swap_sessions
 from .engine.exam import solve_exams, validate_exams
+from .engine.feasibility import compute_feasible_moves, resolve_pair_window
 from .engine.keys import normalize_key
-from .engine.rules import day_name
+from .engine.models import Placement
+from .engine.rules import day_name, paired_lab_keys
 from .engine.seeding import draw_seed
 from .engine.solver import SolveOptions, solve
 from .engine.validator import validate
@@ -123,6 +128,9 @@ class MoveRequest(BaseModel):
     day: int
     start_block: str
     room_code: str
+    move_pair: bool = True
+    partner_start_block: str | None = None
+    expected_last_modified: str | None = None
 
 
 class SwapRequest(BaseModel):
@@ -130,6 +138,11 @@ class SwapRequest(BaseModel):
     first_occurrence: int = 0
     second_session_code: str
     second_occurrence: int = 0
+    expected_last_modified: str | None = None
+
+
+class UndoRedoRequest(BaseModel):
+    expected_last_modified: str | None = None
 
 
 class ExamSlotIn(BaseModel):
@@ -256,6 +269,176 @@ def _summary_metrics(metrics_json: dict[str, Any] | None) -> dict[str, Any]:
         k: v
         for k, v in (metrics_json or {}).items()
         if not isinstance(v, (list, dict))
+    }
+
+
+# ------------------------------------------------------------------ optimistic concurrency & edit history
+
+
+def _history_meta(version: TTVersion) -> dict[str, Any]:
+    raw = (version.settings_json or {}).get("_manual_history")
+    if isinstance(raw, dict):
+        entries = list(raw.get("entries") or [])
+        revision = int(raw.get("revision") or 0)
+        cursor = int(raw.get("cursor") if raw.get("cursor") is not None else len(entries))
+        cursor = max(0, min(cursor, len(entries)))
+        return {"revision": revision, "cursor": cursor, "entries": entries}
+    return {"revision": 0, "cursor": 0, "entries": []}
+
+
+def _write_history_meta(version: TTVersion, meta: dict[str, Any]) -> None:
+    updated = dict(version.settings_json or {})
+    updated["_manual_history"] = {
+        "revision": int(meta["revision"]),
+        "cursor": int(meta["cursor"]),
+        "entries": list(meta["entries"]),
+    }
+    version.settings_json = updated
+
+
+def _last_modified_token(version: TTVersion) -> str:
+    return f"rev-{_history_meta(version)['revision']}"
+
+
+def _bump_revision(version: TTVersion) -> str:
+    meta = _history_meta(version)
+    meta["revision"] += 1
+    _write_history_meta(version, meta)
+    return f"rev-{meta['revision']}"
+
+
+def _ensure_editable_and_current(
+    version: TTVersion, expected_last_modified: str | None
+) -> None:
+    if version.status == "published":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot edit a published timetable. Unpublish this version first.",
+        )
+    current_token = _last_modified_token(version)
+    if expected_last_modified is not None and expected_last_modified != current_token:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "This timetable version was modified since your view loaded. "
+                "Refresh and try again."
+            ),
+        )
+
+
+def _placement_to_dict(p: Placement) -> dict[str, Any]:
+    return {
+        "session_code": p.session_code,
+        "occurrence": p.occurrence,
+        "day": p.day,
+        "start": p.start,
+        "end": p.end,
+        "room_code": p.room_code,
+    }
+
+
+def _dict_to_placement(d: dict[str, Any]) -> Placement:
+    return Placement(
+        session_code=str(d["session_code"]),
+        occurrence=int(d["occurrence"]),
+        day=int(d["day"]),
+        start=int(d["start"]),
+        end=int(d["end"]),
+        room_code=str(d["room_code"]),
+    )
+
+
+def _apply_placement_delta(
+    current: tuple[Placement, ...], updates: list[dict[str, Any]]
+) -> tuple[Placement, ...]:
+    by_ref = {
+        (normalize_key(str(item["session_code"])), int(item["occurrence"])): _dict_to_placement(item)
+        for item in updates
+    }
+    applied: list[Placement] = []
+    matched: set[tuple[str, int]] = set()
+    for p in current:
+        ref = (normalize_key(p.session_code), p.occurrence)
+        if ref in by_ref:
+            applied.append(by_ref[ref])
+            matched.add(ref)
+        else:
+            applied.append(p)
+    if len(matched) != len(by_ref):
+        raise ValueError("One or more placements in edit history no longer exist.")
+    return tuple(applied)
+
+
+def _record_manual_edit(
+    version: TTVersion,
+    *,
+    op: str,
+    summary: str,
+    actor_id: int,
+    before: list[Placement],
+    after: list[Placement],
+) -> dict[str, Any]:
+    meta = _history_meta(version)
+    entries = list(meta["entries"][: meta["cursor"]])
+    seq = len(entries) + 1
+    entries.append(
+        {
+            "seq": seq,
+            "op": op,
+            "summary": summary,
+            "actor_id": actor_id,
+            "timestamp": _utcnow().isoformat(),
+            "before": [_placement_to_dict(p) for p in before],
+            "after": [_placement_to_dict(p) for p in after],
+        }
+    )
+    meta["entries"] = entries
+    meta["cursor"] = len(entries)
+    meta["revision"] += 1
+    _write_history_meta(version, meta)
+    return meta
+
+
+def _serialize_history(version: TTVersion) -> dict[str, Any]:
+    meta = _history_meta(version)
+    entries = meta["entries"]
+    cursor = meta["cursor"]
+    return {
+        "last_modified": f"rev-{meta['revision']}",
+        "can_undo": cursor > 0,
+        "can_redo": cursor < len(entries),
+        "cursor": cursor,
+        "edit_history": [
+            {
+                "seq": int(item.get("seq", idx + 1)),
+                "op": str(item.get("op", "")),
+                "summary": str(item.get("summary", "")),
+                "actor_id": item.get("actor_id"),
+                "timestamp": item.get("timestamp"),
+                "active": idx < cursor,
+            }
+            for idx, item in enumerate(entries)
+        ],
+    }
+
+
+def _parse_placement_ref(placement_ref: str) -> tuple[str, int]:
+    raw = placement_ref.strip()
+    if ":" in raw:
+        head, tail = raw.rsplit(":", 1)
+        if tail.isdigit():
+            return head, int(tail)
+    return raw, 0
+
+
+def _serialize_quality_delta(qd) -> dict[str, Any]:
+    return {
+        "idle_periods_delta": qd.idle_periods_delta,
+        "long_days_delta": qd.long_days_delta,
+        "room_changes_delta": qd.room_changes_delta,
+        "leaves_home_room": qd.leaves_home_room,
+        "uses_home_room": qd.uses_home_room,
+        "summary": list(qd.summary),
     }
 
 
@@ -806,6 +989,7 @@ def get_version(
             enrich_class_placement(p, data)
             for p in load_version_placements(db, version.id)
         ]
+    hist = _serialize_history(version)
     return {
         "id": version.id,
         "term_id": version.term_id,
@@ -816,6 +1000,10 @@ def get_version(
         "solver_status": version.solver_status,
         "objective_value": version.objective_value,
         "manually_edited": version.manually_edited,
+        "last_modified": hist["last_modified"],
+        "can_undo": hist["can_undo"],
+        "can_redo": hist["can_redo"],
+        "edit_history": hist["edit_history"],
         "metrics": version.metrics_json,
         "placements": placements,
         "violations": [format_violation(v.kind, v.message, data) for v in violations],
@@ -945,6 +1133,7 @@ def get_version_grid(
     )
 
     sessions_by_key = {normalize_key(s.code): s for s in data.sessions}
+    paired_keys = paired_lab_keys(data)
     blocks_by_start = {
         b.start: b for b in data.time_blocks if b.kind == "teaching"
     }
@@ -952,6 +1141,7 @@ def get_version_grid(
         b.end: b for b in data.time_blocks if b.kind == "teaching"
     }
 
+    working_days = list(data.settings.working_days)
     days = list(grid.columns)
     n_cols = 1 + len(days)
     cells_by_pos: dict[tuple[int, int], dict[str, Any]] = {}
@@ -974,6 +1164,7 @@ def get_version_grid(
             session = sessions_by_key.get(normalize_key(entry.session_code))
             start_blk = blocks_by_start.get(entry.start_minutes)
             end_blk = blocks_by_end.get(entry.end_minutes)
+            pair_k = (session.pair_key or "").strip() if session else ""
             entry_dict = {
                 "session_code": entry.session_code,
                 "occurrence": entry.occurrence,
@@ -990,6 +1181,9 @@ def get_version_grid(
                 "course_name": _course_name(data, session) if session else entry.session_code,
                 "session_type": _short_type(session) if session else "",
                 "group": entry.group if (session and session.scope == "group") else None,
+                "pair_key": pair_k or None,
+                "is_lab_pair": bool(pair_k and normalize_key(pair_k) in paired_keys),
+                "is_combined": bool(session and len(session.section_codes) > 1),
                 "teachers": list(session.teachers) if session else [],
                 "sections": [
                     _section_display_name(data, sc) for sc in (session.section_codes if session else ())
@@ -1003,8 +1197,11 @@ def get_version_grid(
             cell_entries.append(entry_dict)
             flat_cells.append(entry_dict)
 
+        cell_start_blk = data.time_blocks[row].code if 0 <= row < len(data.time_blocks) else ""
         cells_by_pos[(row, col)] = {
             "type": "session",
+            "day": cell.day,
+            "start_block": cell_start_blk,
             "rowspan": cell.rowspan,
             "colspan": cell.colspan,
             "lines": lines,
@@ -1019,14 +1216,16 @@ def get_version_grid(
             continue
         row_cells: list[dict[str, Any]] = [{"type": "time", "code": block.code, "label": t_label}]
         for col in range(1, n_cols):
+            day_num = working_days[col - 1] if (col - 1) < len(working_days) else col
             if (row_idx, col) in cells_by_pos:
                 row_cells.append(cells_by_pos[(row_idx, col)])
             elif (row_idx, col) not in covered:
-                row_cells.append({"type": "empty"})
+                row_cells.append({"type": "empty", "day": day_num, "start_block": block.code})
         rows.append(row_cells)
 
     flat_cells.sort(key=lambda c: (c["day"], c["start"], c["session_code"], c["occurrence"]))
 
+    hist = _serialize_history(version)
     return {
         "version_id": version.id,
         "term_id": version.term_id,
@@ -1034,13 +1233,190 @@ def get_version_grid(
         "version_number": version.version_number,
         "status": version.status,
         "manually_edited": bool(version.manually_edited),
+        "last_modified": hist["last_modified"],
+        "can_undo": hist["can_undo"],
+        "can_redo": hist["can_redo"],
         "kind": norm_kind,
         "key": resolved_code,
         "label": label,
         "days": days,
+        "day_numbers": working_days,
         "rows": rows,
         "cells": flat_cells,
     }
+
+
+@router.get("/versions/{version_id}/sessions/{placement_ref}/feasible-moves")
+def get_feasible_moves(
+    version_id: int,
+    placement_ref: str,
+    _user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Compute all valid destination slots, ranked rooms, blocking reasons, and swap options."""
+    t0 = time.perf_counter()
+    version = db.get(TTVersion, version_id)
+    if version is None or version.schedule_type != "class":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+
+    session_code, occurrence = _parse_placement_ref(placement_ref)
+    data = load_term_import_data(db, version.term_id)
+    current = load_version_placements(db, version.id)
+    sessions_by_key = {normalize_key(s.code): s for s in data.sessions}
+    primary_sess = sessions_by_key.get(normalize_key(session_code))
+    primary_place = next(
+        (
+            p
+            for p in current
+            if normalize_key(p.session_code) == normalize_key(session_code)
+            and p.occurrence == occurrence
+        ),
+        None,
+    )
+    if primary_sess is None or primary_place is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Session placement '{placement_ref}' not found in version {version_id}.",
+        )
+
+    partner_idx = find_pair_partner_index(data, current, primary_place.session_code, primary_place.occurrence)
+    is_lab_pair = partner_idx is not None
+    is_combined = len(primary_sess.section_codes) > 1
+    unit_description: str | None = None
+    if is_lab_pair:
+        unit_description = "Moves G1 and G2 labs together (back-to-back in the same lab room)"
+    elif is_combined:
+        unit_description = f"Combined session ({len(primary_sess.section_codes)} sections move together)"
+
+    last_modified = _last_modified_token(version)
+    if version.status == "published":
+        return {
+            "version_id": version.id,
+            "last_modified": last_modified,
+            "locked": True,
+            "lock_reason": "This timetable version is published. Unpublish it first to make manual changes.",
+            "session_code": primary_place.session_code,
+            "occurrence": primary_place.occurrence,
+            "course_name": _course_name(data, primary_sess),
+            "session_type": _short_type(primary_sess),
+            "is_lab_pair": is_lab_pair,
+            "partner_session_code": current[partner_idx].session_code if partner_idx is not None else None,
+            "is_combined": is_combined,
+            "unit_description": unit_description,
+            "has_any_valid_move": False,
+            "has_any_valid_swap": False,
+            "blocking_summary": [],
+            "slots": [],
+            "compute_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+        }
+
+    feas = compute_feasible_moves(
+        data,
+        current,
+        session_code=primary_place.session_code,
+        occurrence=primary_place.occurrence,
+        include_swaps=True,
+    )
+
+    slots_out: list[dict[str, Any]] = []
+    for slot in feas.slots:
+        if (
+            feas.is_lab_pair
+            and slot.partner_start_minute is not None
+            and slot.partner_end_minute is not None
+        ):
+            span_start = min(slot.start_minute, slot.partner_start_minute)
+            span_end = max(slot.end_minute, slot.partner_end_minute)
+            unit_time_label = format_time_range(data, span_start, span_end)
+        else:
+            unit_time_label = format_time_range(data, slot.start_minute, slot.end_minute)
+
+        valid_rooms_out = [
+            {
+                "room_code": vr.room_code,
+                "room_display": _room_display(data, vr.room_code),
+                "is_home_room": vr.is_home_room,
+                "is_current_room": vr.is_current_room,
+                "quality_delta": _serialize_quality_delta(vr.quality_delta),
+            }
+            for vr in slot.valid_rooms
+        ]
+        reasons_out = [
+            format_violation(r.kind, r.message, data)
+            for r in slot.blocking_reasons
+        ]
+        swaps_out = []
+        for sc in slot.swap_candidates:
+            other_place = Placement(
+                session_code=sc.session_code,
+                occurrence=sc.occurrence,
+                day=sc.day,
+                start=sc.start,
+                end=sc.end,
+                room_code=sc.room_code,
+            )
+            enriched = enrich_class_placement(other_place, data)
+            swaps_out.append(
+                {
+                    **enriched,
+                    "quality_delta": _serialize_quality_delta(sc.quality_delta),
+                }
+            )
+
+        slots_out.append(
+            {
+                "day": slot.day,
+                "day_name": day_name(slot.day),
+                "start_block": slot.start_block,
+                "start_minute": slot.start_minute,
+                "end_minute": slot.end_minute,
+                "time_label": unit_time_label,
+                "primary_start_block": slot.primary_start_block,
+                "partner_start_block": slot.partner_start_block,
+                "is_current": slot.is_current,
+                "valid": slot.valid,
+                "valid_rooms": valid_rooms_out,
+                "blocking_reasons": reasons_out,
+                "swap_candidates": swaps_out,
+            }
+        )
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    return {
+        "version_id": version.id,
+        "last_modified": last_modified,
+        "locked": False,
+        "lock_reason": None,
+        "session_code": feas.session_code,
+        "occurrence": feas.occurrence,
+        "course_name": _course_name(data, primary_sess),
+        "session_type": _short_type(primary_sess),
+        "is_lab_pair": feas.is_lab_pair,
+        "partner_session_code": feas.partner_session_code,
+        "is_combined": feas.is_combined,
+        "unit_description": unit_description,
+        "has_any_valid_move": feas.has_any_valid_move,
+        "has_any_valid_swap": feas.has_any_valid_swap,
+        "blocking_summary": [
+            {"kind": kind, "rule_label": rule_label(kind), "count": cnt}
+            for kind, cnt in feas.blocking_summary
+        ],
+        "slots": slots_out,
+        "compute_ms": elapsed_ms,
+    }
+
+
+@router.get("/versions/{version_id}/history")
+def get_version_history(
+    version_id: int,
+    _user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return manual edit history and undo/redo state for one class version."""
+    version = db.get(TTVersion, version_id)
+    if version is None or version.schedule_type != "class":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    return {"version_id": version.id, **_serialize_history(version)}
 
 
 @router.post("/versions/{version_id}/move")
@@ -1053,18 +1429,85 @@ def manual_move(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    _ensure_editable_and_current(version, payload.expected_last_modified)
+
     data = load_term_import_data(db, version.term_id)
     current = load_version_placements(db, version.id)
+    partner_idx = (
+        find_pair_partner_index(data, current, payload.session_code, payload.occurrence)
+        if payload.move_pair
+        else None
+    )
+
+    moved_pair = False
+    resolved_primary_block = payload.start_block
+    resolved_partner_block = payload.partner_start_block
+    partner_code: str | None = None
+
     try:
-        adjusted = move_session(
-            data,
-            current,
-            session_code=payload.session_code,
-            occurrence=payload.occurrence,
-            day=payload.day,
-            start_block=payload.start_block,
-            room_code=payload.room_code,
-        )
+        if partner_idx is not None:
+            moved_pair = True
+            partner_place = current[partner_idx]
+            partner_code = partner_place.session_code
+            sessions_by_key = {normalize_key(s.code): s for s in data.sessions}
+            primary_sess = sessions_by_key[normalize_key(payload.session_code)]
+            partner_sess = sessions_by_key[normalize_key(partner_place.session_code)]
+
+            if resolved_partner_block is None:
+                clicked_idx = next(
+                    (
+                        i
+                        for i, b in enumerate(data.time_blocks)
+                        if b.kind == "teaching"
+                        and normalize_key(b.code) == normalize_key(payload.start_block)
+                    ),
+                    None,
+                )
+                if clicked_idx is None:
+                    raise ValueError(f"Unknown teaching block '{payload.start_block}'.")
+                lunch_blocks = tuple(b for b in data.time_blocks if b.kind == "lunch")
+                p_idx, q_idx, win_reasons = resolve_pair_window(
+                    data.time_blocks,
+                    clicked_idx,
+                    primary_sess,
+                    partner_sess,
+                    lunch_blocks,
+                    data.settings.band_mode,
+                )
+                if p_idx is None or q_idx is None:
+                    kinds = list(dict.fromkeys(r.kind for r in win_reasons))
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail={
+                            "message": "Manual move rejected due to constraint violations; stored timetable unchanged.",
+                            "violation_kinds": kinds,
+                            "rule_labels": [rule_label(k) for k in kinds],
+                            "violations": [format_violation(r.kind, r.message, data) for r in win_reasons],
+                        },
+                    )
+                resolved_primary_block = data.time_blocks[p_idx].code
+                resolved_partner_block = data.time_blocks[q_idx].code
+
+            adjusted = move_lab_pair(
+                data,
+                current,
+                session_code=payload.session_code,
+                occurrence=payload.occurrence,
+                day=payload.day,
+                primary_start_block=resolved_primary_block,
+                partner_start_block=resolved_partner_block,
+                room_code=payload.room_code,
+            )
+        else:
+            adjusted = move_session(
+                data,
+                current,
+                session_code=payload.session_code,
+                occurrence=payload.occurrence,
+                day=payload.day,
+                start_block=payload.start_block,
+                room_code=payload.room_code,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -1082,7 +1525,53 @@ def manual_move(
             },
         )
 
-    replace_version_placements(db, version, adjusted.placements, adjusted.report, manually_edited=True)
+    before_items: list[Placement] = []
+    after_items: list[Placement] = []
+    for old_p, new_p in zip(current, adjusted.placements):
+        if old_p != new_p:
+            before_items.append(old_p)
+            after_items.append(new_p)
+
+    if moved_pair and partner_code is not None and resolved_partner_block is not None:
+        display_msg = format_lab_pair_move_success(
+            data,
+            payload.session_code,
+            partner_code,
+            payload.day,
+            resolved_primary_block,
+            resolved_partner_block,
+            payload.room_code,
+        )
+    else:
+        display_msg = format_move_success(
+            data,
+            payload.session_code,
+            payload.day,
+            resolved_primary_block,
+            payload.room_code,
+        )
+
+    metrics = version_metrics(data, adjusted.placements)
+    replace_version_placements(
+        db,
+        version,
+        adjusted.placements,
+        adjusted.report,
+        manually_edited=True,
+        metrics=metrics,
+    )
+    if before_items:
+        _record_manual_edit(
+            version,
+            op="move_pair" if moved_pair else "move",
+            summary=display_msg,
+            actor_id=user.id,
+            before=before_items,
+            after=after_items,
+        )
+    else:
+        _bump_revision(version)
+
     log_audit(
         db,
         actor_id=user.id,
@@ -1090,25 +1579,27 @@ def manual_move(
         entity_type="timetable_version",
         entity_id=version.id,
         details={
-            "op": "move",
+            "op": "move_pair" if moved_pair else "move",
             "session_code": payload.session_code,
+            "partner_session_code": partner_code,
             "day": payload.day,
-            "start_block": payload.start_block,
+            "start_block": resolved_primary_block,
+            "partner_start_block": resolved_partner_block,
             "room_code": payload.room_code,
             "violations": 0,
         },
     )
     db.commit()
+    hist = _serialize_history(version)
     return {
         "ok": True,
         "version_id": version.id,
-        "display_message": format_move_success(
-            data,
-            payload.session_code,
-            payload.day,
-            payload.start_block,
-            payload.room_code,
-        ),
+        "moved_pair": moved_pair,
+        "display_message": display_msg,
+        "last_modified": hist["last_modified"],
+        "can_undo": hist["can_undo"],
+        "can_redo": hist["can_redo"],
+        "edit_history": hist["edit_history"],
         "violation_kinds": [],
         "violations": [],
     }
@@ -1124,6 +1615,8 @@ def manual_swap(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    _ensure_editable_and_current(version, payload.expected_last_modified)
+
     data = load_term_import_data(db, version.term_id)
     current = load_version_placements(db, version.id)
     try:
@@ -1152,7 +1645,39 @@ def manual_swap(
             },
         )
 
-    replace_version_placements(db, version, adjusted.placements, adjusted.report, manually_edited=True)
+    before_items: list[Placement] = []
+    after_items: list[Placement] = []
+    for old_p, new_p in zip(current, adjusted.placements):
+        if old_p != new_p:
+            before_items.append(old_p)
+            after_items.append(new_p)
+
+    display_msg = format_swap_success(
+        data,
+        payload.first_session_code,
+        payload.second_session_code,
+    )
+    metrics = version_metrics(data, adjusted.placements)
+    replace_version_placements(
+        db,
+        version,
+        adjusted.placements,
+        adjusted.report,
+        manually_edited=True,
+        metrics=metrics,
+    )
+    if before_items:
+        _record_manual_edit(
+            version,
+            op="swap",
+            summary=display_msg,
+            actor_id=user.id,
+            before=before_items,
+            after=after_items,
+        )
+    else:
+        _bump_revision(version)
+
     log_audit(
         db,
         actor_id=user.id,
@@ -1167,16 +1692,163 @@ def manual_swap(
         },
     )
     db.commit()
+    hist = _serialize_history(version)
     return {
         "ok": True,
         "version_id": version.id,
-        "display_message": format_swap_success(
-            data,
-            payload.first_session_code,
-            payload.second_session_code,
-        ),
+        "display_message": display_msg,
+        "last_modified": hist["last_modified"],
+        "can_undo": hist["can_undo"],
+        "can_redo": hist["can_redo"],
+        "edit_history": hist["edit_history"],
         "violation_kinds": [],
         "violations": [],
+    }
+
+
+@router.post("/versions/{version_id}/undo")
+def undo_manual_edit(
+    version_id: int,
+    payload: UndoRedoRequest | None = None,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Undo the most recent manual move or swap on a draft class version."""
+    version = db.get(TTVersion, version_id)
+    if version is None or version.schedule_type != "class":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    req = payload or UndoRedoRequest()
+    _ensure_editable_and_current(version, req.expected_last_modified)
+
+    meta = _history_meta(version)
+    if meta["cursor"] <= 0:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Nothing to undo.")
+
+    entry = meta["entries"][meta["cursor"] - 1]
+    data = load_term_import_data(db, version.term_id)
+    current = load_version_placements(db, version.id)
+    try:
+        reverted = _apply_placement_delta(current, entry["before"])
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    report = validate(data, reverted)
+    if not report.ok:
+        kinds = list(dict.fromkeys(v.kind for v in report.violations))
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "message": "Cannot undo this change because it would violate current constraints.",
+                "violation_kinds": kinds,
+                "rule_labels": [rule_label(k) for k in kinds],
+                "violations": [format_violation(v.kind, v.message, data) for v in report.violations],
+            },
+        )
+
+    meta["cursor"] -= 1
+    meta["revision"] += 1
+    _write_history_meta(version, meta)
+
+    metrics = version_metrics(data, reverted)
+    replace_version_placements(
+        db,
+        version,
+        reverted,
+        report,
+        manually_edited=(meta["cursor"] > 0),
+        metrics=metrics,
+    )
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="timetable_undo",
+        entity_type="timetable_version",
+        entity_id=version.id,
+        details={"reverted_seq": entry.get("seq"), "summary": entry.get("summary")},
+    )
+    db.commit()
+    hist = _serialize_history(version)
+    return {
+        "ok": True,
+        "version_id": version.id,
+        "display_message": f"Undid: {entry.get('summary', 'manual edit')}",
+        "last_modified": hist["last_modified"],
+        "can_undo": hist["can_undo"],
+        "can_redo": hist["can_redo"],
+        "edit_history": hist["edit_history"],
+    }
+
+
+@router.post("/versions/{version_id}/redo")
+def redo_manual_edit(
+    version_id: int,
+    payload: UndoRedoRequest | None = None,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Redo the next undone manual move or swap on a draft class version."""
+    version = db.get(TTVersion, version_id)
+    if version is None or version.schedule_type != "class":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    req = payload or UndoRedoRequest()
+    _ensure_editable_and_current(version, req.expected_last_modified)
+
+    meta = _history_meta(version)
+    if meta["cursor"] >= len(meta["entries"]):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Nothing to redo.")
+
+    entry = meta["entries"][meta["cursor"]]
+    data = load_term_import_data(db, version.term_id)
+    current = load_version_placements(db, version.id)
+    try:
+        reapplied = _apply_placement_delta(current, entry["after"])
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    report = validate(data, reapplied)
+    if not report.ok:
+        kinds = list(dict.fromkeys(v.kind for v in report.violations))
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "message": "Cannot redo this change because it would violate current constraints.",
+                "violation_kinds": kinds,
+                "rule_labels": [rule_label(k) for k in kinds],
+                "violations": [format_violation(v.kind, v.message, data) for v in report.violations],
+            },
+        )
+
+    meta["cursor"] += 1
+    meta["revision"] += 1
+    _write_history_meta(version, meta)
+
+    metrics = version_metrics(data, reapplied)
+    replace_version_placements(
+        db,
+        version,
+        reapplied,
+        report,
+        manually_edited=True,
+        metrics=metrics,
+    )
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="timetable_redo",
+        entity_type="timetable_version",
+        entity_id=version.id,
+        details={"reapplied_seq": entry.get("seq"), "summary": entry.get("summary")},
+    )
+    db.commit()
+    hist = _serialize_history(version)
+    return {
+        "ok": True,
+        "version_id": version.id,
+        "display_message": f"Redid: {entry.get('summary', 'manual edit')}",
+        "last_modified": hist["last_modified"],
+        "can_undo": hist["can_undo"],
+        "can_redo": hist["can_redo"],
+        "edit_history": hist["edit_history"],
     }
 
 
@@ -1193,6 +1865,7 @@ def publish_version_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
+    _bump_revision(version)
     log_audit(
         db,
         actor_id=user.id,
@@ -1202,7 +1875,12 @@ def publish_version_endpoint(
         details={"term_id": version.term_id, "version_number": version.version_number},
     )
     db.commit()
-    return {"id": version.id, "status": version.status, "version_number": version.version_number}
+    return {
+        "id": version.id,
+        "status": version.status,
+        "version_number": version.version_number,
+        "last_modified": _last_modified_token(version),
+    }
 
 
 @router.post("/versions/{version_id}/unpublish")
@@ -1216,6 +1894,7 @@ def unpublish_version_endpoint(
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
+    _bump_revision(version)
     log_audit(
         db,
         actor_id=user.id,
@@ -1225,7 +1904,12 @@ def unpublish_version_endpoint(
         details={"term_id": version.term_id, "version_number": version.version_number},
     )
     db.commit()
-    return {"id": version.id, "status": version.status, "version_number": version.version_number}
+    return {
+        "id": version.id,
+        "status": version.status,
+        "version_number": version.version_number,
+        "last_modified": _last_modified_token(version),
+    }
 
 
 @router.get("/versions/{version_id}/export/pdf")

@@ -54,6 +54,7 @@ def _concrete_path(path: str) -> str:
         .replace("{batch_id}", "9999")
         .replace("{job_id}", "9999")
         .replace("{version_id}", "9999")
+        .replace("{placement_ref}", "CS-1A-LEC:0")
         .replace("{department_code}", "COMPUTING")
         .replace("{section_code}", "SE-3A")
     )
@@ -96,13 +97,17 @@ def test_every_timetable_route_enforces_auth_and_all_five_roles(matrix_env) -> N
                 discovered_officer.append(key)
 
     assert set(discovered_public) == EXPLICIT_PUBLIC_ROUTES
-    # Expect all 22 officer endpoints discovered (including the 4 API-gap routes)
-    assert len(discovered_officer) >= 22, discovered_officer
+    # Expect all 26 officer endpoints discovered (including API-gap + drag-drop/history routes)
+    assert len(discovered_officer) >= 26, discovered_officer
     for expected_route in (
         ("GET", "/timetable/versions/{version_id}/resources"),
         ("GET", "/timetable/versions/{version_id}/grid"),
         ("GET", "/timetable/terms/{term_id}/import/batches"),
         ("POST", "/timetable/terms/{term_id}/import/{batch_id}/cancel"),
+        ("GET", "/timetable/versions/{version_id}/sessions/{placement_ref}/feasible-moves"),
+        ("GET", "/timetable/versions/{version_id}/history"),
+        ("POST", "/timetable/versions/{version_id}/undo"),
+        ("POST", "/timetable/versions/{version_id}/redo"),
     ):
         assert expected_route in discovered_officer, f"Missing route {expected_route}"
 
