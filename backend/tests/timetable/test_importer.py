@@ -449,6 +449,29 @@ def test_setting_defaults(book):
     assert result.ok, [issue.as_dict() for issue in result.errors]
     assert result.data.settings.solver_time_limit_seconds == 120
     assert result.data.settings.ethiopian_time_labels is False
+    assert result.data.settings.w_home_room == 120
+    assert result.data.settings.w_extra_room == 80
+    assert result.data.settings.w_room_switch == 60
+
+
+def test_room_stability_weights_override_from_settings_sheet(book):
+    workbook = load_workbook(book)
+    ws = workbook["Settings"]
+    for row in ws.iter_rows(min_row=2, max_col=2):
+        key = str(row[0].value or "").strip()
+        if key == "w_home_room":
+            row[1].value = 95
+        elif key == "w_extra_room":
+            row[1].value = 45
+        elif key == "w_room_switch":
+            row[1].value = 30
+    workbook.save(book)
+
+    result = read(book)
+    assert result.ok, [issue.as_dict() for issue in result.errors]
+    assert result.data.settings.w_home_room == 95
+    assert result.data.settings.w_extra_room == 45
+    assert result.data.settings.w_room_switch == 30
 
 
 def test_unreadable_file_returns_error_not_exception(tmp_path):
