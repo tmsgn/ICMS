@@ -157,5 +157,28 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
 - Merged `feat/web-redesign` (including `feat/timetable-dragdrop-polish` commits `c1b0b41` and `4868d44`, the complete UI/UX redesign, self-hosted `@fontsource/instrument-sans` 400/500/600 and `@fontsource/ibm-plex-mono` 400/500 offline fonts, updated `docs/design/DESIGN_NOTES.md`, and 13 refreshed screenshots in `docs/screenshots/`) directly into `main` via terminal on 2026-12-16 by explicit owner authorization (`7bfb401`, zero conflicts).
 - Post-merge verification on `main`: backend **249 passed, 6 skipped (PostgreSQL-only; Docker daemon not running), 0 failed**; web Vitest **26 passed (6 files), 0 failed**; production build (`tsc -b && vite build`) **passed** with bundled `.woff2` fonts; 10-state `axe-core` audit **0 critical, 0 serious, 0 moderate, 0 minor** (407 checks passed); Playwright E2E smoke **1/1 passed**; offline Chromium font check confirmed all 5 font weights loaded with **0 external network requests**.
 
+### Home-Room & Room-Churn Solver Hardening (`feat/timetable-homeroom-solver`)
+- **Soft room-stability weights & metrics**:
+  - Updated `Settings.w_home_room` default (`40 -> 120`, applied per non-home single-section non-lab placement rather than once per distinct room) and added optional Settings keys `w_extra_room` (default `80`, per extra distinct lecture/tutorial room beyond 1 per section per week) and `w_room_switch` (default `60`, per back-to-back room switch within the same half-day).
+  - Kept all three terms strictly soft (optimisation phase only; never cause infeasibility) and wired them through `importer.py`, `importers.py`, `repository.py`, `template.py`, and `engine/versions.py` (`room_churn_metrics` added to `engine/rules.py`). No Alembic migration needed (`default_settings` JSON).
+- **Mathematical spill lower bound on `docs/sample_data/sample_input_real.xlsx`** (`192` single-section non-lab sessions across `30` sections, `band_mode=yes`):
+  - Exact lower bound = **7 unavoidable spills** across 4 overloaded shared home rooms (`GLR-304` = 2, `NDC-11` = 1, `NDD-1` = 2, `NDD-5` = 2; each room has 10 half-days = 10 two-period + 10 three-period slots, and a 5-period `lec_tut` consumes both).
+- **Benchmark (`random_seed=42`, `solver_time_limit_seconds=180`, `band_mode=yes`)**:
+
+| Metric | Baseline (`6c915bd`) | After (`w_home=120, w_extra=80, w_switch=60`) | Delta / Notes |
+| --- | ---: | ---: | --- |
+| (a) Non-home-room lecture/tutorial sessions | 58 | **9** | **-84.5%** (exact min LB = 7) |
+| (b) Sections using 2+ lecture rooms/week | 14 (16 extra) | **7 (8 extra)** | **-50.0%** sections |
+| (c) Mid-half-day lecture room switches | 4 | **0** | **-100%** |
+| (d) Total idle gaps | 170 | **152** | **-10.6%** (improved) |
+| (e) Group-days over 8 periods | 30 | 32 | +2 (+6.7%) |
+| (f) Solve time & status | 188,258 ms (`FEASIBLE`) | **184,278 ms (`FEASIBLE`)** | First sol `17.5 s -> 7.9 s`; gap `94.6% -> 73.5%`; `0` violations |
+| Extra context (`leading_empty` / `aft_2plus` / `start_after_b1`) | 170 / 12 / 77 | 238 / 12 / 87 | Slight band staggering when sections share home rooms |
+
+- **Tests & Purity Verification**:
+  - Full backend suite (`python -m pytest -q` from `backend/`): **255 passed, 6 skipped (PostgreSQL-only), 0 failed** in 387.96 s.
+  - Confirmed `0` validator violations on the 386-session sample, feasibility checker equivalence (`test_feasibility.py`), all AST-purity checks (`test_feasibility.py`, `test_versions_and_seeding.py`, `test_exam_scheduling.py`, `test_render_layer.py`), and 6 new/updated home-room/overflow/switch/settings tests (`test_pairs_and_home_room.py`, `test_importer.py`).
+  - **Not verified on this branch:** PostgreSQL-only tests (6 skipped; not rerun with `TEST_DATABASE_URL`), Docker Compose, and `web/` Vitest/build/Playwright/axe (web untouched).
+
 ## Exact Next Step
-Timetable module (backend engine, DB/migrations through `0004_tt_manual_edits`, Excel imports, officer/public APIs, exam scheduling, PDF/Excel exports, live drag-and-drop scheduling, and production-redesigned offline-capable web dashboard) is merged and green on `main`. Ready for Dorm and Cafeteria module integration.
+Review and merge `feat/timetable-homeroom-solver` (if desired) after optional PostgreSQL verification; Dorm and Cafeteria modules remain placeholders ready for implementation.
