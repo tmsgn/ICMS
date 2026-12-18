@@ -19,6 +19,7 @@ from app.modules.timetable.engine.models import (
 from app.modules.timetable.engine.rules import (
     afternoon_metrics,
     group_day_metrics,
+    room_churn_metrics,
     rooms_per_section,
 )
 from app.modules.timetable.engine.solver import SolveOptions, solve
@@ -256,7 +257,9 @@ def test_w_afternoon_setting_defaults_and_zero_override_feasible():
     defaults = Settings("Defaults", (1, 2, 3, 4, 5))
     assert defaults.w_gap == 10
     assert defaults.w_day_length == 1
-    assert defaults.w_home_room == 40
+    assert defaults.w_home_room == 120
+    assert defaults.w_extra_room == 80
+    assert defaults.w_room_switch == 60
     assert defaults.w_afternoon == 20
     assert defaults.w_start == 8
     assert defaults.one_lab_per_half_day is True
@@ -355,3 +358,218 @@ def test_afternoon_preference_avoids_two_afternoon_lectures_and_exempts_labs():
     assert metrics["group_days_with_2plus_afternoon_nonlab"] == 0
     g_metrics = group_day_metrics(data, result.placements)
     assert g_metrics["group_days"] == 2
+
+
+def _morning_and_afternoon_blocks() -> tuple[TimeBlock, ...]:
+    return (
+        TimeBlock("P1", 8 * 60, 9 * 60, "teaching", 1, 1),
+        TimeBlock("P2", 9 * 60, 10 * 60, "teaching", 2, 1),
+        TimeBlock("P3", 10 * 60, 11 * 60, "teaching", 3, 2),
+        TimeBlock("P4", 11 * 60, 12 * 60, "teaching", 4, 2),
+        TimeBlock("P5", 12 * 60, 13 * 60, "teaching", 5, 2),
+        TimeBlock("LUNCH", 13 * 60, 14 * 60, "lunch", 6, None),
+        TimeBlock("P6", 14 * 60, 15 * 60, "teaching", 7, 3),
+        TimeBlock("P7", 15 * 60, 16 * 60, "teaching", 8, 3),
+        TimeBlock("P8", 16 * 60, 17 * 60, "teaching", 9, 4),
+        TimeBlock("P9", 17 * 60, 18 * 60, "teaching", 10, 4),
+        TimeBlock("P10", 18 * 60, 19 * 60, "teaching", 11, 4),
+    )
+
+
+def test_section_stays_in_home_room_over_other_rooms():
+    settings = Settings("Home Room Adherence", (1, 2, 3), solver_time_limit_seconds=5, band_mode=True)
+    teachers = {
+        normalize_key("Alice"): Teacher("Alice", "", (1, 2, 3), None, None, None, None, 1),
+    }
+    rooms = {
+        normalize_key("R1"): Room("R1", "", 100, "lecture_hall", (), 1, ""),
+        normalize_key("R1B"): Room("R1B", "", 100, "lecture_hall", (), 2, ""),
+    }
+    sections = {
+        normalize_key("SE-3A"): Section("SE-3A", "SE", "C", 3, 60, 30, 30, 1, "", "R1"),
+    }
+    courses = {
+        normalize_key("C1"): Course("C1", "Course 1", 3, 1),
+        normalize_key("C2"): Course("C2", "Course 2", 3, 2),
+        normalize_key("C3"): Course("C3", "Course 3", 3, 3),
+    }
+    sessions = (
+        Session("LEC-1", "C1", "Course 1", "lecture", 1, 2, "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 1),
+        Session("LEC-2", "C2", "Course 2", "lecture", 1, 3, "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 2),
+        Session("LEC-3", "C3", "Course 3", "tutorial", 1, 2, "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 3),
+    )
+    data = ImportData(settings, _morning_and_afternoon_blocks(), teachers, rooms, sections, courses, sessions)
+    result = solve(data, SolveOptions(time_limit_seconds=5, random_seed=7))
+    assert result.status in {"OPTIMAL", "FEASIBLE"}, result.diagnostics
+    assert validate(data, result.placements).ok
+    churn = room_churn_metrics(data, result.placements)
+    assert churn["non_home_room_sessions"] == 0
+    assert churn["mid_half_day_room_switches"] == 0
+    assert rooms_per_section(data, result.placements)[0]["distinct_rooms"] == 1
+
+
+def test_overloaded_shared_home_room_spills_gracefully_and_valid():
+    # Two sections share R1 on 1 working day (only 2 two-period slots exist in R1),
+    # with 3 two-period lectures -> 2 must use R1 and 1 unavoidable spill uses R1B.
+    settings = Settings(
+        "Overloaded Home Room",
+        (1,),
+        solver_time_limit_seconds=5,
+        band_mode=True,
+        w_afternoon=0,
+    )
+    teachers = {
+        normalize_key("Alice"): Teacher("Alice", "", (1,), None, None, None, None, 1),
+        normalize_key("Bob"): Teacher("Bob", "", (1,), None, None, None, None, 2),
+    }
+    rooms = {
+        normalize_key("R1"): Room("R1", "", 100, "lecture_hall", (), 1, ""),
+        normalize_key("R1B"): Room("R1B", "", 100, "lecture_hall", (), 2, ""),
+    }
+    sections = {
+        normalize_key("SE-3A"): Section("SE-3A", "SE", "C", 3, 60, 30, 30, 1, "", "R1"),
+        normalize_key("SE-3B"): Section("SE-3B", "SE", "C", 3, 60, 30, 30, 2, "", "R1"),
+    }
+    courses = {
+        normalize_key("C1"): Course("C1", "Course 1", 2, 1),
+        normalize_key("C2"): Course("C2", "Course 2", 2, 2),
+        normalize_key("C3"): Course("C3", "Course 3", 2, 3),
+    }
+    sessions = (
+        Session("A-LEC-1", "C1", "Course 1", "lecture", 1, 2, "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 1),
+        Session("A-LEC-2", "C2", "Course 2", "lecture", 1, 2, "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 2),
+        Session("B-LEC-1", "C3", "Course 3", "lecture", 1, 2, "whole_section", ("SE-3B",), None, ("Bob",), 50, "lecture_hall", (), 3),
+    )
+    data = ImportData(settings, _morning_and_afternoon_blocks(), teachers, rooms, sections, courses, sessions)
+    result = solve(data, SolveOptions(time_limit_seconds=5, random_seed=3))
+    assert result.status in {"OPTIMAL", "FEASIBLE"}, result.diagnostics
+    report = validate(data, result.placements)
+    assert report.ok, report.as_dict()
+    assert room_churn_metrics(data, result.placements)["non_home_room_sessions"] == 1
+    assert sorted(p.room_code for p in result.placements) == ["R1", "R1", "R1B"]
+
+
+def test_no_home_room_avoids_multiple_lecture_rooms():
+    settings = Settings(
+        "No Home Room Consolidate",
+        (1, 2),
+        solver_time_limit_seconds=5,
+        band_mode=True,
+        w_extra_room=80,
+    )
+    teachers = {
+        normalize_key("Alice"): Teacher("Alice", "", (1, 2), None, None, None, None, 1),
+    }
+    rooms = {
+        normalize_key("R1"): Room("R1", "", 100, "lecture_hall", (), 1, ""),
+        normalize_key("R1B"): Room("R1B", "", 100, "lecture_hall", (), 2, ""),
+    }
+    sections = {
+        normalize_key("SE-3A"): Section("SE-3A", "SE", "C", 3, 60, 30, 30, 1, "", ""),
+    }
+    courses = {normalize_key("C1"): Course("C1", "Course 1", 2, 1)}
+    sessions = (
+        Session("LEC-1", "C1", "Course 1", "lecture", 1, 2, "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 1),
+        Session("LEC-2", "C1", "Course 1", "lecture", 1, 3, "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 2),
+    )
+    data = ImportData(settings, _morning_and_afternoon_blocks(), teachers, rooms, sections, courses, sessions)
+    result = solve(data, SolveOptions(time_limit_seconds=5, random_seed=5))
+    assert result.status in {"OPTIMAL", "FEASIBLE"}
+    assert validate(data, result.placements).ok
+    assert rooms_per_section(data, result.placements)[0]["distinct_rooms"] == 1
+
+
+def test_mid_half_day_room_switch_avoided_and_forced_switch_stays_valid():
+    morning_only = _morning_and_afternoon_blocks()[:5]
+    teachers = {
+        normalize_key("Alice"): Teacher("Alice", "", (1,), None, None, None, None, 1),
+        normalize_key("Bob"): Teacher("Bob", "", (1,), None, None, None, None, 2),
+    }
+    rooms = {
+        normalize_key("R1"): Room("R1", "", 100, "lecture_hall", (), 1, ""),
+        normalize_key("R1B"): Room("R1B", "", 100, "lecture_hall", (), 2, ""),
+    }
+    sections = {
+        normalize_key("SE-3A"): Section("SE-3A", "SE", "C", 3, 60, 30, 30, 1, "", "R1"),
+        normalize_key("SE-3B"): Section("SE-3B", "SE", "C", 3, 60, 30, 30, 2, "", "R1"),
+    }
+    courses = {normalize_key("C1"): Course("C1", "Course 1", 3, 1)}
+    sessions = (
+        Session("A-2P", "C1", "Course A2", "lecture", 1, 2, "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 1),
+        Session("A-3P", "C1", "Course A3", "lecture", 1, 3, "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 2),
+        Session("B-2P", "C1", "Course B2", "lecture", 1, 2, "whole_section", ("SE-3B",), None, ("Bob",), 50, "lecture_hall", (), 3),
+        Session("B-3P", "C1", "Course B3", "lecture", 1, 3, "whole_section", ("SE-3B",), None, ("Bob",), 50, "lecture_hall", (), 4),
+    )
+    # Isolate w_room_switch: one section must stay [R1, R1] and the other [R1B, R1B] -> 0 switches
+    settings = Settings(
+        "No Switch",
+        (1,),
+        solver_time_limit_seconds=5,
+        band_mode=True,
+        w_gap=0,
+        w_day_length=0,
+        w_home_room=120,
+        w_afternoon=0,
+        w_start=0,
+        w_extra_room=0,
+        w_room_switch=60,
+    )
+    data = ImportData(settings, morning_only, teachers, rooms, sections, courses, sessions)
+    result = solve(data, SolveOptions(time_limit_seconds=5, random_seed=1))
+    assert result.status in {"OPTIMAL", "FEASIBLE"}, result.diagnostics
+    assert validate(data, result.placements).ok
+    assert room_churn_metrics(data, result.placements)["mid_half_day_room_switches"] == 0
+
+    # Forced mid-half-day switch (A-3P needs cap 80 so only R1B fits, while A-2P prefers R1): still valid
+    tight_rooms = {
+        normalize_key("R1"): Room("R1", "", 50, "lecture_hall", (), 1, ""),
+        normalize_key("R1B"): Room("R1B", "", 100, "lecture_hall", (), 2, ""),
+    }
+    forced_sessions = (
+        Session("A-2P", "C1", "Course A2", "lecture", 1, 2, "whole_section", ("SE-3A",), None, ("Alice",), 40, "lecture_hall", (), 1),
+        Session("A-3P", "C1", "Course A3", "lecture", 1, 3, "whole_section", ("SE-3A",), None, ("Alice",), 80, "lecture_hall", (), 2),
+    )
+    forced_data = ImportData(
+        settings,
+        morning_only,
+        {normalize_key("Alice"): teachers[normalize_key("Alice")]},
+        tight_rooms,
+        {normalize_key("SE-3A"): sections[normalize_key("SE-3A")]},
+        courses,
+        forced_sessions,
+    )
+    forced_res = solve(forced_data, SolveOptions(time_limit_seconds=5, random_seed=1))
+    assert forced_res.status in {"OPTIMAL", "FEASIBLE"}
+    assert validate(forced_data, forced_res.placements).ok
+    assert room_churn_metrics(forced_data, forced_res.placements)["mid_half_day_room_switches"] == 1
+
+
+def test_room_churn_metrics_excludes_labs_and_combined():
+    base = pair_tiny(home_room="R1")
+    sections = {
+        **base.sections,
+        normalize_key("SE-3B"): Section("SE-3B", "SE", "C", 3, 60, 30, 30, 4, "", "R1"),
+    }
+    rooms = {
+        **base.rooms,
+        normalize_key("R1B"): Room("R1B", "", 150, "lecture_hall", (), 3, ""),
+    }
+    lec2 = Session(
+        "A-LEC-2", "C1", "Data Structures 2", "tutorial", 1, 3,
+        "whole_section", ("SE-3A",), None, ("Alice",), 50, "lecture_hall", (), 4,
+    )
+    combined = Session(
+        "CMB-LEC", "C1", "Combined", "lecture", 1, 2,
+        "whole_section", ("SE-3A", "SE-3B"), None, ("Alice",), 100, "lecture_hall", (), 5,
+    )
+    data = replace(base, sections=sections, rooms=rooms, sessions=(*base.sessions, lec2, combined))
+    placements = (
+        Placement("A-LEC", 0, 1, 8 * 60, 10 * 60, "R1"),
+        Placement("A-LEC-2", 0, 1, 10 * 60, 13 * 60, "R1B"),  # switches R1 -> R1B mid-morning
+        Placement("CMB-LEC", 0, 1, 14 * 60, 16 * 60, "R1B"),  # combined excluded
+        Placement("A-LAB-G1", 0, 2, 8 * 60, 10 * 60, "R2"),  # labs excluded
+        Placement("A-LAB-G2", 0, 2, 10 * 60, 13 * 60, "R2"),
+    )
+    churn = room_churn_metrics(data, placements)
+    assert churn["non_home_room_sessions"] == 1
+    assert churn["mid_half_day_room_switches"] == 1

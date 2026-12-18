@@ -71,6 +71,8 @@ def upsert_import_data_into_term(
         "w_gap": data.settings.w_gap,
         "w_day_length": data.settings.w_day_length,
         "w_home_room": data.settings.w_home_room,
+        "w_extra_room": data.settings.w_extra_room,
+        "w_room_switch": data.settings.w_room_switch,
         "w_afternoon": data.settings.w_afternoon,
         "w_start": data.settings.w_start,
         "one_lab_per_half_day": data.settings.one_lab_per_half_day,

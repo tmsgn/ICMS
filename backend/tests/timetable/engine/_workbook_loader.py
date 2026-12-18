@@ -116,11 +116,13 @@ def load_sample_workbook(path: Path) -> ImportData:
         band_mode=_as_bool(kv.get("band_mode"), False),
         w_gap=_as_int(kv["w_gap"]) if "w_gap" in kv and _text(kv["w_gap"]) else 10,
         w_day_length=_as_int(kv["w_day_length"]) if "w_day_length" in kv and _text(kv["w_day_length"]) else 1,
-        w_home_room=_as_int(kv["w_home_room"]) if "w_home_room" in kv and _text(kv["w_home_room"]) else 40,
+        w_home_room=_as_int(kv["w_home_room"]) if "w_home_room" in kv and _text(kv["w_home_room"]) else 120,
         w_afternoon=_as_int(kv["w_afternoon"]) if "w_afternoon" in kv and _text(kv["w_afternoon"]) else 20,
         w_start=_as_int(kv["w_start"]) if "w_start" in kv and _text(kv["w_start"]) else 8,
         one_lab_per_half_day=_as_bool(kv.get("one_lab_per_half_day"), True),
         random_seed=_as_int(kv.get("random_seed")),
+        w_extra_room=_as_int(kv["w_extra_room"]) if "w_extra_room" in kv and _text(kv["w_extra_room"]) else 80,
+        w_room_switch=_as_int(kv["w_room_switch"]) if "w_room_switch" in kv and _text(kv["w_room_switch"]) else 60,
     )
 
     # TimeBlocks

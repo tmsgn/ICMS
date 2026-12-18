@@ -24,7 +24,9 @@ SETTINGS_ROWS = [
     ("band_mode", "no"),
     ("w_gap", 10),
     ("w_day_length", 1),
-    ("w_home_room", 40),
+    ("w_home_room", 120),
+    ("w_extra_room", 80),
+    ("w_room_switch", 60),
     ("w_afternoon", 20),
     ("w_start", 8),
     ("one_lab_per_half_day", "yes"),
@@ -151,7 +153,7 @@ WIDTHS = {
 
 COLUMN_NOTES = {
     "Settings": {
-        "key": "One of: title, working_days, solver_time_limit_seconds, ethiopian_time_labels, band_mode, w_gap, w_day_length, w_home_room, w_afternoon, one_lab_per_half_day, w_start, random_seed. Deprecated and ignored: regen_tolerance_percent, regen_min_change_percent (old workbooks still load).",
+        "key": "One of: title, working_days, solver_time_limit_seconds, ethiopian_time_labels, band_mode, w_gap, w_day_length, w_home_room, w_extra_room, w_room_switch, w_afternoon, one_lab_per_half_day, w_start, random_seed. Deprecated and ignored: regen_tolerance_percent, regen_min_change_percent (old workbooks still load).",
         "value": "The setting value. Working days use 1=Monday ... 7=Sunday.",
     },
     "TimeBlocks": {
@@ -255,7 +257,7 @@ NOTES = [
     "session_type may also be lec_tut (lecture+tutorial in one block; behaves like a lecture for scheduling).",
     "Band mode (band_mode=yes): a session starts at a band start and covers a whole number of consecutive bands inside one half-day (never across lunch); allowed lengths are computed from the data, e.g. 2,3,5 for 2+3 before/after lunch; not required to equal exactly one band.",
     "In band mode consecutive_periods must have an allowed placement; the importer error lists the allowed lengths.",
-    "Stage 9 (optional objective weights; non-negative integers): Settings.w_gap (default 10), Settings.w_day_length (1), Settings.w_home_room (40), Settings.w_afternoon (20). w_afternoon = weight on W_AFTERNOON*max(0,A-1) per group-day for non-lab afternoon sessions after lunch; labs excluded; no day-balancing term.",
+    "Stage 9+ (optional objective weights; non-negative integers): Settings.w_gap (default 10), Settings.w_day_length (1), Settings.w_home_room (120 per non-home session), Settings.w_extra_room (80 per extra lecture room beyond 1), Settings.w_room_switch (60 per consecutive half-day room switch), Settings.w_afternoon (20), Settings.w_start (8).",
     "Stage 12 (optional hard constraint; yes/no, default yes): Settings.one_lab_per_half_day. For every section, day and half-day (morning before lunch, afternoon after lunch) at most one lab block may start there; a lab pair is one block, a combined lab counts once per section. Lectures/tutorials/lec_tut unaffected. When no, behaviour is as before.",
     "Stage 8 (optional, backward compatible): Sessions.pair_key (non-empty; exactly 2 sessions share it = a lab PAIR; same day, same half-day, back-to-back, same room; both scope=group, same section(s), different groups G1/G2, same teachers, same required_room_type, weekly_frequency 1; consecutive_periods sum must fit the longest half-day) and Sections.home_room (room code; SOFT home-room preference; unknown room = error; smaller-than-enrollment or lab room = warning).",
 ]

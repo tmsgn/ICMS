@@ -385,9 +385,11 @@ def _parse_settings(
 
     w_gap = _weight("w_gap", 10)
     w_day_length = _weight("w_day_length", 1)
-    w_home_room = _weight("w_home_room", 40)
+    w_home_room = _weight("w_home_room", 120)
     w_afternoon = _weight("w_afternoon", 20)
     w_start = _weight("w_start", 8)
+    w_extra_room = _weight("w_extra_room", 80)
+    w_room_switch = _weight("w_room_switch", 60)
 
     # Deprecated Stage 13 keys: still validated so old workbooks load, ignored
     # by the Stage 14 solver/UI/template.
@@ -445,6 +447,8 @@ def _parse_settings(
         w_gap, w_day_length, w_home_room, w_afternoon, w_start,
         one_lab_per_half_day, regen_tolerance_percent, regen_min_change_percent,
         random_seed,
+        w_extra_room=w_extra_room,
+        w_room_switch=w_room_switch,
     )
 
 

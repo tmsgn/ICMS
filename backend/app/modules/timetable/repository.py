@@ -89,11 +89,13 @@ def load_term_import_data(
         band_mode=bool(cfg.get("band_mode", False)),
         w_gap=int(cfg.get("w_gap", 10)),
         w_day_length=int(cfg.get("w_day_length", 1)),
-        w_home_room=int(cfg.get("w_home_room", 40)),
+        w_home_room=int(cfg.get("w_home_room", 120)),
         w_afternoon=int(cfg.get("w_afternoon", 20)),
         w_start=int(cfg.get("w_start", 8)),
         one_lab_per_half_day=bool(cfg.get("one_lab_per_half_day", True)),
         random_seed=int(cfg["random_seed"]) if cfg.get("random_seed") is not None else None,
+        w_extra_room=int(cfg.get("w_extra_room", 80)),
+        w_room_switch=int(cfg.get("w_room_switch", 60)),
     )
 
     tb_rows = list(
