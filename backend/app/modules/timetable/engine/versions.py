@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from .keys import normalize_key
 from .models import ImportData, Placement
-from .rules import group_day_metrics, rooms_per_section
+from .rules import group_day_metrics, room_churn_metrics, rooms_per_section
 
 MAX_KEPT_VERSIONS = 10
 
@@ -100,6 +100,7 @@ def version_metrics(
     """Compute quality summary metrics for one timetable version."""
     group_metrics = group_day_metrics(data, placements)
     rooms = rooms_per_section(data, placements)
+    churn = room_churn_metrics(data, placements)
     return {
         "group_days_over_8_periods": group_metrics["group_days_over_8_periods"],
         "days_starting_after_first_band": group_metrics["days_starting_after_first_band"],
@@ -115,6 +116,8 @@ def version_metrics(
         "sections_using_more_than_one_room": sum(
             1 for row in rooms if row["distinct_rooms"] > 1
         ),
+        "non_home_room_sessions": churn["non_home_room_sessions"],
+        "mid_half_day_room_switches": churn["mid_half_day_room_switches"],
         "section_half_days_with_multiple_lab_blocks": group_metrics[
             "section_half_days_with_multiple_lab_blocks"
         ],

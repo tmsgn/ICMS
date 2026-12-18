@@ -33,7 +33,7 @@ class Settings:
     # Objective weights (optional Settings keys; defaults match BDU calibration)
     w_gap: int = 10
     w_day_length: int = 1
-    w_home_room: int = 40
+    w_home_room: int = 120
     w_afternoon: int = 20
     # Soft morning/start-early weight (optimisation phase only)
     w_start: int = 8
@@ -43,6 +43,9 @@ class Settings:
     regen_tolerance_percent: int = 5
     regen_min_change_percent: int = 10
     random_seed: int | None = None  # blank = new random seed; used by first Generate
+    # Soft room-stability weights (optimisation phase only; never cause infeasibility)
+    w_extra_room: int = 80
+    w_room_switch: int = 60
 
 
 @dataclass(frozen=True)

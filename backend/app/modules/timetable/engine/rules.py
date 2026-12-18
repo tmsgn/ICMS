@@ -340,6 +340,66 @@ def rooms_per_section(data, placements) -> list[dict]:
     return rows
 
 
+def room_churn_metrics(data, placements) -> dict[str, int]:
+    """Compute soft room-stability metrics for single-section non-lab sessions.
+
+    Counts:
+    - ``non_home_room_sessions``: placed single-section non-lab occurrences
+      whose assigned room differs from ``section.home_room`` (when set).
+    - ``mid_half_day_room_switches``: consecutive back-to-back non-lab
+      occurrences for the same section (or student group if group-scoped) in the
+      same day and half-day that use different rooms.
+    """
+    sessions = {normalize_key(session.code): session for session in data.sessions}
+    blocks = data.time_blocks
+    start_to_index = {
+        blocks[index].start: index
+        for index, block in enumerate(blocks)
+        if block.kind == "teaching"
+    }
+
+    non_home = 0
+    has_group_nonlab: set[str] = set()
+    for session in data.sessions:
+        if session.session_type.casefold() != "lab" and len(session.section_codes) == 1:
+            if session.scope != "whole_section":
+                has_group_nonlab.add(normalize_key(session.section_codes[0]))
+
+    per_stream_half: dict[tuple[str, int, int], list] = defaultdict(list)
+    for placement in placements:
+        session = sessions.get(normalize_key(placement.session_code))
+        if session is None or session.session_type.casefold() == "lab":
+            continue
+        if len(session.section_codes) != 1:
+            continue
+        section_key = normalize_key(session.section_codes[0])
+        section = data.sections.get(section_key)
+        if section is not None and section.home_room.strip():
+            if normalize_key(placement.room_code) != normalize_key(section.home_room):
+                non_home += 1
+        start_index = start_to_index.get(placement.start)
+        if start_index is None:
+            continue
+        half = half_of_block(blocks, start_index)
+        if section_key in has_group_nonlab:
+            for group in occupied_group_keys(session):
+                per_stream_half[(normalize_key(group), placement.day, half)].append(placement)
+        else:
+            per_stream_half[(section_key, placement.day, half)].append(placement)
+
+    switches = 0
+    for group_placements in per_stream_half.values():
+        group_placements.sort(key=lambda item: item.start)
+        for prev, curr in zip(group_placements, group_placements[1:]):
+            if prev.end == curr.start and normalize_key(prev.room_code) != normalize_key(curr.room_code):
+                switches += 1
+
+    return {
+        "non_home_room_sessions": non_home,
+        "mid_half_day_room_switches": switches,
+    }
+
+
 
 def is_lab_session(session: Session) -> bool:
     """Stage 12: scheduled lab sessions (not lectures/tutorials/lec_tut)."""

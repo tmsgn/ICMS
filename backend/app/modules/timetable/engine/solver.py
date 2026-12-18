@@ -37,11 +37,12 @@ TWO_PHASE_FEASIBILITY_SHARE = 0.6
 MAX_PHASE_ONE_SECONDS = 60.0
 MAX_WORKERS = 8
 
-# Stage 8 soft weights. Gap penalty is 10; W_HOME must be 3x-5x the gap weight;
-# day-length penalty stays small relative to W_HOME.
-# Stage 9: optional Settings keys override (w_gap, w_day_length, w_home_room, w_afternoon).
+# Soft weights. Gap penalty is 10; room-stability weights keep sections in their
+# home_room and consolidate overflow while remaining soft.
 GAP_WEIGHT = 10
-W_HOME = 40
+W_HOME = 120
+W_EXTRA_ROOM = 80
+W_ROOM_SWITCH = 60
 W_DAY_LENGTH = 1
 W_AFTERNOON = 20
 W_START = 8
@@ -685,20 +686,23 @@ def _add_home_room_terms(
     variables: list[list[tuple[_Choice, cp_model.IntVar]]],
     terms: list[object],
 ) -> None:
-    """Stage 8 SOFT home-room terms (optimisation phase only; never infeasible).
+    """Soft home-room & room-stability terms (optimisation phase only; never infeasible).
 
-    For every section S and room R that can host one of S's non-lab sessions
-    (lecture, tutorial, lec_tut), a Boolean uses[S,R] is true when any such
-    session of S is placed in R. Lab sessions and combined sessions (more than
-    one section) are excluded.
-      home_room H set:   penalty W_HOME * (rooms other than H that S uses)
-      no home_room:      penalty W_HOME * (distinct rooms used by S minus 1)
+    Applies to single-section non-lab sessions (lecture, tutorial, lec_tut):
+      - ``w_home_room``: per occurrence placed outside ``section.home_room`` (when set)
+      - ``w_extra_room``: per distinct non-lab room beyond 1 used by the section in a week
+      - ``w_room_switch``: per room switch between consecutive non-lab periods within a half-day
     """
     from .keys import normalize_key
 
     w_home = getattr(data.settings, "w_home_room", W_HOME)
+    w_extra_room = getattr(data.settings, "w_extra_room", W_EXTRA_ROOM)
+    w_room_switch = getattr(data.settings, "w_room_switch", W_ROOM_SWITCH)
+    if w_home <= 0 and w_extra_room <= 0 and w_room_switch <= 0:
+        return
+
     rooms = list(data.rooms.values())
-    # relevant sessions per section key
+    blocks = data.time_blocks
     relevant: dict[str, list[tuple[Session, list[tuple[_Choice, cp_model.IntVar]]]]] = (
         defaultdict(list)
     )
@@ -717,43 +721,81 @@ def _add_home_room_terms(
         members = relevant.get(section_key, [])
         if not members:
             continue
-        # rooms that can host at least one relevant session
-        hosting: list[str] = []
-        for room in rooms:
-            if any(room_fits(room, session) for session, _entries in members):
-                hosting.append(room.code)
-        if not hosting:
-            continue
-        room_keys = {room.code.casefold(): room.code for room in rooms}
-        uses: dict[str, cp_model.IntVar] = {}
-        for room_code in hosting:
-            room_key = room_code.casefold()
-            feeders = [
-                variable
-                for session, entries in members
-                for choice, variable in entries
-                if choice.room_code.casefold() == room_key
-            ]
-            flag = model.NewBoolVar(
-                f"uses_{section_key}_{room_keys.get(room_key, room_code)}"
-            )
-            if feeders:
-                model.AddMaxEquality(flag, feeders)
-            else:
-                model.Add(flag == 0)
-            uses[room_key] = flag
+
         home = section.home_room.strip().casefold() if section.home_room else ""
-        if home:
-            other = [
-                flag for room_key, flag in uses.items() if room_key != home
-            ]
-            if other:
-                terms.append(w_home * sum(other))
-        else:
-            total = sum(uses.values())
-            # penalty = W_HOME * (k - 1); every section with a relevant session
-            # uses >= 1 room, so total - 1 >= 0.
-            terms.append(w_home * (total - 1))
+        # 1. Per-session penalty when placed outside home_room
+        if w_home > 0 and home:
+            for _session, entries in members:
+                for choice, variable in entries:
+                    if choice.room_code.casefold() != home:
+                        terms.append(w_home * variable)
+
+        # 2. Weekly extra lecture rooms beyond 1 per section
+        if w_extra_room > 0:
+            hosting: list[str] = []
+            for room in rooms:
+                if any(room_fits(room, session) for session, _entries in members):
+                    hosting.append(room.code)
+            if len(hosting) > 1:
+                uses: list[cp_model.IntVar] = []
+                for room_code in hosting:
+                    room_key = room_code.casefold()
+                    flag = model.NewBoolVar(f"uses_{section_key}_{room_key}")
+                    any_task = False
+                    for _session, entries in members:
+                        task_feeders = [
+                            variable
+                            for choice, variable in entries
+                            if choice.room_code.casefold() == room_key
+                        ]
+                        if task_feeders:
+                            any_task = True
+                            # Since exactly 1 choice per task is selected, sum(task_feeders) <= 1;
+                            # bounding flag >= sum(task_feeders) is tighter in the LP relaxation than MaxEquality.
+                            model.Add(sum(task_feeders) <= flag)
+                    if not any_task:
+                        model.Add(flag == 0)
+                    uses.append(flag)
+                terms.append(w_extra_room * (sum(uses) - 1))
+
+        # 3. Consecutive mid-half-day room switch penalty
+        if w_room_switch > 0 and len(members) >= 2:
+            has_group_scope = any(session.scope != "whole_section" for session, _ in members)
+            ends: dict[tuple[str, int, int, int], dict[str, list[cp_model.IntVar]]] = defaultdict(
+                lambda: defaultdict(list)
+            )
+            starts: dict[tuple[str, int, int, int], dict[str, list[cp_model.IntVar]]] = defaultdict(
+                lambda: defaultdict(list)
+            )
+            for session, entries in members:
+                streams = (
+                    tuple(g.casefold() for g in occupied_group_keys(session))
+                    if has_group_scope
+                    else (section_key,)
+                )
+                for choice, variable in entries:
+                    half = half_of_block(blocks, choice.start_index)
+                    room_key = choice.room_code.casefold()
+                    for stream in streams:
+                        ends[(stream, choice.day, half, choice.end)][room_key].append(variable)
+                        starts[(stream, choice.day, half, choice.start)][room_key].append(variable)
+            for key in sorted(set(ends) & set(starts)):
+                ends_by_room = ends[key]
+                starts_by_room = starts[key]
+                if len(set(ends_by_room) | set(starts_by_room)) < 2:
+                    continue
+                stream, day, half, minute = key
+                sw = model.NewBoolVar(f"rsw_{stream}_{day}_{half}_{minute}")
+                for r_end, end_vars in ends_by_room.items():
+                    other_starts = [
+                        v
+                        for r_start, vs in starts_by_room.items()
+                        if r_start != r_end
+                        for v in vs
+                    ]
+                    if other_starts:
+                        model.Add(sw >= sum(end_vars) + sum(other_starts) - 1)
+                terms.append(w_room_switch * sw)
 
 
 def _extract(
