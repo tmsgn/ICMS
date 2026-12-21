@@ -410,6 +410,108 @@
         ]
       }
     },
+    "/timetable/terms/{term_id}/settings": {
+      "get": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Get Term Settings",
+        "operationId": "get_term_settings_timetable_terms__term_id__settings_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermSettingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Update Term Settings",
+        "operationId": "update_term_settings_timetable_terms__term_id__settings_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermSettingsUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermSettingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/timetable/terms/{term_id}/import/batches": {
       "get": {
         "tags": [
@@ -1592,12 +1694,40 @@
             }
           },
           {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "full",
+                    "sections",
+                    "teachers",
+                    "rooms"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
+            }
+          },
+          {
             "name": "sections",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "boolean",
-              "default": true,
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "Sections"
             }
           },
@@ -1606,8 +1736,14 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "boolean",
-              "default": false,
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "Teachers"
             }
           },
@@ -1616,8 +1752,14 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "boolean",
-              "default": false,
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "title": "Rooms"
             }
           }
@@ -2455,6 +2597,257 @@
           "second_session_code"
         ],
         "title": "SwapRequest"
+      },
+      "TermSettingsPayload": {
+        "properties": {
+          "solver_time_limit_seconds": {
+            "type": "integer",
+            "maximum": 600.0,
+            "minimum": 5.0,
+            "title": "Solver Time Limit Seconds",
+            "default": 120
+          },
+          "w_gap": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "W Gap",
+            "default": 10
+          },
+          "w_day_length": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "W Day Length",
+            "default": 1
+          },
+          "w_home_room": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "W Home Room",
+            "default": 120
+          },
+          "w_extra_room": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "W Extra Room",
+            "default": 80
+          },
+          "w_room_switch": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "W Room Switch",
+            "default": 60
+          },
+          "w_afternoon": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "W Afternoon",
+            "default": 20
+          },
+          "w_start": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "W Start",
+            "default": 8
+          },
+          "band_mode": {
+            "type": "boolean",
+            "title": "Band Mode",
+            "default": false
+          },
+          "one_lab_per_half_day": {
+            "type": "boolean",
+            "title": "One Lab Per Half Day",
+            "default": true
+          },
+          "random_seed": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483646.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Random Seed"
+          }
+        },
+        "type": "object",
+        "title": "TermSettingsPayload"
+      },
+      "TermSettingsResponse": {
+        "properties": {
+          "term_id": {
+            "type": "integer",
+            "title": "Term Id"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/TermSettingsPayload"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/TermSettingsPayload"
+          }
+        },
+        "type": "object",
+        "required": [
+          "term_id",
+          "settings",
+          "defaults"
+        ],
+        "title": "TermSettingsResponse"
+      },
+      "TermSettingsUpdateRequest": {
+        "properties": {
+          "solver_time_limit_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 600.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solver Time Limit Seconds"
+          },
+          "w_gap": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "W Gap"
+          },
+          "w_day_length": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "W Day Length"
+          },
+          "w_home_room": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "W Home Room"
+          },
+          "w_extra_room": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "W Extra Room"
+          },
+          "w_room_switch": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "W Room Switch"
+          },
+          "w_afternoon": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "W Afternoon"
+          },
+          "w_start": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "W Start"
+          },
+          "band_mode": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Band Mode"
+          },
+          "one_lab_per_half_day": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "One Lab Per Half Day"
+          },
+          "random_seed": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483646.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Random Seed"
+          }
+        },
+        "type": "object",
+        "title": "TermSettingsUpdateRequest"
       },
       "UndoRedoRequest": {
         "properties": {
