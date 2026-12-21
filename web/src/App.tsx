@@ -10,6 +10,7 @@ import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PublicTimetablePage } from "./pages/PublicTimetablePage";
 import { TermsImportsPage } from "./pages/TermsImportsPage";
+import { TimetableSettingsPage } from "./pages/TimetableSettingsPage";
 import { VersionViewerPage } from "./pages/VersionViewerPage";
 import { UserRole } from "./api/client";
 
@@ -62,6 +63,14 @@ export function AppRoutes() {
           element={
             <ProtectedRoute allowedRoles={TIMETABLE_ROLES}>
               <ExamSchedulePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="timetable/settings"
+          element={
+            <ProtectedRoute allowedRoles={TIMETABLE_ROLES}>
+              <TimetableSettingsPage />
             </ProtectedRoute>
           }
         />

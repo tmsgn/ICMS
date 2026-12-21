@@ -265,6 +265,12 @@ def main() -> None:
                 page.get_by_role("heading", name="Exam Configuration").wait_for(timeout=10_000)
                 reports.append(_run_axe(page, "/staff/timetable/exams"))
 
+                # 8. Solver Settings Panel
+                page.goto(f"{web_url}/staff/timetable/settings", wait_until="domcontentloaded")
+                page.get_by_role("heading", name="Solver Settings").wait_for(timeout=10_000)
+                page.get_by_label("Keep classes in home room").wait_for(timeout=10_000)
+                reports.append(_run_axe(page, "/staff/timetable/settings"))
+
                 ctx.close()
                 browser.close()
 

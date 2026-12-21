@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any, Literal
@@ -109,6 +110,58 @@ _officer = require_roles(ROLE_TIMETABLE_OFFICER, ROLE_ADMIN)
 _CANCEL_EVENTS: dict[int, threading.Event] = {}
 _CANCEL_LOCK = threading.Lock()
 
+# Bounded LRU cache for (db_bind_key, version_id, last_modified) -> (ImportData, placements).
+_VERSION_PROBLEM_CACHE_MAX = 16
+_VERSION_PROBLEM_CACHE: OrderedDict[tuple[str, int, str], tuple[Any, Any]] = OrderedDict()
+_CACHE_LOCK = threading.Lock()
+
+
+def _bind_cache_prefix(db: Session) -> str:
+    bind = db.get_bind()
+    return f"{id(bind)}:{bind.url}"
+
+
+def _invalidate_bind_cache(db: Session) -> None:
+    prefix = _bind_cache_prefix(db)
+    with _CACHE_LOCK:
+        stale = [k for k in _VERSION_PROBLEM_CACHE if k[0] == prefix]
+        for k in stale:
+            _VERSION_PROBLEM_CACHE.pop(k, None)
+
+
+def _get_cached_version_problem(
+    db: Session, version: TTVersion, last_modified: str
+) -> tuple[Any, Any, bool]:
+    key = (_bind_cache_prefix(db), version.id, last_modified)
+    with _CACHE_LOCK:
+        cached = _VERSION_PROBLEM_CACHE.get(key)
+        if cached is not None:
+            _VERSION_PROBLEM_CACHE.move_to_end(key)
+            return cached[0], cached[1], True
+    data = load_term_import_data(db, version.term_id)
+    placements = load_version_placements(db, version.id)
+    with _CACHE_LOCK:
+        _VERSION_PROBLEM_CACHE[key] = (data, placements)
+        _VERSION_PROBLEM_CACHE.move_to_end(key)
+        while len(_VERSION_PROBLEM_CACHE) > _VERSION_PROBLEM_CACHE_MAX:
+            _VERSION_PROBLEM_CACHE.popitem(last=False)
+    return data, placements, False
+
+
+DEFAULT_TERM_SETTINGS: dict[str, Any] = {
+    "solver_time_limit_seconds": 120,
+    "w_gap": 10,
+    "w_day_length": 1,
+    "w_home_room": 120,
+    "w_extra_room": 80,
+    "w_room_switch": 60,
+    "w_afternoon": 20,
+    "w_start": 8,
+    "band_mode": False,
+    "one_lab_per_half_day": True,
+    "random_seed": None,
+}
+
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -128,6 +181,40 @@ class CreateTermRequest(BaseModel):
 class GenerateRequest(BaseModel):
     time_limit_seconds: int | None = None
     random_seed: int | None = None
+
+
+class TermSettingsPayload(BaseModel):
+    solver_time_limit_seconds: int = Field(default=120, ge=5, le=600)
+    w_gap: int = Field(default=10, ge=0, le=1000)
+    w_day_length: int = Field(default=1, ge=0, le=1000)
+    w_home_room: int = Field(default=120, ge=0, le=1000)
+    w_extra_room: int = Field(default=80, ge=0, le=1000)
+    w_room_switch: int = Field(default=60, ge=0, le=1000)
+    w_afternoon: int = Field(default=20, ge=0, le=1000)
+    w_start: int = Field(default=8, ge=0, le=1000)
+    band_mode: bool = False
+    one_lab_per_half_day: bool = True
+    random_seed: int | None = Field(default=None, ge=0, le=2_147_483_646)
+
+
+class TermSettingsUpdateRequest(BaseModel):
+    solver_time_limit_seconds: int | None = Field(default=None, ge=5, le=600)
+    w_gap: int | None = Field(default=None, ge=0, le=1000)
+    w_day_length: int | None = Field(default=None, ge=0, le=1000)
+    w_home_room: int | None = Field(default=None, ge=0, le=1000)
+    w_extra_room: int | None = Field(default=None, ge=0, le=1000)
+    w_room_switch: int | None = Field(default=None, ge=0, le=1000)
+    w_afternoon: int | None = Field(default=None, ge=0, le=1000)
+    w_start: int | None = Field(default=None, ge=0, le=1000)
+    band_mode: bool | None = None
+    one_lab_per_half_day: bool | None = None
+    random_seed: int | None = Field(default=None, ge=0, le=2_147_483_646)
+
+
+class TermSettingsResponse(BaseModel):
+    term_id: int
+    settings: TermSettingsPayload
+    defaults: TermSettingsPayload
 
 
 class MoveRequest(BaseModel):
@@ -241,6 +328,73 @@ def list_terms(
         }
         for t in terms
     ]
+
+
+def _resolve_term_settings(term: TTTerm) -> TermSettingsPayload:
+    raw = term.default_settings or {}
+    merged: dict[str, Any] = {}
+    for key, default_val in DEFAULT_TERM_SETTINGS.items():
+        if key in raw and raw[key] is not None:
+            merged[key] = raw[key]
+        else:
+            merged[key] = default_val
+    return TermSettingsPayload(**merged)
+
+
+@router.get("/terms/{term_id}/settings", response_model=TermSettingsResponse)
+def get_term_settings(
+    term_id: int,
+    _user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> TermSettingsResponse:
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    return TermSettingsResponse(
+        term_id=term.id,
+        settings=_resolve_term_settings(term),
+        defaults=TermSettingsPayload(**DEFAULT_TERM_SETTINGS),
+    )
+
+
+@router.patch("/terms/{term_id}/settings", response_model=TermSettingsResponse)
+def update_term_settings(
+    term_id: int,
+    payload: TermSettingsUpdateRequest,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> TermSettingsResponse:
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    current_cfg = dict(term.default_settings or {})
+    updates: dict[str, Any] = {}
+    for field_name in payload.model_fields_set:
+        value = getattr(payload, field_name)
+        if field_name != "random_seed" and value is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Setting '{field_name}' cannot be null.",
+            )
+        current_cfg[field_name] = value
+        updates[field_name] = value
+    term.default_settings = current_cfg
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="timetable_settings_update",
+        entity_type="timetable_term",
+        entity_id=term.id,
+        details={"updates": updates},
+    )
+    db.commit()
+    db.refresh(term)
+    _invalidate_bind_cache(db)
+    return TermSettingsResponse(
+        term_id=term.id,
+        settings=_resolve_term_settings(term),
+        defaults=TermSettingsPayload(**DEFAULT_TERM_SETTINGS),
+    )
 
 
 # ------------------------------------------------------------------ term-scoped workbook import
@@ -512,6 +666,7 @@ def confirm_term_workbook(
         details={"term_id": term_id, "filename": batch.filename, "counts": merged_counts},
     )
     db.commit()
+    _invalidate_bind_cache(db)
     return {
         "batch_id": batch.id,
         "term_id": term_id,
@@ -582,7 +737,8 @@ def _run_class_solve_job(
             job.started_at = _utcnow()
             db.commit()
 
-            data = load_term_import_data(db, term_id)
+            snapshot = dict(job.settings_snapshot or {})
+            data = load_term_import_data(db, term_id, settings_override=snapshot)
 
         result = solve(
             data,
@@ -703,14 +859,27 @@ def _start_generation(
     seed: int,
     action: str,
 ) -> TTGenerationJob:
-    limit = int(time_limit_seconds or core_settings.SOLVER_TIME_LIMIT_SECONDS)
+    cfg = term.default_settings or {}
+    fallback_limit = cfg.get("solver_time_limit_seconds")
+    limit = int(
+        time_limit_seconds
+        if time_limit_seconds is not None
+        else (fallback_limit if fallback_limit is not None else core_settings.SOLVER_TIME_LIMIT_SECONDS)
+    )
+    resolved = _resolve_term_settings(term).model_dump()
+    snapshot = {
+        **(term.default_settings or {}),
+        **resolved,
+        "solver_time_limit_seconds": limit,
+        "random_seed": seed,
+    }
     job = TTGenerationJob(
         term_id=term.id,
         schedule_type="class",
         status="queued",
         time_limit_seconds=limit,
         seed=seed,
-        settings_snapshot=dict(term.default_settings or {}),
+        settings_snapshot=snapshot,
         created_by=user.id,
     )
     db.add(job)
@@ -754,7 +923,12 @@ def start_generation(
     if term is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
     req = payload or GenerateRequest()
-    seed = req.random_seed if req.random_seed is not None else draw_seed()
+    term_seed = (term.default_settings or {}).get("random_seed")
+    seed = (
+        req.random_seed
+        if req.random_seed is not None
+        else (int(term_seed) if term_seed is not None else draw_seed())
+    )
     job = _start_generation(
         db, term, user=user, time_limit_seconds=req.time_limit_seconds, seed=seed, action="timetable_generate"
     )
@@ -804,6 +978,35 @@ def get_job_status(
     job = db.get(TTGenerationJob, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+    completeness: dict[str, int] | None = None
+    if job.status == "done" and job.version_id and job.schedule_type == "class":
+        ver = db.get(TTVersion, job.version_id)
+        if ver is not None:
+            m = ver.metrics_json or {}
+            req_sess = m.get("required_sessions")
+            sch_sess = m.get("scheduled_sessions")
+            unp_sess = m.get("unplaced_sessions")
+            req_per = m.get("required_periods")
+            sch_per = m.get("scheduled_periods")
+            if all(isinstance(x, int) for x in (req_sess, sch_sess, unp_sess, req_per, sch_per)):
+                completeness = {
+                    "required_sessions": int(req_sess),
+                    "scheduled_sessions": int(sch_sess),
+                    "unplaced_sessions": int(unp_sess),
+                    "required_periods": int(req_per),
+                    "scheduled_periods": int(sch_per),
+                }
+            else:
+                d = load_term_import_data(db, ver.term_id)
+                pl = load_version_placements(db, ver.id)
+                vm = version_metrics(d, pl)
+                completeness = {
+                    "required_sessions": int(vm["required_sessions"]),
+                    "scheduled_sessions": int(vm["scheduled_sessions"]),
+                    "unplaced_sessions": int(vm["unplaced_sessions"]),
+                    "required_periods": int(vm["required_periods"]),
+                    "scheduled_periods": int(vm["scheduled_periods"]),
+                }
     return {
         "job_id": job.id,
         "term_id": job.term_id,
@@ -815,6 +1018,7 @@ def get_job_status(
         "error_message": job.error_message,
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+        "completeness": completeness,
     }
 
 
@@ -930,6 +1134,7 @@ def get_version(
         "history_trimmed": hist["history_trimmed"],
         "trimmed_count": hist["trimmed_count"],
         "edit_history": hist["edit_history"],
+        "settings": dict(version.settings_json or {}),
         "metrics": version.metrics_json,
         "placements": placements,
         "violations": [format_violation(v.kind, v.message, data) for v in violations],
@@ -1186,8 +1391,10 @@ def get_feasible_moves(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
 
     session_code, occurrence = _parse_placement_ref(placement_ref)
-    data = load_term_import_data(db, version.term_id)
-    current = load_version_placements(db, version.id)
+    last_modified = version_last_modified_token(version)
+    t_load0 = time.perf_counter()
+    data, current, cache_hit = _get_cached_version_problem(db, version, last_modified)
+    load_ms = round((time.perf_counter() - t_load0) * 1000.0, 2)
     sessions_by_key = {normalize_key(s.code): s for s in data.sessions}
     primary_sess = sessions_by_key.get(normalize_key(session_code))
     primary_place = next(
@@ -1214,8 +1421,8 @@ def get_feasible_moves(
     elif is_combined:
         unit_description = f"Combined session ({len(primary_sess.section_codes)} sections move together)"
 
-    last_modified = version_last_modified_token(version)
     if version.status == "published":
+        total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         return {
             "version_id": version.id,
             "last_modified": last_modified,
@@ -1233,9 +1440,17 @@ def get_feasible_moves(
             "has_any_valid_swap": False,
             "blocking_summary": [],
             "slots": [],
-            "compute_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            "compute_ms": total_ms,
+            "timings_ms": {
+                "load_ms": load_ms,
+                "compute_ms": 0.0,
+                "serialize_ms": 0.0,
+                "total_ms": total_ms,
+                "cache_hit": cache_hit,
+            },
         }
 
+    t_comp0 = time.perf_counter()
     feas = compute_feasible_moves(
         data,
         current,
@@ -1243,6 +1458,8 @@ def get_feasible_moves(
         occurrence=primary_place.occurrence,
         include_swaps=True,
     )
+    compute_ms = round((time.perf_counter() - t_comp0) * 1000.0, 2)
+    t_ser0 = time.perf_counter()
 
     slots_out: list[dict[str, Any]] = []
     for slot in feas.slots:
@@ -1307,6 +1524,7 @@ def get_feasible_moves(
             }
         )
 
+    serialize_ms = round((time.perf_counter() - t_ser0) * 1000.0, 2)
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     return {
         "version_id": version.id,
@@ -1329,6 +1547,13 @@ def get_feasible_moves(
         ],
         "slots": slots_out,
         "compute_ms": elapsed_ms,
+        "timings_ms": {
+            "load_ms": load_ms,
+            "compute_ms": compute_ms,
+            "serialize_ms": serialize_ms,
+            "total_ms": elapsed_ms,
+            "cache_hit": cache_hit,
+        },
     }
 
 

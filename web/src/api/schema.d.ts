@@ -141,6 +141,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/timetable/terms/{term_id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Term Settings */
+        get: operations["get_term_settings_timetable_terms__term_id__settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Term Settings */
+        patch: operations["update_term_settings_timetable_terms__term_id__settings_patch"];
+        trace?: never;
+    };
     "/timetable/terms/{term_id}/import/batches": {
         parameters: {
             query?: never;
@@ -838,6 +856,93 @@ export interface components {
             /** Expected Last Modified */
             expected_last_modified?: string | null;
         };
+        /** TermSettingsPayload */
+        TermSettingsPayload: {
+            /**
+             * Solver Time Limit Seconds
+             * @default 120
+             */
+            solver_time_limit_seconds: number;
+            /**
+             * W Gap
+             * @default 10
+             */
+            w_gap: number;
+            /**
+             * W Day Length
+             * @default 1
+             */
+            w_day_length: number;
+            /**
+             * W Home Room
+             * @default 120
+             */
+            w_home_room: number;
+            /**
+             * W Extra Room
+             * @default 80
+             */
+            w_extra_room: number;
+            /**
+             * W Room Switch
+             * @default 60
+             */
+            w_room_switch: number;
+            /**
+             * W Afternoon
+             * @default 20
+             */
+            w_afternoon: number;
+            /**
+             * W Start
+             * @default 8
+             */
+            w_start: number;
+            /**
+             * Band Mode
+             * @default false
+             */
+            band_mode: boolean;
+            /**
+             * One Lab Per Half Day
+             * @default true
+             */
+            one_lab_per_half_day: boolean;
+            /** Random Seed */
+            random_seed?: number | null;
+        };
+        /** TermSettingsResponse */
+        TermSettingsResponse: {
+            /** Term Id */
+            term_id: number;
+            settings: components["schemas"]["TermSettingsPayload"];
+            defaults: components["schemas"]["TermSettingsPayload"];
+        };
+        /** TermSettingsUpdateRequest */
+        TermSettingsUpdateRequest: {
+            /** Solver Time Limit Seconds */
+            solver_time_limit_seconds?: number | null;
+            /** W Gap */
+            w_gap?: number | null;
+            /** W Day Length */
+            w_day_length?: number | null;
+            /** W Home Room */
+            w_home_room?: number | null;
+            /** W Extra Room */
+            w_extra_room?: number | null;
+            /** W Room Switch */
+            w_room_switch?: number | null;
+            /** W Afternoon */
+            w_afternoon?: number | null;
+            /** W Start */
+            w_start?: number | null;
+            /** Band Mode */
+            band_mode?: boolean | null;
+            /** One Lab Per Half Day */
+            one_lab_per_half_day?: boolean | null;
+            /** Random Seed */
+            random_seed?: number | null;
+        };
         /** UndoRedoRequest */
         UndoRedoRequest: {
             /** Expected Last Modified */
@@ -1122,6 +1227,72 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_term_settings_timetable_terms__term_id__settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TermSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_term_settings_timetable_terms__term_id__settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermSettingsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TermSettingsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1836,9 +2007,10 @@ export interface operations {
     export_version_pdf_timetable_versions__version_id__export_pdf_get: {
         parameters: {
             query?: {
-                sections?: boolean;
-                teachers?: boolean;
-                rooms?: boolean;
+                scope?: ("full" | "sections" | "teachers" | "rooms") | null;
+                sections?: boolean | null;
+                teachers?: boolean | null;
+                rooms?: boolean | null;
             };
             header?: never;
             path: {

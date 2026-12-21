@@ -1,0 +1,567 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  CheckCircle2,
+  RotateCcw,
+  Save,
+  Settings2,
+} from "lucide-react";
+import { api, ApiError, TermSettings } from "../api/client";
+import { EmptyState, useDocumentTitle } from "../components/ui";
+import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
+
+interface NumericSettingSpec {
+  key:
+    | "solver_time_limit_seconds"
+    | "w_home_room"
+    | "w_extra_room"
+    | "w_room_switch"
+    | "w_gap"
+    | "w_afternoon"
+    | "w_start"
+    | "w_day_length";
+  label: string;
+  helper: string;
+  min: number;
+  max: number;
+  group: "runtime" | "rooms" | "student_day";
+}
+
+const NUMERIC_SETTINGS: ReadonlyArray<NumericSettingSpec> = [
+  {
+    key: "solver_time_limit_seconds",
+    label: "Solver time limit (seconds)",
+    helper: "Maximum search time per generation run (5–600). Larger faculties typically need 60–180 s.",
+    min: 5,
+    max: 600,
+    group: "runtime",
+  },
+  {
+    key: "w_home_room",
+    label: "Keep classes in home room",
+    helper: "Penalty for each lecture or tutorial placed outside the section's assigned home room (0–1000).",
+    min: 0,
+    max: 1000,
+    group: "rooms",
+  },
+  {
+    key: "w_extra_room",
+    label: "Avoid extra rooms per week",
+    helper: "Penalty for each additional lecture room beyond 1 used by a section in a week (0–1000).",
+    min: 0,
+    max: 1000,
+    group: "rooms",
+  },
+  {
+    key: "w_room_switch",
+    label: "Avoid mid-half-day room switches",
+    helper: "Penalty when back-to-back lectures in the same half-day change rooms (0–1000).",
+    min: 0,
+    max: 1000,
+    group: "rooms",
+  },
+  {
+    key: "w_gap",
+    label: "Avoid student idle gaps",
+    helper: "Penalty per empty teaching period between a student group's classes on the same day (0–1000).",
+    min: 0,
+    max: 1000,
+    group: "student_day",
+  },
+  {
+    key: "w_afternoon",
+    label: "Prefer morning lectures",
+    helper: "Penalty for placing 2 or more non-lab sessions in the same afternoon half-day (0–1000).",
+    min: 0,
+    max: 1000,
+    group: "student_day",
+  },
+  {
+    key: "w_start",
+    label: "Start student days early",
+    helper: "Penalty per empty morning period before a group's first class of the day (0–1000).",
+    min: 0,
+    max: 1000,
+    group: "student_day",
+  },
+  {
+    key: "w_day_length",
+    label: "Keep student days compact",
+    helper: "Penalty pushing each student group's last period of the day earlier (0–1000).",
+    min: 0,
+    max: 1000,
+    group: "student_day",
+  },
+];
+
+const SEED_MAX = 2_147_483_646;
+
+type FormDraft = {
+  solver_time_limit_seconds: string;
+  w_gap: string;
+  w_day_length: string;
+  w_home_room: string;
+  w_extra_room: string;
+  w_room_switch: string;
+  w_afternoon: string;
+  w_start: string;
+  band_mode: boolean;
+  one_lab_per_half_day: boolean;
+  random_seed: string;
+};
+
+function toDraft(s: TermSettings): FormDraft {
+  return {
+    solver_time_limit_seconds: String(s.solver_time_limit_seconds),
+    w_gap: String(s.w_gap),
+    w_day_length: String(s.w_day_length),
+    w_home_room: String(s.w_home_room),
+    w_extra_room: String(s.w_extra_room),
+    w_room_switch: String(s.w_room_switch),
+    w_afternoon: String(s.w_afternoon),
+    w_start: String(s.w_start),
+    band_mode: s.band_mode,
+    one_lab_per_half_day: s.one_lab_per_half_day,
+    random_seed: s.random_seed === null ? "" : String(s.random_seed),
+  };
+}
+
+function validateDraft(draft: FormDraft): Record<string, string> {
+  const errs: Record<string, string> = {};
+  for (const spec of NUMERIC_SETTINGS) {
+    const raw = draft[spec.key].trim();
+    if (raw === "" || !/^-?\d+$/.test(raw)) {
+      errs[spec.key] = `Enter a whole number between ${spec.min} and ${spec.max}.`;
+      continue;
+    }
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < spec.min || n > spec.max) {
+      errs[spec.key] = `Must be between ${spec.min} and ${spec.max}.`;
+    }
+  }
+  const seedRaw = draft.random_seed.trim();
+  if (seedRaw !== "") {
+    if (!/^-?\d+$/.test(seedRaw)) {
+      errs.random_seed = `Leave blank for automatic seed, or enter a whole number (0–${SEED_MAX}).`;
+    } else {
+      const s = Number(seedRaw);
+      if (s < 0 || s > SEED_MAX) {
+        errs.random_seed = `Must be between 0 and ${SEED_MAX}.`;
+      }
+    }
+  }
+  return errs;
+}
+
+export function TimetableSettingsPage() {
+  useDocumentTitle("Solver Settings");
+  const queryClient = useQueryClient();
+
+  const [selectedTermId, setSelectedTermId] = useState<number | null>(() => getSavedTermId());
+  const [draft, setDraft] = useState<FormDraft | null>(null);
+  const [banner, setBanner] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+
+  const termsQuery = useQuery({
+    queryKey: ["timetable", "terms"],
+    queryFn: () => api.listTerms(),
+  });
+
+  useEffect(() => {
+    const terms = termsQuery.data;
+    if (!terms || terms.length === 0) return;
+    if (!selectedTermId || !terms.some((t) => t.id === selectedTermId)) {
+      setSelectedTermId(terms[0].id);
+      setSavedTermId(terms[0].id);
+    }
+  }, [termsQuery.data, selectedTermId]);
+
+  const settingsQuery = useQuery({
+    queryKey: ["timetable", "settings", selectedTermId],
+    queryFn: () => api.getTermSettings(selectedTermId!),
+    enabled: Boolean(selectedTermId),
+  });
+
+  useEffect(() => {
+    if (settingsQuery.data) {
+      setDraft(toDraft(settingsQuery.data.settings));
+    }
+  }, [settingsQuery.data]);
+
+  const errors = useMemo(() => (draft ? validateDraft(draft) : {}), [draft]);
+  const hasErrors = Object.keys(errors).length > 0;
+
+  const saveMutation = useMutation({
+    mutationFn: (payload: TermSettings) => api.updateTermSettings(selectedTermId!, payload),
+    onSuccess: (res) => {
+      queryClient.setQueryData(["timetable", "settings", selectedTermId], res);
+      setDraft(toDraft(res.settings));
+      setBanner({ kind: "success", text: "Solver settings saved for this term." });
+    },
+    onError: (err: unknown) => {
+      setBanner({
+        kind: "error",
+        text: err instanceof ApiError ? err.message : "Could not save solver settings.",
+      });
+    },
+  });
+
+  const handleResetToDefaults = () => {
+    if (!settingsQuery.data) return;
+    setDraft(toDraft(settingsQuery.data.defaults));
+    setBanner({
+      kind: "success",
+      text: "Defaults loaded into the form. Click Save Settings to apply them.",
+    });
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft || hasErrors || !selectedTermId) return;
+    setBanner(null);
+    const seedRaw = draft.random_seed.trim();
+    saveMutation.mutate({
+      solver_time_limit_seconds: Number(draft.solver_time_limit_seconds),
+      w_gap: Number(draft.w_gap),
+      w_day_length: Number(draft.w_day_length),
+      w_home_room: Number(draft.w_home_room),
+      w_extra_room: Number(draft.w_extra_room),
+      w_room_switch: Number(draft.w_room_switch),
+      w_afternoon: Number(draft.w_afternoon),
+      w_start: Number(draft.w_start),
+      band_mode: draft.band_mode,
+      one_lab_per_half_day: draft.one_lab_per_half_day,
+      random_seed: seedRaw === "" ? null : Number(seedRaw),
+    });
+  };
+
+  const terms = termsQuery.data ?? [];
+
+  const renderNumericField = (spec: NumericSettingSpec) => {
+    if (!draft) return null;
+    const err = errors[spec.key];
+    const inputId = `setting-${spec.key}`;
+    const helpId = `${inputId}-help`;
+    const errId = `${inputId}-error`;
+    return (
+      <div className="field" key={spec.key}>
+        <label htmlFor={inputId}>{spec.label}</label>
+        <input
+          id={inputId}
+          type="number"
+          inputMode="numeric"
+          min={spec.min}
+          max={spec.max}
+          className="input mono"
+          value={draft[spec.key]}
+          aria-invalid={Boolean(err)}
+          aria-describedby={err ? `${helpId} ${errId}` : helpId}
+          onChange={(e) => {
+            setBanner(null);
+            setDraft({ ...draft, [spec.key]: e.target.value });
+          }}
+        />
+        <span
+          id={helpId}
+          style={{ fontSize: "0.78rem", color: "var(--text-secondary)", lineHeight: 1.4 }}
+        >
+          {spec.helper}
+        </span>
+        {err && (
+          <span
+            id={errId}
+            role="alert"
+            style={{ fontSize: "0.78rem", color: "var(--danger)", fontWeight: 500 }}
+          >
+            {err}
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Solver Settings</h1>
+          <p className="page-subtitle">
+            Tune soft scheduling weights, time-band rules, and default runtime limits for future
+            timetable generations in this term
+          </p>
+        </div>
+      </div>
+
+      {banner && (
+        <div
+          className={`alert ${banner.kind === "success" ? "alert-success" : "alert-error"}`}
+          role={banner.kind === "error" ? "alert" : "status"}
+        >
+          {banner.kind === "success" ? (
+            <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
+          ) : (
+            <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+          )}
+          <div className="alert-body">{banner.text}</div>
+        </div>
+      )}
+
+      {terms.length === 0 ? (
+        <div className="card">
+          <EmptyState
+            icon={<Settings2 size={18} strokeWidth={1.5} />}
+            title="No academic terms yet"
+            description="Create a term before configuring solver weights and scheduling options."
+            action={
+              <Link to="/staff/timetable/terms" className="btn btn-primary btn-sm">
+                Go to Terms &amp; Imports
+              </Link>
+            }
+          />
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} noValidate>
+          <section className="card" aria-labelledby="settings-term-heading">
+            <div className="card-header">
+              <div>
+                <h2 id="settings-term-heading" className="card-title">
+                  Term &amp; Runtime Defaults
+                </h2>
+                <p className="card-desc">
+                  Changes apply to new generation runs and never alter already-saved versions
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!settingsQuery.data || saveMutation.isPending}
+                onClick={handleResetToDefaults}
+              >
+                <RotateCcw size={14} strokeWidth={1.5} aria-hidden="true" />
+                <span>Reset to defaults</span>
+              </button>
+            </div>
+
+            <div className="form-grid" style={{ maxWidth: 820, alignItems: "start" }}>
+              <div className="field">
+                <label htmlFor="settings-term">Academic Term</label>
+                <select
+                  id="settings-term"
+                  className="select"
+                  value={selectedTermId ?? ""}
+                  onChange={(e) => {
+                    const id = Number(e.target.value);
+                    setBanner(null);
+                    setSelectedTermId(id);
+                    setSavedTermId(id);
+                  }}
+                >
+                  {terms.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.academic_year || t.semester || "Term"})
+                    </option>
+                  ))}
+                </select>
+                <span style={{ fontSize: "0.78rem", color: "var(--text-secondary)", lineHeight: 1.4 }}>
+                  Settings are stored per term and used by future runs.
+                </span>
+              </div>
+
+              {draft && renderNumericField(NUMERIC_SETTINGS[0])}
+
+              {draft && (
+                <div className="field">
+                  <label htmlFor="setting-random_seed">Default random seed (optional)</label>
+                  <input
+                    id="setting-random_seed"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={SEED_MAX}
+                    placeholder="Automatic"
+                    className="input mono"
+                    value={draft.random_seed}
+                    aria-invalid={Boolean(errors.random_seed)}
+                    aria-describedby={
+                      errors.random_seed
+                        ? "setting-random_seed-help setting-random_seed-error"
+                        : "setting-random_seed-help"
+                    }
+                    onChange={(e) => {
+                      setBanner(null);
+                      setDraft({ ...draft, random_seed: e.target.value });
+                    }}
+                  />
+                  <span
+                    id="setting-random_seed-help"
+                    style={{ fontSize: "0.78rem", color: "var(--text-secondary)", lineHeight: 1.4 }}
+                  >
+                    Leave blank to pick a fresh seed automatically, or enter a number to reproduce
+                    the same schedule.
+                  </span>
+                  {errors.random_seed && (
+                    <span
+                      id="setting-random_seed-error"
+                      role="alert"
+                      style={{ fontSize: "0.78rem", color: "var(--danger)", fontWeight: 500 }}
+                    >
+                      {errors.random_seed}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {settingsQuery.isLoading && !draft && (
+            <div className="card">
+              <p style={{ margin: 0, color: "var(--text-muted)" }}>Loading term settings…</p>
+            </div>
+          )}
+
+          {settingsQuery.isError && (
+            <div className="alert alert-error" role="alert">
+              <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+              <div className="alert-body">Could not load settings for the selected term.</div>
+            </div>
+          )}
+
+          {draft && (
+            <>
+              <section className="card" aria-labelledby="settings-rules-heading">
+                <div className="card-header">
+                  <div>
+                    <h2 id="settings-rules-heading" className="card-title">
+                      Structural Scheduling Rules
+                    </h2>
+                    <p className="card-desc">
+                      Hard rules enforced during both feasibility search and optimisation
+                    </p>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 680 }}>
+                  <label
+                    htmlFor="setting-band_mode"
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      padding: "12px 14px",
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg-subtle)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      id="setting-band_mode"
+                      type="checkbox"
+                      checked={draft.band_mode}
+                      onChange={(e) => {
+                        setBanner(null);
+                        setDraft({ ...draft, band_mode: e.target.checked });
+                      }}
+                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
+                    />
+                    <span>
+                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
+                        BDU time-band alignment
+                      </strong>
+                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                        Align every class and lab to Bahir Dar University&apos;s 2+3 morning and 2+3
+                        afternoon bands (never crossing lunch).
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    htmlFor="setting-one_lab_per_half_day"
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      padding: "12px 14px",
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg-subtle)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      id="setting-one_lab_per_half_day"
+                      type="checkbox"
+                      checked={draft.one_lab_per_half_day}
+                      onChange={(e) => {
+                        setBanner(null);
+                        setDraft({ ...draft, one_lab_per_half_day: e.target.checked });
+                      }}
+                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
+                    />
+                    <span>
+                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
+                        At most one lab block per half-day
+                      </strong>
+                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                        Limit each section to one lab block per morning and one per afternoon. A
+                        G1/G2 lab pair counts as one block.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </section>
+
+              <section className="card" aria-labelledby="settings-rooms-heading">
+                <div className="card-header">
+                  <div>
+                    <h2 id="settings-rooms-heading" className="card-title">
+                      Room Stability Weights (Soft)
+                    </h2>
+                    <p className="card-desc">
+                      Higher numbers push the solver harder to keep sections in one home room. Soft
+                      weights never make a valid timetable infeasible.
+                    </p>
+                  </div>
+                </div>
+                <div className="form-grid" style={{ maxWidth: 820, alignItems: "start" }}>
+                  {NUMERIC_SETTINGS.filter((s) => s.group === "rooms").map(renderNumericField)}
+                </div>
+              </section>
+
+              <section className="card" aria-labelledby="settings-student-heading">
+                <div className="card-header">
+                  <div>
+                    <h2 id="settings-student-heading" className="card-title">
+                      Student Day Quality Weights (Soft)
+                    </h2>
+                    <p className="card-desc">
+                      Set any weight to <span className="mono">0</span> to turn that preference off
+                    </p>
+                  </div>
+                </div>
+                <div className="form-grid" style={{ maxWidth: 820, alignItems: "start" }}>
+                  {NUMERIC_SETTINGS.filter((s) => s.group === "student_day").map(renderNumericField)}
+                </div>
+              </section>
+
+              <div className="row" style={{ justifyContent: "flex-end", gap: 10 }}>
+                <Link to="/staff/timetable/generate" className="btn">
+                  Back to Generate &amp; Versions
+                </Link>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={hasErrors || saveMutation.isPending}
+                >
+                  <Save size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{saveMutation.isPending ? "Saving…" : "Save Settings"}</span>
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      )}
+    </div>
+  );
+}

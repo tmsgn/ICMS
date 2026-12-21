@@ -164,6 +164,34 @@ export interface TermSummary {
   working_days: number[];
 }
 
+export interface TermSettings {
+  solver_time_limit_seconds: number;
+  w_gap: number;
+  w_day_length: number;
+  w_home_room: number;
+  w_extra_room: number;
+  w_room_switch: number;
+  w_afternoon: number;
+  w_start: number;
+  band_mode: boolean;
+  one_lab_per_half_day: boolean;
+  random_seed: number | null;
+}
+
+export interface TermSettingsResponse {
+  term_id: number;
+  settings: TermSettings;
+  defaults: TermSettings;
+}
+
+export interface GenerationCompleteness {
+  required_sessions: number;
+  scheduled_sessions: number;
+  unplaced_sessions: number;
+  required_periods: number;
+  scheduled_periods: number;
+}
+
 export interface ImportIssue {
   sheet?: string;
   row: number;
@@ -213,9 +241,15 @@ export interface JobStatusResponse {
   error_message: string | null;
   started_at: string | null;
   finished_at: string | null;
+  completeness?: GenerationCompleteness | null;
 }
 
 export interface VersionSummaryMetrics {
+  required_sessions?: number;
+  scheduled_sessions?: number;
+  unplaced_sessions?: number;
+  required_periods?: number;
+  scheduled_periods?: number;
   group_days_over_8_periods?: number;
   days_starting_after_first_band?: number;
   group_days_with_L_5?: number;
@@ -224,6 +258,8 @@ export interface VersionSummaryMetrics {
   group_days_with_2plus_afternoon_nonlab?: number;
   group_days_with_exactly_1_afternoon_nonlab?: number;
   sections_using_more_than_one_room?: number;
+  non_home_room_sessions?: number;
+  mid_half_day_room_switches?: number;
   section_half_days_with_multiple_lab_blocks?: number;
 }
 
@@ -575,6 +611,15 @@ export const api = {
   cancelJob: (jobId: number) =>
     apiRequest<{ job_id: number; status: string }>(`/timetable/jobs/${jobId}/cancel`, {
       method: "POST",
+    }),
+
+  getTermSettings: (termId: number) =>
+    apiRequest<TermSettingsResponse>(`/timetable/terms/${termId}/settings`),
+
+  updateTermSettings: (termId: number, patch: Partial<TermSettings>) =>
+    apiRequest<TermSettingsResponse>(`/timetable/terms/${termId}/settings`, {
+      method: "PATCH",
+      body: patch,
     }),
 
   listVersions: (termId: number, scheduleType: "class" | "exam" = "class") =>

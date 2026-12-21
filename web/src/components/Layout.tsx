@@ -10,6 +10,7 @@ import {
   Home,
   LogOut,
   Moon,
+  Settings2,
   SlidersHorizontal,
   Sun,
   UtensilsCrossed,
@@ -38,6 +39,9 @@ function getWorkspaceBreadcrumb(pathname: string): { section: string; page: stri
   }
   if (pathname.startsWith("/staff/timetable/exams")) {
     return { section: "Timetable office", page: "Exam Schedule" };
+  }
+  if (pathname.startsWith("/staff/timetable/settings")) {
+    return { section: "Timetable office", page: "Solver Settings" };
   }
   return { section: "Workspace", page: "Overview" };
 }
@@ -96,6 +100,13 @@ export function AppShell() {
               >
                 <GraduationCap size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span>Exam Schedule</span>
+              </NavLink>
+              <NavLink
+                to="/staff/timetable/settings"
+                className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
+              >
+                <Settings2 size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span>Solver Settings</span>
               </NavLink>
               <Link to="/timetable" className="nav-link">
                 <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" />

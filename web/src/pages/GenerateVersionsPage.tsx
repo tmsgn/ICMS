@@ -111,6 +111,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
   const queryClient = useQueryClient();
   const [selectedTermId, setSelectedTermId] = useState<number | null>(() => getSavedTermId());
   const [timeLimit, setTimeLimit] = useState("60");
+  const [timeLimitEdited, setTimeLimitEdited] = useState(false);
   const [seedInput, setSeedInput] = useState("");
   const [activeJobId, setActiveJobId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -130,6 +131,18 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
       setSavedTermId(terms[0].id);
     }
   }, [termsQuery.data, selectedTermId]);
+
+  const settingsQuery = useQuery({
+    queryKey: ["timetable", "settings", selectedTermId],
+    queryFn: () => api.getTermSettings(selectedTermId!),
+    enabled: Boolean(selectedTermId),
+  });
+
+  useEffect(() => {
+    if (settingsQuery.data && !timeLimitEdited) {
+      setTimeLimit(String(settingsQuery.data.settings.solver_time_limit_seconds));
+    }
+  }, [settingsQuery.data?.term_id, settingsQuery.data?.settings.solver_time_limit_seconds, timeLimitEdited]);
 
   const versionsQuery = useQuery({
     queryKey: ["timetable", "versions", selectedTermId, "class"],
@@ -259,6 +272,9 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
               Use Regenerate to explore an alternative layout with a fresh random seed
             </p>
           </div>
+          <Link to="/staff/timetable/settings" className="btn btn-sm">
+            Solver Settings
+          </Link>
         </div>
 
         {actionError && (
@@ -291,6 +307,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   const id = Number(e.target.value);
                   setSelectedTermId(id);
                   setSavedTermId(id);
+                  setTimeLimitEdited(false);
                   setActiveJobId(null);
                   setCompareAId(null);
                   setCompareBId(null);
@@ -319,7 +336,10 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                 max={600}
                 className="input mono"
                 value={timeLimit}
-                onChange={(e) => setTimeLimit(e.target.value)}
+                onChange={(e) => {
+                  setTimeLimitEdited(true);
+                  setTimeLimit(e.target.value);
+                }}
               />
             </div>
 
@@ -417,6 +437,43 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
               </div>
             </div>
 
+            {activeJob?.status === "done" && activeJob.completeness && (
+              <div
+                className="stat-grid"
+                style={{ marginTop: 12, marginBottom: 0 }}
+                data-testid="generation-completeness"
+              >
+                <div className="stat-box">
+                  <div className="stat-label">Scheduled Sessions</div>
+                  <div className="stat-value">
+                    {activeJob.completeness.scheduled_sessions} /{" "}
+                    {activeJob.completeness.required_sessions}
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">Scheduled Periods</div>
+                  <div className="stat-value">
+                    {activeJob.completeness.scheduled_periods} /{" "}
+                    {activeJob.completeness.required_periods}
+                  </div>
+                </div>
+                <div className="stat-box">
+                  <div className="stat-label">Unplaced Sessions</div>
+                  <div className="stat-value">
+                    <span
+                      className={`badge ${
+                        activeJob.completeness.unplaced_sessions === 0
+                          ? "badge-success"
+                          : "badge-danger"
+                      }`}
+                    >
+                      {activeJob.completeness.unplaced_sessions} unplaced
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {activeJob?.error_message && (
               <div className="alert alert-error" style={{ marginTop: 12, marginBottom: 0 }}>
                 <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -484,6 +541,15 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                     </span>
                   </th>
                   <th>Rule checks</th>
+                  <th className="num">
+                    <span className="th-inline">
+                      Placed
+                      <HelpTip
+                        label="Completeness"
+                        text="Scheduled sessions versus total required sessions (with unplaced count if any)."
+                      />
+                    </span>
+                  </th>
                   <th className="num">
                     <span className="th-inline">
                       Idle periods
@@ -556,6 +622,23 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                         >
                           {vCount} {vCount === 1 ? "violation" : "violations"}
                         </span>
+                      </td>
+                      <td className="num mono">
+                        {m.scheduled_sessions !== undefined && m.required_sessions !== undefined ? (
+                          <span>
+                            {m.scheduled_sessions}/{m.required_sessions}
+                            {(m.unplaced_sessions ?? 0) > 0 && (
+                              <span
+                                className="badge badge-danger"
+                                style={{ marginLeft: 6 }}
+                              >
+                                {m.unplaced_sessions} unplaced
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
                       </td>
                       <td className="num mono">
                         {m.total_gaps !== undefined ? m.total_gaps : "—"}
