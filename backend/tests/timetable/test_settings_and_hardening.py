@@ -19,7 +19,7 @@ from app.core.security import User, create_access_token, hash_password
 from app.main import create_app
 from app.modules.timetable.engine.versions import version_metrics
 from app.modules.timetable.importer import read_workbook
-from app.modules.timetable.models import TTTerm
+from app.modules.timetable.models import TTTerm, TTVersion
 from app.modules.timetable.repository import load_term_import_data
 from app.modules.timetable.template import template_bytes
 
@@ -286,3 +286,147 @@ def test_job_status_and_versions_report_completeness(env) -> None:
     vers = client.get(f"/timetable/terms/{tid}/versions", headers=hdr).json()
     assert vers[0]["metrics"]["unplaced_sessions"] == 0
     assert vers[0]["metrics"]["scheduled_sessions"] == comp["required_sessions"]
+
+
+def _workbook_with_settings(overrides: dict[str, object], *, drop_keys: set[str] | None = None) -> bytes:
+    drop = {k.casefold() for k in (drop_keys or set())}
+    wb = load_workbook(BytesIO(template_bytes()))
+    ws = wb["Settings"]
+    kept_rows: list[tuple[object, object]] = []
+    seen: set[str] = set()
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        key = str(row[0]).strip() if row and row[0] is not None else ""
+        if not key:
+            continue
+        k = key.casefold()
+        if k in drop:
+            continue
+        val = overrides[key] if key in overrides else row[1]
+        seen.add(k)
+        kept_rows.append((key, val))
+    for key, val in overrides.items():
+        if key.casefold() not in seen and key.casefold() not in drop:
+            kept_rows.append((key, val))
+    ws.delete_rows(2, ws.max_row)
+    for key, val in kept_rows:
+        ws.append([key, val])
+    out = BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def test_patched_settings_reach_solver_and_version_snapshot(env, monkeypatch) -> None:
+    import app.modules.timetable.router as tt_router
+
+    db, client, tokens = env
+    hdr = tokens[ROLE_TIMETABLE_OFFICER]
+    tid = client.post("/timetable/terms", headers=hdr, json={"name": "Precedence Term"}).json()["id"]
+
+    # 1. Workbook Settings sheet sets initial term defaults
+    wb1 = _workbook_with_settings(
+        {
+            "w_home_room": 175,
+            "w_gap": 22,
+            "band_mode": "yes",
+            "one_lab_per_half_day": "no",
+            "solver_time_limit_seconds": 45,
+        }
+    )
+    prev1 = client.post(
+        f"/timetable/terms/{tid}/import/preview",
+        headers=hdr,
+        files={"file": ("wb1.xlsx", wb1, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    ).json()
+    assert prev1["ok"] is True, prev1["errors"]
+    conf1 = client.post(f"/timetable/terms/{tid}/import/{prev1['batch_id']}/confirm", headers=hdr)
+    assert conf1.status_code == 200, conf1.text
+
+    s1 = client.get(f"/timetable/terms/{tid}/settings", headers=hdr).json()["settings"]
+    assert s1["w_home_room"] == 175
+    assert s1["w_gap"] == 22
+    assert s1["band_mode"] is True
+    assert s1["one_lab_per_half_day"] is False
+    assert s1["solver_time_limit_seconds"] == 45
+
+    # 2. PATCH overrides workbook defaults (PATCH wins over prior import)
+    patched = {
+        "w_gap": 18,
+        "w_day_length": 4,
+        "w_home_room": 310,
+        "w_extra_room": 140,
+        "w_room_switch": 95,
+        "w_afternoon": 35,
+        "w_start": 12,
+        "band_mode": False,
+        "one_lab_per_half_day": True,
+    }
+    r_patch = client.request("PATCH", f"/timetable/terms/{tid}/settings", headers=hdr, json=patched)
+    assert r_patch.status_code == 200, r_patch.text
+    s2 = client.get(f"/timetable/terms/{tid}/settings", headers=hdr).json()["settings"]
+    for key, val in patched.items():
+        assert s2[key] == val, (key, s2[key], val)
+
+    # 3. Spy on router.solve and run class generation
+    real_solve = tt_router.solve
+    captured_settings = []
+
+    def _spy_solve(data, options):
+        captured_settings.append(data.settings)
+        return real_solve(data, options)
+
+    monkeypatch.setattr(tt_router, "solve", _spy_solve)
+
+    gen = client.post(
+        f"/timetable/terms/{tid}/generate",
+        headers=hdr,
+        json={"time_limit_seconds": 10, "random_seed": 77},
+    )
+    assert gen.status_code == 202, gen.text
+    job_id = gen.json()["job_id"]
+
+    job = None
+    for _ in range(60):
+        job = client.get(f"/timetable/jobs/{job_id}", headers=hdr).json()
+        if job["status"] in {"done", "failed", "cancelled"}:
+            break
+        time.sleep(0.25)
+    assert job is not None and job["status"] == "done", job
+    version_id = job["version_id"]
+
+    # 4. All 9 patched settings reached the solver and were recorded on the version
+    assert len(captured_settings) == 1
+    used = captured_settings[0]
+    for key, val in patched.items():
+        assert getattr(used, key) == val, (key, getattr(used, key), val)
+    assert used.solver_time_limit_seconds == 10
+    assert used.random_seed == 77
+
+    ver_db = db.get(TTVersion, version_id)
+    assert ver_db is not None
+    for key, val in patched.items():
+        assert ver_db.settings_json[key] == val, (key, ver_db.settings_json.get(key), val)
+    assert ver_db.settings_json["solver_time_limit_seconds"] == 10
+    assert ver_db.settings_json["random_seed"] == 77
+
+    ver_api = client.get(f"/timetable/versions/{version_id}", headers=hdr)
+    assert ver_api.status_code == 200, ver_api.text
+    api_settings = ver_api.json()["settings"]
+    for key, val in patched.items():
+        assert api_settings[key] == val, (key, api_settings.get(key), val)
+    assert api_settings["solver_time_limit_seconds"] == 10
+    assert api_settings["random_seed"] == 77
+
+    # 5. Re-importing a workbook later overwrites settings with workbook values + parser defaults
+    wb2 = _workbook_with_settings({"w_home_room": 160}, drop_keys={"w_extra_room"})
+    prev2 = client.post(
+        f"/timetable/terms/{tid}/import/preview",
+        headers=hdr,
+        files={"file": ("wb2.xlsx", wb2, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    ).json()
+    assert prev2["ok"] is True, prev2["errors"]
+    conf2 = client.post(f"/timetable/terms/{tid}/import/{prev2['batch_id']}/confirm", headers=hdr)
+    assert conf2.status_code == 200, conf2.text
+
+    s3 = client.get(f"/timetable/terms/{tid}/settings", headers=hdr).json()["settings"]
+    assert s3["w_home_room"] == 160
+    assert s3["w_extra_room"] == 80

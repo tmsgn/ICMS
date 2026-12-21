@@ -737,7 +737,8 @@ def _run_class_solve_job(
             job.started_at = _utcnow()
             db.commit()
 
-            data = load_term_import_data(db, term_id)
+            snapshot = dict(job.settings_snapshot or {})
+            data = load_term_import_data(db, term_id, settings_override=snapshot)
 
         result = solve(
             data,
@@ -865,13 +866,20 @@ def _start_generation(
         if time_limit_seconds is not None
         else (fallback_limit if fallback_limit is not None else core_settings.SOLVER_TIME_LIMIT_SECONDS)
     )
+    resolved = _resolve_term_settings(term).model_dump()
+    snapshot = {
+        **(term.default_settings or {}),
+        **resolved,
+        "solver_time_limit_seconds": limit,
+        "random_seed": seed,
+    }
     job = TTGenerationJob(
         term_id=term.id,
         schedule_type="class",
         status="queued",
         time_limit_seconds=limit,
         seed=seed,
-        settings_snapshot=dict(term.default_settings or {}),
+        settings_snapshot=snapshot,
         created_by=user.id,
     )
     db.add(job)
@@ -1126,6 +1134,7 @@ def get_version(
         "history_trimmed": hist["history_trimmed"],
         "trimmed_count": hist["trimmed_count"],
         "edit_history": hist["edit_history"],
+        "settings": dict(version.settings_json or {}),
         "metrics": version.metrics_json,
         "placements": placements,
         "violations": [format_violation(v.kind, v.message, data) for v in violations],
