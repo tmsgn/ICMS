@@ -197,5 +197,29 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Visual PNG inspection (rasterized outside repo in scratch): checked published section, teacher (`Dr. Instructor 001` de-duped), room (`Advanced Programming Lab`), draft section (`DRAFT` badge + watermark), and `ExportPdfModal` in Light & Dark modes.
   - **Not verified:** 6 PostgreSQL-only tests (skipped without `TEST_DATABASE_URL`), Docker Compose, and live Render/Vercel deploy; `web/src/api/schema.d.ts` was not regenerated from OpenAPI (kept changes strictly to export UI).
 
+### Solver Settings Panel & Hardening (`feat/timetable-settings-and-hardening`, branched from `7e57b3e`)
+- **Term Settings API & Web Panel (`timetable_officer` / `admin` only)**:
+  - Backend (`backend/app/modules/timetable/router.py`): added `GET /timetable/terms/{term_id}/settings` and `PATCH /timetable/terms/{term_id}/settings` with `DEFAULT_TERM_SETTINGS`, range validation (`solver_time_limit_seconds` 5–600, all `w_*` 0–1000, `random_seed` nullable 0–2147483646; rejects `null` for non-seed keys with HTTP `422`), audit logging (`timetable_settings_update`), and cache invalidation. Class generation falls back to `term.default_settings` for `solver_time_limit_seconds` and `random_seed` (regeneration still draws a fresh seed).
+  - Web (`web/src/pages/TimetableSettingsPage.tsx`, `App.tsx`, `Layout.tsx`, `api/client.ts`): added `/staff/timetable/settings` with term selector, plain-language labels & helper text, inline range validation (`aria-invalid`, `aria-describedby`, `role="alert"`), Reset to defaults, Save Settings, and `Solver Settings` sidebar item (visible only to timetable officers/admins). Regenerated `web/openapi.json` and `web/src/api/schema.d.ts` via `npm run gen:api`.
+  - Visual polish: inspected Light and Dark screenshots; fixed input vertical baseline alignment by setting `alignItems: "start"` on the 3 `.form-grid` containers in `TimetableSettingsPage.tsx` and adding a 1-line helper under Academic Term.
+- **`feasible-moves` Profiling & Cache (`backend/app/modules/timetable/router.py`, `tests/timetable/test_dragdrop_api.py`)**:
+  - Uncached 386-session sample profile (6 fresh-session requests): ORM load `~95 ms` (`load_term_import_data` `49.9–83.0 ms` + `load_version_placements` `21.6–45.3 ms`), compute `24.2–207.0 ms`, serialize `1.1–3.6 ms`, total `107.4–286.3 ms`.
+  - Added bounded 16-entry thread-safe LRU cache `_VERSION_PROBLEM_CACHE` keyed by `(f"{id(bind)}:{bind.url}", version.id, last_modified)` with invalidation on `confirm_term_workbook` and `update_term_settings`, plus `timings_ms: {load_ms, compute_ms, serialize_ms, total_ms, cache_hit}` on the response (keeping top-level `compute_ms`).
+  - Cached test (`test_real_sample_api_feasible_moves_under_500ms`, 1 cold + 6 warm, asserting `warm_median < 500 ms` and `max < 1500 ms`): `cold=103.72 ms`, **`warm_median=24.37 ms`**, `max=103.72 ms`; warm `load_ms=0.0 ms`, `cache_hit=True` (cold and post-manual-move `cache_hit=False`).
+- **Near-Duplicate Teacher Warnings (`backend/app/modules/timetable/importer.py`)**:
+  - Added `_warn_near_duplicate_teachers()` called from `_parse_teachers()`. Emits non-blocking warning `Issue` entries for exact compact/honorific-stripped matches and word-boundary containment (`len(shorter) >= 2`), avoiding false positives such as `Instructor 01` vs `Instructor 010`. Verified 0 warnings on `docs/sample_data/sample_input_real.xlsx`.
+- **Generation Result Completeness (`engine/versions.py`, `router.py`, `GenerateVersionsPage.tsx`)**:
+  - Added `required_sessions`, `scheduled_sessions`, `unplaced_sessions`, `required_periods`, and `scheduled_periods` to `version_metrics()`.
+  - `GET /timetable/jobs/{job_id}` returns `completeness` on finished class jobs (falling back to computing from data if missing from `metrics_json`).
+  - `GenerateVersionsPage.tsx` displays `data-testid="generation-completeness"` (scheduled/required sessions, scheduled/required periods, unplaced badge), prefills `timeLimit` from term settings on term switch, links to `Solver Settings`, and shows a `Placed` column in the Saved Versions table.
+- **Verification**:
+  - Full backend `pytest` (`python -m pytest -q` from `backend/`): **283 passed, 6 skipped (PostgreSQL-only), 0 failed** in 575.90 s (includes 6 new tests in `tests/timetable/test_settings_and_hardening.py` and automatic `test_route_matrix.py` coverage for both new settings routes across all 5 roles).
+  - Web Vitest (`npm test` in `web/`, post alignment fix): **30 passed (7 files), 0 failed** in 10.81 s (includes 3 new tests in `web/src/test/w7.settings-completeness.test.tsx`).
+  - Web production build (`npm run build`, post alignment fix): **passed** (`tsc -b && vite build` in 3.31 s).
+  - Light & Dark `axe-core` audit on `/staff/timetable/settings` (post alignment fix): **0 violations** in Light and **0 violations** in Dark.
+  - Playwright E2E smoke (`web/e2e/smoke_timetable.py`): **1/1 passed** (62 s); 11-state `axe-core` audit (`web/e2e/a11y_audit.py`): **11/11 states, 0 violations** (51 s). *Note: both ran before the CSS-only `alignItems: "start"` tweak in `TimetableSettingsPage.tsx` (which `smoke_timetable.py` does not visit).*
+  - Visual PNG inspection (outside repo in scratch): checked fixed Light and Dark screenshots of `/staff/timetable/settings`; all input baselines align evenly with strong contrast.
+  - **Not verified:** 6 PostgreSQL-only tests (skipped without `TEST_DATABASE_URL`), Docker Compose, and live Render/Vercel deploy; `smoke_timetable.py` and the full 11-state `a11y_audit.py` were not re-run after the CSS-only `alignItems: "start"` tweak.
+
 ## Exact Next Step
-Review and merge `feat/timetable-pdf-polish` into `main` when ready; Dorm and Cafeteria modules remain placeholders.
+Review and merge `feat/timetable-settings-and-hardening` into `main` when ready; Dorm and Cafeteria modules remain placeholders.
