@@ -38,6 +38,7 @@ import {
   entryKey,
   formatReasonLine,
 } from "../components/BduGrid";
+import { ExportPdfModal, type PdfExportScope } from "../components/ExportPdfModal";
 import { MoveDestinationModal } from "../components/MoveDestinationModal";
 import { EmptyState, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
@@ -197,6 +198,8 @@ export function VersionViewerPage() {
   const [pickerFeas, setPickerFeas] = useState<FeasibleMovesResponse | null>(null);
   const [pickerLoading, setPickerLoading] = useState(false);
   const [pickerError, setPickerError] = useState<string | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
 
   const [adjustSuccess, setAdjustSuccess] = useState<string | null>(null);
   const [adjustError, setAdjustError] = useState<{
@@ -678,9 +681,10 @@ export function VersionViewerPage() {
     [numericId]
   );
 
-  const handleExport = async (format: "pdf" | "excel") => {
+  const handleExport = async (format: "pdf" | "excel", scope: PdfExportScope = "full") => {
     if (!version) return;
     setActionBanner(null);
+    setExportBusy(true);
     try {
       if (isExam) {
         const blob =
@@ -694,12 +698,19 @@ export function VersionViewerPage() {
       } else {
         const blob =
           format === "pdf"
-            ? await api.exportClassPdf(version.id)
+            ? await api.exportClassPdf(version.id, scope)
             : await api.exportClassExcel(version.id);
+        const pdfName =
+          scope === "full"
+            ? `class_timetable_v${version.version_number}.pdf`
+            : `class_timetable_v${version.version_number}_${scope}.pdf`;
         triggerBlobDownload(
           blob,
-          `class_timetable_v${version.version_number}.${format === "pdf" ? "pdf" : "xlsx"}`
+          format === "pdf" ? pdfName : `class_timetable_v${version.version_number}.xlsx`
         );
+      }
+      if (format === "pdf" && !isExam) {
+        setExportModalOpen(false);
       }
       setActionBanner({
         kind: "success",
@@ -710,6 +721,8 @@ export function VersionViewerPage() {
         kind: "error",
         text: err instanceof ApiError ? err.message : `Failed to export ${format.toUpperCase()}.`,
       });
+    } finally {
+      setExportBusy(false);
     }
   };
 
@@ -873,7 +886,13 @@ export function VersionViewerPage() {
                 className="btn btn-sm"
                 disabled={hasViolations}
                 title={blockReason}
-                onClick={() => handleExport("pdf")}
+                onClick={() => {
+                  if (isExam) {
+                    void handleExport("pdf");
+                  } else {
+                    setExportModalOpen(true);
+                  }
+                }}
               >
                 <Download size={14} strokeWidth={1.5} aria-hidden="true" />
                 <span>Export PDF</span>
@@ -1732,6 +1751,16 @@ export function VersionViewerPage() {
             if (!pickerFeas) return;
             handleDropSwap(pickerEntry, candidate, pickerFeas);
           }}
+        />
+      )}
+      {/* Class PDF Export Scope Picker Modal */}
+      {exportModalOpen && !isExam && (
+        <ExportPdfModal
+          versionNumber={version.version_number}
+          isPublished={version.status === "published"}
+          busy={exportBusy}
+          onClose={() => setExportModalOpen(false)}
+          onConfirm={(scope) => void handleExport("pdf", scope)}
         />
       )}
     </div>

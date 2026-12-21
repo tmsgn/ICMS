@@ -22,6 +22,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import (
+    Flowable,
     PageBreak,
     Paragraph,
     SimpleDocTemplate,
@@ -109,6 +110,129 @@ class ExportOptions:
     @property
     def any_selected(self) -> bool:
         return self.sections or self.teachers or self.rooms
+
+    @classmethod
+    def from_scope(cls, scope: str) -> "ExportOptions":
+        """Build options from scope string: full, sections, teachers, or rooms."""
+        key = scope.strip().lower()
+        mapping = {
+            "full": cls(sections=True, teachers=True, rooms=True),
+            "sections": cls(sections=True, teachers=False, rooms=False),
+            "teachers": cls(sections=False, teachers=True, rooms=False),
+            "rooms": cls(sections=False, teachers=False, rooms=True),
+        }
+        if key not in mapping:
+            raise ValueError(
+                f"Invalid export scope {scope!r}. Expected one of: full, sections, teachers, rooms."
+            )
+        return mapping[key]
+
+
+_HONORIFIC_PATTERN = r"(?:dr|doctor|prof|professor|mr|mrs|ms|miss|eng|engineer|ato|w/ro|w/t)"
+_HONORIFIC_PREFIX_RE = re.compile(rf"^{_HONORIFIC_PATTERN}\.?(?:\s+|$)", re.IGNORECASE)
+_HONORIFIC_ONLY_RE = re.compile(rf"^{_HONORIFIC_PATTERN}\.?$", re.IGNORECASE)
+_ROOM_TYPE_ACRONYMS = frozenset({"it", "ict", "gis", "ai", "cad", "vr", "3d", "av"})
+
+
+def format_teacher_label(name: str, title: str | None) -> tuple[str, str | None]:
+    """Return ``(display_name, role_suffix)`` with honorific titles deduplicated.
+
+    Prevents duplicates like ``"Dr. Name | Dr."`` and prevents a conflicting
+    title column (e.g. ``"Dr."``) from overriding an honorific already present
+    in the name (e.g. ``"Prof. Name"``).
+    """
+    clean_name = " ".join((name or "").split())
+    clean_title = " ".join((title or "").split())
+    if not clean_title:
+        return clean_name, None
+    if _HONORIFIC_ONLY_RE.match(clean_title):
+        if _HONORIFIC_PREFIX_RE.match(clean_name):
+            return clean_name, None
+        return f"{clean_title} {clean_name}", None
+    # Non-honorific rank/role (e.g. "Lecturer", "Assistant Professor"): avoid duplicating if already in name.
+    norm_name = clean_name.casefold().replace(".", "")
+    norm_title = clean_title.casefold().replace(".", "")
+    if norm_title and norm_title in norm_name:
+        return clean_name, None
+    return clean_name, clean_title
+
+
+def format_teacher_header(
+    name: str, title: str | None, period_count: int, *, has_sessions: bool
+) -> tuple[str, str]:
+    """Return ``(bookmark_label, full_header_text)`` for a teacher PDF page."""
+    display_name, role_suffix = format_teacher_label(name, title)
+    parts = [f"Teacher: {display_name}"]
+    if role_suffix:
+        parts.append(role_suffix)
+    parts.append(f"{period_count} scheduled period(s)")
+    if not has_sessions:
+        parts.append("no scheduled sessions")
+    return display_name, " | ".join(parts)
+
+
+def format_room_type(room_type: str | None) -> str:
+    """Format snake_case room types as Title Case words (e.g. 'Advanced Programming Lab')."""
+    raw = (room_type or "").strip()
+    if not raw:
+        return ""
+    tokens = [tok for tok in re.split(r"[\s_\-]+", raw) if tok]
+    formatted: list[str] = []
+    for tok in tokens:
+        if tok.casefold() in _ROOM_TYPE_ACRONYMS:
+            formatted.append(tok.upper())
+        else:
+            formatted.append(tok.capitalize())
+    return " ".join(formatted)
+
+
+def format_room_header(room) -> str:
+    """Format room PDF page header without snake_case room types or empty pipes."""
+    parts = [f"Room: {room.code}"]
+    building = (getattr(room, "building", "") or "").strip()
+    if building:
+        parts.append(building)
+    room_type_label = format_room_type(getattr(room, "room_type", ""))
+    if room_type_label:
+        parts.append(room_type_label)
+    parts.append(f"capacity {room.capacity}")
+    return " | ".join(parts)
+
+
+class _BookmarkFlowable(Flowable):
+    """Zero-size flowable registering a PDF outline entry (and optional section header)."""
+
+    width = 0
+    height = 0
+
+    def __init__(
+        self,
+        key: str,
+        title: str,
+        *,
+        group_title: str | None = None,
+        show_outline: bool = False,
+    ) -> None:
+        super().__init__()
+        self.key = key
+        self.title = title
+        self.group_title = group_title
+        self.show_outline = show_outline
+
+    def wrap(self, _availWidth, _availHeight):
+        return (0, 0)
+
+    def draw(self) -> None:
+        if self.show_outline:
+            self.canv.showOutline()
+        if self.group_title:
+            group_key = f"grp_{re.sub(r'[^a-z0-9]+', '_', self.group_title.lower())}"
+            self.canv.bookmarkPage(group_key)
+            self.canv.addOutlineEntry(
+                self.group_title, group_key, level=0, closed=False
+            )
+        self.canv.bookmarkPage(self.key)
+        self.canv.addOutlineEntry(self.title, self.key, level=1)
 
 
 # --------------------------------------------------------------------------- text
@@ -835,9 +959,39 @@ def _grid_table_resource(
 
 
 def _draw_footer(
-    canvas, doc, *, total_pages: int, generated_at: str, version: int | None = None
+    canvas,
+    doc,
+    *,
+    total_pages: int,
+    generated_at: str,
+    version: int | None = None,
+    is_draft: bool = False,
 ) -> None:
     canvas.saveState()
+    if is_draft:
+        # Subtle faint diagonal watermark centered behind/across the page.
+        canvas.saveState()
+        canvas.translate(PAGE_WIDTH / 2, PAGE_HEIGHT / 2)
+        canvas.rotate(30)
+        canvas.setFillColor(colors.HexColor("#9CA3AF"))
+        if hasattr(canvas, "setFillAlpha"):
+            canvas.setFillAlpha(0.08)
+        canvas.setFont("Helvetica-Bold", 72)
+        canvas.drawCentredString(0, -24, "DRAFT")
+        canvas.restoreState()
+
+        # Crisp top-right DRAFT badge in the top margin.
+        badge_w = 48.0
+        badge_h = 13.0
+        badge_x = PAGE_WIDTH - MARGIN_RIGHT - badge_w
+        badge_y = PAGE_HEIGHT - MARGIN_TOP - badge_h + 4.0
+        canvas.setStrokeColor(colors.HexColor("#6B7280"))
+        canvas.setLineWidth(0.6)
+        canvas.roundRect(badge_x, badge_y, badge_w, badge_h, 2.0, stroke=1, fill=0)
+        canvas.setFillColor(colors.HexColor("#6B7280"))
+        canvas.setFont(PDF_FONT_BOLD, 8)
+        canvas.drawCentredString(badge_x + badge_w / 2, badge_y + 3.5, "DRAFT")
+
     canvas.setFont(PDF_FONT, 7)
     canvas.setFillColor(colors.black)
     canvas.drawString(MARGIN_LEFT, 10, f"Generated {generated_at}")
@@ -862,6 +1016,7 @@ def export_pdf(
     *,
     version: int | None = None,
     report: ValidationReport | None = None,
+    is_draft: bool = False,
 ) -> bytes:
     """Build the A4-landscape PDF, refusing any timetable with violations."""
     options = options or ExportOptions()
@@ -874,14 +1029,16 @@ def export_pdf(
         raise ExportRefused(checked)
 
     generated_at = datetime.now().strftime("%d %b %Y %H:%M")
-    tables: list[Table] = []
+    # (group_name, bookmark_label, bookmark_key, flowables)
+    page_specs: list[tuple[str, str, str, list[object]]] = []
 
     if options.sections:
-        for section in sorted(data.sections.values(), key=lambda item: item.code):
-            tables.append(_grid_table_section(data, section, tuple(placements)))
+        for idx, section in enumerate(sorted(data.sections.values(), key=lambda item: item.code)):
+            blocks = _grid_table_section(data, section, tuple(placements))
+            page_specs.append(("Sections", section_display(section), f"sec_{idx}", list(blocks)))
     if options.teachers:
         sessions_by_code = _sessions(data)
-        for teacher in sorted(data.teachers.values(), key=lambda item: item.name):
+        for idx, teacher in enumerate(sorted(data.teachers.values(), key=lambda item: item.name)):
             teacher_key = normalize_key(teacher.name)
             teacher_placements = tuple(
                 placement
@@ -898,18 +1055,17 @@ def export_pdf(
                 sessions_by_code[normalize_key(placement.session_code)].consecutive_periods
                 for placement in teacher_placements
             )
-            title = f"Teacher: {teacher.name}"
-            if teacher.title:
-                title += f" | {teacher.title}"
-            title += f" | {count} scheduled period(s)"
-            if not teacher_placements:
-                title += " | no scheduled sessions"
-            tables.append(
-                _grid_table_resource(
-                    data, kind="teacher", code=teacher.name, header=title,
-                    placements=teacher_placements,
-                )
+            bookmark_label, header_text = format_teacher_header(
+                teacher.name,
+                teacher.title,
+                count,
+                has_sessions=bool(teacher_placements),
             )
+            blocks = _grid_table_resource(
+                data, kind="teacher", code=teacher.name, header=header_text,
+                placements=teacher_placements,
+            )
+            page_specs.append(("Teachers", bookmark_label, f"tch_{idx}", list(blocks)))
     if options.rooms:
         used = sorted(
             {
@@ -918,25 +1074,21 @@ def export_pdf(
                 if normalize_key(placement.room_code) in data.rooms
             }
         )
-        for room_key in used:
+        for idx, room_key in enumerate(used):
             room = data.rooms[room_key]
             room_placements = tuple(
                 placement
                 for placement in placements
                 if normalize_key(placement.room_code) == room_key
             )
-            title = (
-                f"Room: {room.code} | {room.building} | {room.room_type} | "
-                f"capacity {room.capacity}"
+            title = format_room_header(room)
+            blocks = _grid_table_resource(
+                data, kind="room", code=room.code, header=title,
+                placements=room_placements,
             )
-            tables.append(
-                _grid_table_resource(
-                    data, kind="room", code=room.code, header=title,
-                    placements=room_placements,
-                )
-            )
+            page_specs.append(("Rooms", room.display_name or room.code, f"rm_{idx}", list(blocks)))
 
-    if not tables:
+    if not page_specs:
         raise ValueError("No pages were selected for export.")
 
     output = BytesIO()
@@ -952,19 +1104,28 @@ def export_pdf(
         subject="Weekly timetable",
     )
     story: list[object] = []
-    for index, block in enumerate(tables):
-        if isinstance(block, list):
-            story.extend(block)
-        else:
-            story.append(block)
-        if index != len(tables) - 1:
+    seen_groups: set[str] = set()
+    for index, (group_name, item_label, bm_key, block) in enumerate(page_specs):
+        first_in_group = group_name not in seen_groups
+        seen_groups.add(group_name)
+        story.append(
+            _BookmarkFlowable(
+                bm_key,
+                item_label,
+                group_title=group_name if first_in_group else None,
+                show_outline=(index == 0),
+            )
+        )
+        story.extend(block)
+        if index != len(page_specs) - 1:
             story.append(PageBreak())
     footer = lambda canvas, doc: _draw_footer(  # noqa: E731
         canvas,
         doc,
-        total_pages=len(tables),
+        total_pages=len(page_specs),
         generated_at=generated_at,
         version=version,
+        is_draft=is_draft,
     )
     document.build(story, onFirstPage=footer, onLaterPages=footer)
     return output.getvalue()
