@@ -316,4 +316,58 @@ describe("W4: Timetable Viewer, Violation Panel, and Manual Adjust", () => {
       expect(screen.getByText("Manually edited")).toBeInTheDocument();
     });
   });
+
+  it("opens Export PDF scope picker dialog, defaults to full, and downloads selected scope", async () => {
+    const requestedUrls: string[] = [];
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:mock-pdf");
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    try {
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url.endsWith("/timetable/versions/42/resources")) {
+          return new Response(JSON.stringify(SAMPLE_RESOURCES), { status: 200 });
+        }
+        if (url.includes("/timetable/versions/42/grid")) {
+          return new Response(JSON.stringify(SAMPLE_GRID), { status: 200 });
+        }
+        if (url.includes("/timetable/versions/42/export/pdf")) {
+          return new Response("%PDF-1.4", {
+            status: 200,
+            headers: { "Content-Type": "application/pdf" },
+          });
+        }
+        return new Response(JSON.stringify(CLEAN_VERSION), { status: 200 });
+      });
+
+      const user = userEvent.setup();
+      renderViewer("42");
+
+      await screen.findByText("Database Systems");
+      await user.click(screen.getByRole("button", { name: /export pdf/i }));
+
+      const modal = await screen.findByTestId("export-pdf-modal");
+      expect(modal).toHaveTextContent(/DRAFT stamp on every page/i);
+      expect(screen.getByRole("radio", { name: /full timetable/i })).toBeChecked();
+
+      await user.click(screen.getByRole("radio", { name: /sections only/i }));
+      await user.click(screen.getByRole("button", { name: /download pdf/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText(/PDF export downloaded/i)).toBeInTheDocument();
+      });
+      expect(
+        requestedUrls.some((u) => u.endsWith("/timetable/versions/42/export/pdf?scope=sections"))
+      ).toBe(true);
+      expect(screen.queryByTestId("export-pdf-modal")).not.toBeInTheDocument();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      clickSpy.mockRestore();
+    }
+  });
 });
