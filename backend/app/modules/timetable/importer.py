@@ -674,7 +674,57 @@ def _parse_teachers(
             row=reader.row,
         )
         teachers[key] = teacher
+    _warn_near_duplicate_teachers(teachers, warnings)
     return teachers
+
+
+_TEACHER_HONORIFIC_RE = re.compile(
+    r"^(?:(?:dr|doctor|prof|professor|mr|mrs|ms|miss|eng|engineer|ato|w/ro|w/t)\.?\s+)+",
+    re.IGNORECASE,
+)
+
+
+def _teacher_comparison_core(name: str) -> str:
+    stripped = _TEACHER_HONORIFIC_RE.sub("", " ".join(name.split())).strip()
+    cleaned = re.sub(r"[.,\-_]+", " ", stripped.casefold())
+    return " ".join(cleaned.split())
+
+
+def _warn_near_duplicate_teachers(
+    teachers: dict[str, Teacher], warnings: list[Issue]
+) -> None:
+    """Emit non-blocking warnings for near-duplicate teacher names."""
+    ordered = sorted(teachers.values(), key=lambda t: t.row)
+    cores = [_teacher_comparison_core(t.name) for t in ordered]
+    compacts = [re.sub(r"\s+", "", c) for c in cores]
+    for i, first in enumerate(ordered):
+        core_a = cores[i]
+        compact_a = compacts[i]
+        if not core_a:
+            continue
+        for j in range(i + 1, len(ordered)):
+            second = ordered[j]
+            core_b = cores[j]
+            compact_b = compacts[j]
+            if not core_b:
+                continue
+            matched = False
+            if core_a == core_b or compact_a == compact_b:
+                matched = True
+            else:
+                shorter, longer = (core_a, core_b) if len(core_a) <= len(core_b) else (core_b, core_a)
+                if len(shorter) >= 2 and re.search(rf"(?<!\w){re.escape(shorter)}(?!\w)", longer):
+                    matched = True
+            if matched:
+                warnings.append(
+                    Issue(
+                        "Teachers",
+                        second.row,
+                        "name",
+                        f"Possible near-duplicate teacher names: '{first.name}' "
+                        f"(row {first.row}) and '{second.name}' (row {second.row}).",
+                    )
+                )
 
 
 def _parse_rooms(

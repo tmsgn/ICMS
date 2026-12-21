@@ -97,11 +97,32 @@ def total_gaps(data: ImportData, placements: tuple[Placement, ...]) -> int:
 def version_metrics(
     data: ImportData, placements: tuple[Placement, ...]
 ) -> dict[str, object]:
-    """Compute quality summary metrics for one timetable version."""
+    """Compute quality and completeness summary metrics for one timetable version."""
     group_metrics = group_day_metrics(data, placements)
     rooms = rooms_per_section(data, placements)
     churn = room_churn_metrics(data, placements)
+
+    sessions_by_key = {normalize_key(s.code): s for s in data.sessions}
+    required_sessions = sum(s.weekly_frequency for s in data.sessions)
+    required_periods = sum(s.weekly_periods for s in data.sessions)
+    placed_keys: set[tuple[str, int]] = set()
+    for p in placements:
+        sk = normalize_key(p.session_code)
+        sess = sessions_by_key.get(sk)
+        if sess is not None and 0 <= p.occurrence < sess.weekly_frequency:
+            placed_keys.add((sk, p.occurrence))
+    scheduled_sessions = len(placed_keys)
+    unplaced_sessions = max(0, required_sessions - scheduled_sessions)
+    scheduled_periods = sum(
+        sessions_by_key[sk].consecutive_periods for sk, _occ in placed_keys
+    )
+
     return {
+        "required_sessions": required_sessions,
+        "scheduled_sessions": scheduled_sessions,
+        "unplaced_sessions": unplaced_sessions,
+        "required_periods": required_periods,
+        "scheduled_periods": scheduled_periods,
         "group_days_over_8_periods": group_metrics["group_days_over_8_periods"],
         "days_starting_after_first_band": group_metrics["days_starting_after_first_band"],
         "group_days_with_L_5": group_metrics["group_days_with_L_5"],
