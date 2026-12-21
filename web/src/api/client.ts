@@ -693,11 +693,13 @@ export const api = {
       { method: "POST" }
     ),
 
-  exportClassPdf: (versionId: number, opts = { sections: true, teachers: true, rooms: true }) =>
-    apiRequest<Blob>(
-      `/timetable/versions/${versionId}/export/pdf?sections=${opts.sections}&teachers=${opts.teachers}&rooms=${opts.rooms}`,
-      { responseType: "blob" }
-    ),
+  exportClassPdf: (
+    versionId: number,
+    scope: "full" | "sections" | "teachers" | "rooms" = "full"
+  ) =>
+    apiRequest<Blob>(`/timetable/versions/${versionId}/export/pdf?scope=${scope}`, {
+      responseType: "blob",
+    }),
 
   exportClassExcel: (versionId: number) =>
     apiRequest<Blob>(`/timetable/versions/${versionId}/export/excel`, { responseType: "blob" }),
