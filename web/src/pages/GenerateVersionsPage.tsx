@@ -111,6 +111,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
   const queryClient = useQueryClient();
   const [selectedTermId, setSelectedTermId] = useState<number | null>(() => getSavedTermId());
   const [timeLimit, setTimeLimit] = useState("60");
+  const [timeLimitEdited, setTimeLimitEdited] = useState(false);
   const [seedInput, setSeedInput] = useState("");
   const [activeJobId, setActiveJobId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -138,10 +139,10 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
   });
 
   useEffect(() => {
-    if (settingsQuery.data) {
+    if (settingsQuery.data && !timeLimitEdited) {
       setTimeLimit(String(settingsQuery.data.settings.solver_time_limit_seconds));
     }
-  }, [settingsQuery.data?.term_id]);
+  }, [settingsQuery.data?.term_id, settingsQuery.data?.settings.solver_time_limit_seconds, timeLimitEdited]);
 
   const versionsQuery = useQuery({
     queryKey: ["timetable", "versions", selectedTermId, "class"],
@@ -306,6 +307,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   const id = Number(e.target.value);
                   setSelectedTermId(id);
                   setSavedTermId(id);
+                  setTimeLimitEdited(false);
                   setActiveJobId(null);
                   setCompareAId(null);
                   setCompareBId(null);
@@ -334,7 +336,10 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                 max={600}
                 className="input mono"
                 value={timeLimit}
-                onChange={(e) => setTimeLimit(e.target.value)}
+                onChange={(e) => {
+                  setTimeLimitEdited(true);
+                  setTimeLimit(e.target.value);
+                }}
               />
             </div>
 
