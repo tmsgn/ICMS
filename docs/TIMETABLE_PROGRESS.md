@@ -212,14 +212,20 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Added `required_sessions`, `scheduled_sessions`, `unplaced_sessions`, `required_periods`, and `scheduled_periods` to `version_metrics()`.
   - `GET /timetable/jobs/{job_id}` returns `completeness` on finished class jobs (falling back to computing from data if missing from `metrics_json`).
   - `GenerateVersionsPage.tsx` displays `data-testid="generation-completeness"` (scheduled/required sessions, scheduled/required periods, unplaced badge), prefills `timeLimit` from term settings on term switch, links to `Solver Settings`, and shows a `Placed` column in the Saved Versions table.
-- **Verification**:
-  - Full backend `pytest` (`python -m pytest -q` from `backend/`): **283 passed, 6 skipped (PostgreSQL-only), 0 failed** in 575.90 s (includes 6 new tests in `tests/timetable/test_settings_and_hardening.py` and automatic `test_route_matrix.py` coverage for both new settings routes across all 5 roles).
-  - Web Vitest (`npm test` in `web/`, post alignment fix): **30 passed (7 files), 0 failed** in 10.81 s (includes 3 new tests in `web/src/test/w7.settings-completeness.test.tsx`).
-  - Web production build (`npm run build`, post alignment fix): **passed** (`tsc -b && vite build` in 3.31 s).
-  - Light & Dark `axe-core` audit on `/staff/timetable/settings` (post alignment fix): **0 violations** in Light and **0 violations** in Dark.
-  - Playwright E2E smoke (`web/e2e/smoke_timetable.py`): **1/1 passed** (62 s); 11-state `axe-core` audit (`web/e2e/a11y_audit.py`): **11/11 states, 0 violations** (51 s). *Note: both ran before the CSS-only `alignItems: "start"` tweak in `TimetableSettingsPage.tsx` (which `smoke_timetable.py` does not visit).*
+- **Solver Settings Snapshot, Precedence & Race Fix**:
+  - Confirmed `engine/solver.py` consumes all 9 settings from `data.settings`: `w_gap`, `w_day_length`, `w_afternoon`, `w_start`, `w_home_room`, `w_extra_room`, `w_room_switch`, `band_mode`, and `one_lab_per_half_day`.
+  - Fixed `backend/app/modules/timetable/router.py` so `_start_generation` snapshots the full resolved settings (including effective `solver_time_limit_seconds` and `random_seed`), `_run_class_solve_job` passes `settings_override=snapshot` into `load_term_import_data`, and officer `GET /timetable/versions/{version_id}` exposes `"settings"`.
+  - Precedence between workbook `Settings` sheet import (`importers.py`) and `PATCH /timetable/terms/{id}/settings`: **last write wins** on `term.default_settings` (import sets workbook values + parser defaults; subsequent `PATCH` overrides patched keys; a later re-import overwrites keys with the new workbook's parsed `Settings` sheet). Proven by `test_patched_settings_reach_solver_and_version_snapshot` (including spying on `router.solve`).
+  - Fixed a real UI race condition in `web/src/pages/GenerateVersionsPage.tsx` caught by `smoke_timetable.py`: guarded `settingsQuery` prefill with `timeLimitEdited` so an async settings response never overwrites a user-entered `Time Limit (seconds)`.
+- **Verification (final branch tip)**:
+  - Full backend `pytest` (`python -m pytest -q` from `backend/`): **284 passed, 6 skipped (PostgreSQL-only), 0 failed** in 604.42 s (`0:10:04`; includes 7 tests in `tests/timetable/test_settings_and_hardening.py` and automatic `test_route_matrix.py` coverage for both new settings routes across all 5 roles).
+  - Web Vitest (`npm test` in `web/`): **30 passed (7 files), 0 failed** in 10.30 s (includes 3 tests in `web/src/test/w7.settings-completeness.test.tsx`).
+  - Web production build (`npm run build`): **passed** (`tsc -b && vite build` in 3.64 s).
+  - Playwright E2E smoke (`web/e2e/smoke_timetable.py`): **1/1 passed**.
+  - 11-state `axe-core` audit (`web/e2e/a11y_audit.py`): **11/11 states, 0 violations** (0 critical/serious/moderate/minor across all 11 states including `/staff/timetable/settings`).
+  - Light & Dark `axe-core` audit on `/staff/timetable/settings` (before `timeLimitEdited` edit, which did not touch settings page): **0 violations** in Light and **0 violations** in Dark.
   - Visual PNG inspection (outside repo in scratch): checked fixed Light and Dark screenshots of `/staff/timetable/settings`; all input baselines align evenly with strong contrast.
-  - **Not verified:** 6 PostgreSQL-only tests (skipped without `TEST_DATABASE_URL`), Docker Compose, and live Render/Vercel deploy; `smoke_timetable.py` and the full 11-state `a11y_audit.py` were not re-run after the CSS-only `alignItems: "start"` tweak.
+  - **Not verified:** 6 PostgreSQL-only tests (skipped without `TEST_DATABASE_URL`), Docker Compose, and live Render/Vercel deploy.
 
 ## Exact Next Step
 Review and merge `feat/timetable-settings-and-hardening` into `main` when ready; Dorm and Cafeteria modules remain placeholders.
