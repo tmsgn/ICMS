@@ -180,5 +180,22 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Confirmed `0` validator violations on the 386-session sample, feasibility checker equivalence (`test_feasibility.py`), all AST-purity checks (`test_feasibility.py`, `test_versions_and_seeding.py`, `test_exam_scheduling.py`, `test_render_layer.py`), and 6 new/updated home-room/overflow/switch/settings tests (`test_pairs_and_home_room.py`, `test_importer.py`).
   - **Not verified on this branch:** PostgreSQL-only tests (6 skipped; not rerun with `TEST_DATABASE_URL`), Docker Compose, and `web/` Vitest/build/Playwright/axe (web untouched).
 
+### PDF Export Polish & Scope Picker (`feat/timetable-pdf-polish`)
+- **Backend PDF export (`backend/app/modules/timetable/export.py` & `router.py`)**:
+  - **Teacher title de-duplication:** Added `format_teacher_label` and `format_teacher_header` to prevent duplicates like `"Dr. Name | Dr."` and prevent conflicting titles (`"Prof. Name"` + title `"Dr."`) from showing `"Dr."`; prints honorifics once and preserves non-honorific ranks (e.g. `"Lecturer"`).
+  - **Title Case room types:** Added `format_room_type` and `format_room_header` (e.g. `"advanced_programming_lab"` -> `"Advanced Programming Lab"`, omitting blank buildings so no empty `|  |`).
+  - **Subtle `DRAFT` stamp:** Added `is_draft: bool = False` on `export_pdf` (wired from `version.status != "published"` on `GET /timetable/versions/{id}/export/pdf`). Draft exports show a top-right bordered `DRAFT` badge and faint 8%-opacity diagonal watermark on every page; published exports omit both.
+  - **PDF bookmarks / outline:** Added zero-size `_BookmarkFlowable` creating top-level `Sections`, `Teachers`, and `Rooms` entries with level-2 links to every entity page.
+  - **Scope query param:** Added `scope=full|sections|teachers|rooms` (default `full`; invalid value returns HTTP `422`; keeps legacy boolean flags for backward compatibility).
+- **Web export dialog (`web/src/components/ExportPdfModal.tsx`, `VersionViewerPage.tsx`, `api/client.ts`)**:
+  - Clicking **Export PDF** on class versions opens an accessible scope picker dialog (`full` default, `sections`, `teachers`, `rooms`, draft-stamp notice when unpublished, Escape/backdrop close, Light & Dark theme tokens).
+- **Verification**:
+  - Full backend `pytest` (`python -m pytest -q` from `backend/`): **277 passed, 6 skipped (PostgreSQL-only), 0 failed** in 369.73 s (includes 22 new tests in `tests/timetable/test_pdf_polish.py`).
+  - Web Vitest (`npm test` in `web/`): **27 passed (6 files), 0 failed**; `npm run build`: **passed** (7.68 s).
+  - Playwright E2E smoke (`web/e2e/smoke_timetable.py`): **1/1 passed** (65 s).
+  - `axe-core` audit (`web/e2e/a11y_audit.py`): **10/10 states, 0 violations**; standalone `ExportPdfModal` audit: **0 violations** in both Light and Dark modes.
+  - Visual PNG inspection (rasterized outside repo in scratch): checked published section, teacher (`Dr. Instructor 001` de-duped), room (`Advanced Programming Lab`), draft section (`DRAFT` badge + watermark), and `ExportPdfModal` in Light & Dark modes.
+  - **Not verified:** 6 PostgreSQL-only tests (skipped without `TEST_DATABASE_URL`), Docker Compose, and live Render/Vercel deploy; `web/src/api/schema.d.ts` was not regenerated from OpenAPI (kept changes strictly to export UI).
+
 ## Exact Next Step
-Review and merge `feat/timetable-homeroom-solver` (if desired) after optional PostgreSQL verification; Dorm and Cafeteria modules remain placeholders ready for implementation.
+Review and merge `feat/timetable-pdf-polish` into `main` when ready; Dorm and Cafeteria modules remain placeholders.
