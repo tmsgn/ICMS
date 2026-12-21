@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from io import BytesIO
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
@@ -1846,12 +1846,16 @@ def unpublish_version_endpoint(
     }
 
 
+PdfScope = Literal["full", "sections", "teachers", "rooms"]
+
+
 @router.get("/versions/{version_id}/export/pdf")
 def export_version_pdf(
     version_id: int,
-    sections: bool = Query(default=True),
-    teachers: bool = Query(default=False),
-    rooms: bool = Query(default=False),
+    scope: PdfScope | None = Query(default=None),
+    sections: bool | None = Query(default=None),
+    teachers: bool | None = Query(default=None),
+    rooms: bool | None = Query(default=None),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -1866,14 +1870,30 @@ def export_version_pdf(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Export refused: version has {len(stored_violations)} stored violation(s).",
         )
+    if scope is not None:
+        opts = ExportOptions.from_scope(scope)
+        effective_scope = scope
+    elif any(flag is not None for flag in (sections, teachers, rooms)):
+        opts = ExportOptions(
+            sections=bool(sections),
+            teachers=bool(teachers),
+            rooms=bool(rooms),
+        )
+        effective_scope = "custom"
+    else:
+        opts = ExportOptions.from_scope("full")
+        effective_scope = "full"
+
+    is_draft = version.status != "published"
     data = load_term_import_data(db, version.term_id)
     placements = load_version_placements(db, version.id)
     try:
         blob = export_pdf(
             data,
             placements,
-            ExportOptions(sections=sections, teachers=teachers, rooms=rooms),
+            opts,
             version=version.version_number,
+            is_draft=is_draft,
         )
     except ExportRefused as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -1886,14 +1906,26 @@ def export_version_pdf(
         action="timetable_export",
         entity_type="timetable_version",
         entity_id=version.id,
-        details={"format": "pdf", "sections": sections, "teachers": teachers, "rooms": rooms},
+        details={
+            "format": "pdf",
+            "scope": effective_scope,
+            "sections": opts.sections,
+            "teachers": opts.teachers,
+            "rooms": opts.rooms,
+            "is_draft": is_draft,
+        },
     )
     db.commit()
+    filename = (
+        f"timetable_v{version.version_number}.pdf"
+        if effective_scope in {"full", "custom"}
+        else f"timetable_v{version.version_number}_{effective_scope}.pdf"
+    )
     return Response(
         content=blob,
         media_type=PDF_MIME,
         headers={
-            "Content-Disposition": f'attachment; filename="timetable_v{version.version_number}.pdf"'
+            "Content-Disposition": f'attachment; filename="{filename}"'
         },
     )
 
