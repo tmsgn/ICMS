@@ -308,12 +308,12 @@ export function ExamMoveModal({
           </div>
           <button
             type="button"
-            className="btn-icon"
+            className="btn btn-sm"
             onClick={onClose}
             disabled={busy}
             aria-label="Close move or swap dialog"
           >
-            <X size={16} strokeWidth={1.5} aria-hidden="true" />
+            <X size={15} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
 
@@ -373,10 +373,13 @@ export function ExamMoveModal({
                     <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
                       {errorState.violations.map((v, idx) => (
                         <li key={`${v.kind}-${idx}`} style={{ marginBottom: 4 }}>
-                          <span className="badge badge-danger" style={{ marginRight: 6 }}>
+                          <span
+                            className="badge badge-danger"
+                            style={{ marginRight: 6 }}
+                            title={v.kind}
+                          >
                             {getRuleLabel(v.kind, v.rule_label)}
                           </span>
-                          <code className="rule-id-muted">({v.kind})</code>{" "}
                           <span>{v.display_message || v.message}</span>
                         </li>
                       ))}
@@ -425,9 +428,7 @@ export function ExamMoveModal({
                     >
                       {examSlots.map((slot) => (
                         <option key={slot.code} value={slot.code}>
-                          {slot.label && slot.label !== slot.code
-                            ? `${slot.label} (${slot.code})`
-                            : slot.code}
+                          {slot.label || slot.code}
                         </option>
                       ))}
                     </select>

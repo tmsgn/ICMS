@@ -263,7 +263,7 @@ export function DeriveOfferingsPanel({ termId, onBanner, onWarnings }: DeriveOff
                       <th style={{ width: 52 }}>Include</th>
                       <th>Section</th>
                       <th>Course</th>
-                      <th style={{ width: 220 }}>Common Group</th>
+                      <th style={{ minWidth: 210 }}>Common Group</th>
                       <th className="num" style={{ width: 92 }}>
                         Min Seats
                       </th>
@@ -305,12 +305,13 @@ export function DeriveOfferingsPanel({ termId, onBanner, onWarnings }: DeriveOff
                               )}
                             </div>
                           </td>
-                          <td>
+                          <td style={{ minWidth: 210 }}>
                             <input
                               type="text"
                               className="input mono"
-                              style={{ height: 30, fontSize: "0.78rem" }}
+                              style={{ height: 30, fontSize: "0.78rem", minWidth: 210 }}
                               aria-label={`Common group for ${ex.course_code} (${ex.section_codes.join(", ")})`}
+                              title={groupValue || undefined}
                               placeholder="None"
                               value={groupValue}
                               onChange={(e) => {

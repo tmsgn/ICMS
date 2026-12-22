@@ -15,6 +15,16 @@ const ROOM_TYPES = [
   { value: "lab", label: "Lab" },
 ];
 
+export function formatRoomTypeLabel(raw: string): string {
+  if (!raw) return "—";
+  const match = ROOM_TYPES.find((t) => t.value === raw);
+  if (match) return match.label;
+  return raw
+    .trim()
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 export function ExamHallsPanel({ termId }: ExamHallsPanelProps) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
@@ -92,7 +102,8 @@ export function ExamHallsPanel({ termId }: ExamHallsPanelProps) {
         r.code.toLowerCase().includes(q) ||
         r.building.toLowerCase().includes(q) ||
         r.display_name.toLowerCase().includes(q) ||
-        r.room_type.toLowerCase().includes(q)
+        r.room_type.toLowerCase().includes(q) ||
+        formatRoomTypeLabel(r.room_type).toLowerCase().includes(q)
     );
   }, [rooms, search]);
 
@@ -318,7 +329,7 @@ export function ExamHallsPanel({ termId }: ExamHallsPanelProps) {
                   <td>{room.building || "—"}</td>
                   <td>
                     <span className="badge badge-neutral">
-                      {ROOM_TYPES.find((t) => t.value === room.room_type)?.label ?? room.room_type}
+                      {formatRoomTypeLabel(room.room_type)}
                     </span>
                   </td>
                   <td className="num mono">{room.capacity}</td>

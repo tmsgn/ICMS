@@ -966,13 +966,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 </div>
 
                 {/* Filters */}
-                <div
-                  className="form-grid"
-                  style={{
-                    gridTemplateColumns: "minmax(220px, 1.5fr) minmax(130px, 0.8fr) minmax(100px, 0.6fr) minmax(130px, 0.8fr)",
-                    marginBottom: 14,
-                  }}
-                >
+                <div className="exam-filter-bar">
                   <div className="field">
                     <label htmlFor="exams-search">Search Exams</label>
                     <div style={{ position: "relative" }}>
@@ -1098,7 +1092,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 ) : (
                   <>
                     <div className="table-wrap">
-                      <table className="data-table">
+                      <table className="data-table exams-data-table">
                         <thead>
                           <tr>
                             <th>Section</th>
@@ -1118,12 +1112,15 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                 <td className="mono">{ex.section_codes_text || "—"}</td>
                                 <td>
                                   <div style={{ fontWeight: 500 }}>
-                                    <span className="mono">{ex.course_code}</span> — {ex.course_name}
+                                    <span className="mono" title={ex.code}>{ex.course_code}</span> — {ex.course_name}
                                   </div>
-                                  <div className="mono" style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
-                                    {ex.code}
-                                    {ex.min_capacity > 0 ? ` · ${ex.min_capacity} seats min` : ""}
-                                  </div>
+                                  {ex.min_capacity > 0 && (
+                                    <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 2 }}>
+                                      <span className="mono" style={{ whiteSpace: "nowrap" }}>
+                                        {ex.min_capacity} seats
+                                      </span>
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="mono">
                                   {ex.allowed_slots.length > 0
@@ -1132,7 +1129,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                 </td>
                                 <td className="mono">
                                   {ex.common_group ? (
-                                    <span className="badge badge-primary">{ex.common_group}</span>
+                                    <span
+                                      className="badge badge-primary common-group-badge"
+                                      title={ex.common_group}
+                                    >
+                                      {ex.common_group}
+                                    </span>
                                   ) : (
                                     <span style={{ color: "var(--text-muted)" }}>—</span>
                                   )}

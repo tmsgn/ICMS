@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Plus, Search, X } from "lucide-react";
 
 interface ExamInvigilatorPickerProps {
@@ -16,8 +16,10 @@ export function ExamInvigilatorPicker({
 }: ExamInvigilatorPickerProps) {
   const inputId = useId();
   const listId = useId();
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
 
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
@@ -34,11 +36,22 @@ export function ExamInvigilatorPicker({
     };
   }, [availableNames, selectedSet, query, maxSuggestions]);
 
+  useEffect(() => {
+    if (open && listRef.current && typeof listRef.current.scrollIntoView === "function") {
+      listRef.current.scrollIntoView({ block: "nearest" });
+    }
+  }, [open, suggestions.length]);
+
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [query, open]);
+
   const addName = (name: string) => {
     if (!selectedSet.has(name)) {
       onChange([...selected, name]);
     }
     setQuery("");
+    setActiveIndex(-1);
   };
 
   const removeName = (name: string) => {
@@ -95,7 +108,7 @@ export function ExamInvigilatorPicker({
         </div>
       )}
 
-      <div style={{ position: "relative" }}>
+      <div>
         <div style={{ position: "relative" }}>
           <Search
             size={14}
@@ -117,26 +130,48 @@ export function ExamInvigilatorPicker({
             aria-autocomplete="list"
             aria-expanded={open}
             aria-controls={open ? listId : undefined}
+            aria-activedescendant={
+              open && activeIndex >= 0 && suggestions[activeIndex]
+                ? `${listId}-opt-${activeIndex}`
+                : undefined
+            }
             className="input"
             style={{ paddingLeft: 32 }}
             placeholder={`Search ${availableNames.length} invigilators to add…`}
             value={query}
             onFocus={() => setOpen(true)}
             onBlur={() => {
-              // Delay closing so clicks on dropdown options register cleanly
-              window.setTimeout(() => setOpen(false), 120);
+              // Delay closing so clicks on inline options register cleanly
+              window.setTimeout(() => setOpen(false), 150);
             }}
             onChange={(e) => {
               setQuery(e.target.value);
               setOpen(true);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") {
+              if (e.key === "Escape" && open) {
+                e.preventDefault();
                 e.stopPropagation();
                 setOpen(false);
-              } else if (e.key === "Enter" && suggestions.length === 1) {
+              } else if (e.key === "ArrowDown") {
                 e.preventDefault();
-                addName(suggestions[0]);
+                if (!open) {
+                  setOpen(true);
+                  setActiveIndex(suggestions.length > 0 ? 0 : -1);
+                } else if (suggestions.length > 0) {
+                  setActiveIndex((prev) => (prev + 1) % suggestions.length);
+                }
+              } else if (e.key === "ArrowUp" && open && suggestions.length > 0) {
+                e.preventDefault();
+                setActiveIndex((prev) => (prev <= 0 ? suggestions.length - 1 : prev - 1));
+              } else if (e.key === "Enter" && open) {
+                if (activeIndex >= 0 && suggestions[activeIndex]) {
+                  e.preventDefault();
+                  addName(suggestions[activeIndex]);
+                } else if (suggestions.length === 1) {
+                  e.preventDefault();
+                  addName(suggestions[0]);
+                }
               }
             }}
           />
@@ -144,16 +179,16 @@ export function ExamInvigilatorPicker({
 
         {open && (
           <div
+            ref={listRef}
             id={listId}
             role="listbox"
             aria-label="Matching invigilators"
             style={{
-              marginTop: 4,
-              border: "1px solid var(--border-strong)",
+              marginTop: 6,
+              border: "1px solid var(--border)",
               borderRadius: "var(--radius-md)",
               background: "var(--bg-surface)",
-              boxShadow: "var(--shadow-sm)",
-              maxHeight: 220,
+              maxHeight: 168,
               overflowY: "auto",
             }}
           >
@@ -165,38 +200,42 @@ export function ExamInvigilatorPicker({
               </div>
             ) : (
               <>
-                {suggestions.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    role="option"
-                    aria-selected={false}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      addName(name);
-                    }}
-                    onClick={() => addName(name)}
-                    style={{
-                      display: "flex",
-                      width: "100%",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 8,
-                      padding: "8px 12px",
-                      border: "none",
-                      borderBottom: "1px solid var(--border)",
-                      background: "transparent",
-                      color: "var(--text)",
-                      fontFamily: "inherit",
-                      fontSize: "0.8125rem",
-                      textAlign: "left",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <span>{name}</span>
-                    <Plus size={13} strokeWidth={1.75} aria-hidden="true" style={{ color: "var(--text-muted)" }} />
-                  </button>
-                ))}
+                {suggestions.map((name, idx) => {
+                  const isActive = idx === activeIndex;
+                  return (
+                    <button
+                      key={name}
+                      id={`${listId}-opt-${idx}`}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                      }}
+                      onClick={() => addName(name)}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      style={{
+                        display: "flex",
+                        width: "100%",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        padding: "8px 12px",
+                        border: "none",
+                        borderBottom: "1px solid var(--border)",
+                        background: isActive ? "var(--bg-subtle)" : "transparent",
+                        color: "var(--text)",
+                        fontFamily: "inherit",
+                        fontSize: "0.8125rem",
+                        textAlign: "left",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <span>{name}</span>
+                      <Plus size={13} strokeWidth={1.75} aria-hidden="true" style={{ color: "var(--text-muted)" }} />
+                    </button>
+                  );
+                })}
                 {totalMatching > maxSuggestions && (
                   <div
                     style={{

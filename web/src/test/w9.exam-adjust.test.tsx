@@ -266,6 +266,81 @@ describe("W9: Exam Version Viewer Manual Move / Swap and Search", () => {
     expect(alertBox).toHaveTextContent("HALL-1A is already occupied during 11/06/2018 PM.");
     expect(alertBox).toHaveTextContent("Room time overlap");
     expect(alertBox).toHaveTextContent("Overlaps CS301 by 180 minutes in HALL-1A.");
+    // Raw violation codes are kept as tooltips, not duplicated in prose
+    expect(alertBox).not.toHaveTextContent("(room_clash)");
+    expect(alertBox).not.toHaveTextContent("(room_time_overlap)");
+    expect(within(alertBox).getByText("Room double-booked")).toHaveAttribute("title", "room_clash");
+  });
+
+  it("hides redundant slot codes in Shift / Slot dropdown and supports Grid/Table toggle plus Department/Section filters", async () => {
+    const versionWithMidSlots = {
+      ...EXAM_VERSION_DRAFT,
+      exam_slots: [
+        { code: "S1", label: "Morning 1 (2:30-4:00 EC)", order: 0 },
+        { code: "S3", label: "Afternoon (8:00-9:30 EC)", order: 1 },
+      ],
+      placements: EXAM_VERSION_DRAFT.placements.map((p, idx) => ({
+        ...p,
+        slot_code: idx < 2 ? "S1" : "S3",
+        slot_label: idx < 2 ? "Morning 1 (2:30-4:00 EC)" : "Afternoon (8:00-9:30 EC)",
+      })),
+    };
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/timetable/versions/77")) {
+        return new Response(JSON.stringify(versionWithMidSlots), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/5/rooms")) {
+        return new Response(JSON.stringify(SAMPLE_ROOMS), { status: 200 });
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    renderViewer("77");
+
+    await screen.findByText("Exam Schedule Grid (3 exams placed)");
+
+    // Default is Grid View with table.bdu-grid.exam-grid
+    const gridTab = screen.getByRole("tab", { name: /grid view/i });
+    const tableTab = screen.getByRole("tab", { name: /table view/i });
+    expect(gridTab).toHaveAttribute("aria-selected", "true");
+    expect(document.querySelector("table.bdu-grid.exam-grid")).toBeInTheDocument();
+
+    // Open Move modal and verify Shift / Slot dropdown has no redundant (S1)/(S3) suffix
+    await user.click(screen.getByRole("button", { name: /move \/ swap econ2011/i }));
+    const modal = await screen.findByTestId("exam-move-modal");
+    const slotSelect = within(modal).getByLabelText(/shift \/ slot/i);
+    expect(within(slotSelect).getByRole("option", { name: "Morning 1 (2:30-4:00 EC)" })).toBeInTheDocument();
+    expect(within(slotSelect).getByRole("option", { name: "Afternoon (8:00-9:30 EC)" })).toBeInTheDocument();
+    expect(slotSelect).not.toHaveTextContent("(S1)");
+    expect(slotSelect).not.toHaveTextContent("(S3)");
+    await user.click(within(modal).getByRole("button", { name: /close move or swap dialog/i }));
+
+    // Filter by Department -> SE shows only Econ2021
+    const deptSelect = screen.getByLabelText(/filter by department/i);
+    await user.selectOptions(deptSelect, "SE");
+    expect(screen.getByTestId("exam-filter-count")).toHaveTextContent("1 of 3");
+    expect(screen.getByText(/Econ2021 — Economics/)).toBeInTheDocument();
+    expect(screen.queryByText(/CS301 — Database Systems/)).not.toBeInTheDocument();
+
+    // Reset, then filter by Section -> CS-3A shows only CS301
+    await user.selectOptions(deptSelect, "");
+    const secSelect = screen.getByLabelText(/filter by section/i);
+    await user.selectOptions(secSelect, "CS-3A");
+    expect(screen.getByTestId("exam-filter-count")).toHaveTextContent("1 of 3");
+    expect(screen.getByText(/CS301 — Database Systems/)).toBeInTheDocument();
+
+    // Switch to Table View -> renders dense scannable table with expected headers
+    await user.click(tableTab);
+    expect(tableTab).toHaveAttribute("aria-selected", "true");
+    const table = await screen.findByTestId("exam-schedule-table");
+    expect(table).toBeInTheDocument();
+    for (const h of ["Date", "Shift", "Section", "Course", "Common Group", "Room", "Invigilator", "Action"]) {
+      expect(within(table).getByRole("columnheader", { name: h })).toBeInTheDocument();
+    }
+    expect(within(table).getByText(/CS301 — Database Systems/)).toBeInTheDocument();
   });
 
   it("swaps with a selected partner exam and refreshes grid", async () => {

@@ -86,16 +86,16 @@ export function ExamEditModal({
           </div>
           <button
             type="button"
-            className="btn-icon"
+            className="btn btn-sm"
             onClick={onClose}
             aria-label="Close exam dialog"
           >
-            <X size={16} strokeWidth={1.5} aria-hidden="true" />
+            <X size={15} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
-          <div className="modal-body">
+          <div className="modal-body" style={{ gap: 12, paddingBottom: 16 }}>
             {errors.length > 0 && (
               <div className="alert alert-error" role="alert" data-testid="exam-modal-errors" style={{ marginBottom: 0 }}>
                 <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -110,7 +110,7 @@ export function ExamEditModal({
               </div>
             )}
 
-            <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))" }}>
+            <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
               <div className="field">
                 <label htmlFor="modal-ex-code">Exam Code</label>
                 <input

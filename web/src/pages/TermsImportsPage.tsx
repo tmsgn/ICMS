@@ -690,8 +690,8 @@ export function TermsImportsPage() {
                           </span>
                         </td>
                         <td style={{ color: "var(--text-muted)" }}>
-                          {Object.entries(b.counts || {})
-                            .filter(([k]) =>
+                          {(() => {
+                            const entries = Object.entries(b.counts || {}).filter(([k]) =>
                               [
                                 "sections",
                                 "courses",
@@ -700,9 +700,17 @@ export function TermsImportsPage() {
                                 "offerings",
                                 "errors",
                               ].includes(k)
-                            )
-                            .map(([k, v]) => `${k}: ${v}`)
-                            .join(" · ") || "—"}
+                            );
+                            if (entries.length === 0) return "—";
+                            return entries.map(([k, v], i) => (
+                              <React.Fragment key={k}>
+                                {i > 0 && " · "}
+                                <span style={{ whiteSpace: "nowrap" }}>
+                                  {k}: {v}
+                                </span>
+                              </React.Fragment>
+                            ));
+                          })()}
                         </td>
                         <td
                           className="mono"
