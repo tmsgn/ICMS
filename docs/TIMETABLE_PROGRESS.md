@@ -248,5 +248,26 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Light & Dark visual PNG inspection + `axe-core` on the updated import preview (outside repo in scratch): **0 violations** in Light and **0 violations** in Dark; table alignment, contrast, and typography verified visually.
   - **Not verified:** 6 PostgreSQL-only tests (skipped without `TEST_DATABASE_URL`), Docker Compose, and live Render/Vercel deploy.
 
+### Exam Module Stage E1 — Fixes & Foundation (`feat/exam-fixes-foundation`, branched from `14ea421`)
+- **Rules documented (`docs/rules/timetable.md`)**: Added the 6 unconfirmed exam `TODO(rule)` items with safe defaults (`use_ethiopian_clock=true`, `exam_duration_minutes=180`, `allow_shared_room=false`, `seating_ratio=1.0`, per-exam `allowed_slots` unrestricted by default, `min_rest_days=0`).
+- **Migration `0005_tt_exam_snapshot`**: Added nullable `exam_snapshot_json` (JSON/JSONB variant) on `tt_versions` so saved exam versions keep an immutable snapshot of their days, slots, rooms, sections, invigilators, and exams. Verified `upgrade head -> downgrade 0004_tt_manual_edits -> upgrade head` on SQLite (PostgreSQL 16 unverified — Docker Desktop not running).
+- **Backend fixes (`models.py`, `repository.py`, `router.py`, `display.py`, `exam_export.py`, `engine/exam/*`)**:
+  - Added `GET /timetable/terms/{term_id}/exams/setup` and updated `POST /exams/setup` to preserve `sort_order=0`, sync deletions of unreferenced exams/slots/invigilators, keep version-referenced items with clear `warnings` (no integrity error), and log audit action `exam_setup_update`.
+  - Wired `cancel_event` into `solve_exams` and `_run_exam_solve_job`; cancelled exam jobs remain `cancelled` and save no version.
+  - Updated `format_violation(..., schedule_type="exam")` so `"Day N"` labels are never rewritten to weekdays.
+  - Added `unknown_section` and `unknown_invigilator` checks to `validate_exams` (13 validator kinds) with plain-language display labels.
+  - Enriched `GET /timetable/versions/{id}` for exam versions with `course_code`, `course_name`, `section_codes`, `slot_label`, `invigilators`, and configured `exam_days`/`exam_slots` (including unused days/slots).
+  - Sorted exam Excel exports by `(day_order, slot_order, exam_code)`; added `DRAFT` watermark/badge (when unpublished) and PDF bookmarks (`Master Schedule`, `Sections`) to `export_exam_pdf`; exports and viewer read from `exam_snapshot_json`.
+- **Web (`client.ts`, `ExamSchedulePage.tsx`, `VersionViewerPage.tsx`, `web/e2e/a11y_audit.py`)**:
+  - `ExamSchedulePage` loads saved setup via `GET /exams/setup` and displays referenced-item warnings.
+  - `VersionViewerPage` renders configured days/slots (including unused ones), full course/section/room/invigilator details, and wrapped slot labels (`width: 175px` — caught and fixed a `.bdu-time-col` overflow bug during Light/Dark screenshot inspection).
+- **Verification**:
+  - Backend `pytest`: **290 passed, 6 skipped (PostgreSQL-only), 0 failed** (`573.93s`).
+  - Web Vitest (`npm test`): **32 passed (7 files), 0 failed**; `npm run build`: **passed**.
+  - Playwright smoke (`web/e2e/smoke_timetable.py`): **1/1 passed**.
+  - `axe-core` audit (`web/e2e/a11y_audit.py`): **12/12 states, 0 violations** (added `/staff/timetable/versions/3 (Exam Viewer)`).
+  - Visual check: Light & Dark PNGs of exam viewer inspected after slot-column fix — clean alignment, zero overflow.
+  - **Not verified:** 6 PostgreSQL-only tests and PG16 migration up/down/up (Docker Desktop not running), Docker Compose, Render/Vercel deploy.
+
 ## Exact Next Step
-Review Dorm and Cafeteria modules (currently placeholders) or run Docker Compose / PostgreSQL / deployment verification.
+Proceed to Stage E2 (`feat/exam-calendar-and-rules`).
