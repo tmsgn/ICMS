@@ -34,6 +34,7 @@ import { ExportExamModal } from "../components/ExportExamModal";
 import { EmptyState, FileDropzone, useDocumentTitle } from "../components/ui";
 import { formatLocalDateTime } from "../utils/datetime";
 import { triggerBlobDownload } from "../utils/download";
+import { formatSolverQuality } from "../utils/solverQuality";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
 
 interface ExamSlotDraft {
@@ -2031,7 +2032,16 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                           {v.status}
                         </span>
                       </td>
-                      <td>{v.solver_status}</td>
+                      <td>
+                        {(() => {
+                          const q = formatSolverQuality(v.solver_status);
+                          return (
+                            <span title={q.tooltip || undefined} style={{ cursor: q.tooltip ? "help" : undefined }}>
+                              {q.label}
+                            </span>
+                          );
+                        })()}
+                      </td>
                       <td>
                         <span
                           className={`badge ${vCount === 0 ? "badge-success" : "badge-danger"}`}

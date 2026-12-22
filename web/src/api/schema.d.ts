@@ -557,7 +557,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/timetable/terms/{term_id}/exams/setup": {
+    "/timetable/exams/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Exam Template
+         * @description Download a blank 4-sheet Exam Excel template (.xlsx).
+         */
+        get: operations["download_exam_template_timetable_exams_template_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/exams/import/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Term Exam Import Batches
+         * @description List per-term exam workbook import batches.
+         */
+        get: operations["list_term_exam_import_batches_timetable_terms__term_id__exams_import_batches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/exams/import/preview": {
         parameters: {
             query?: never;
             header?: never;
@@ -565,6 +605,130 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        put?: never;
+        /**
+         * Preview Exam Workbook
+         * @description Upload and preview a 4-sheet Exam Excel workbook before committing.
+         */
+        post: operations["preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/exams/import/{batch_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Exam Workbook
+         * @description Commit a previously previewed exam workbook into the term.
+         */
+        post: operations["confirm_exam_workbook_timetable_terms__term_id__exams_import__batch_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/exams/import/{batch_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Exam Workbook
+         * @description Cancel a pending exam workbook preview server-side.
+         */
+        post: operations["cancel_exam_workbook_timetable_terms__term_id__exams_import__batch_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/exams/from-offerings/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Exams From Offerings
+         * @description Preview an exam list derived from the term's class lecture offerings (does not save).
+         */
+        post: operations["preview_exams_from_offerings_timetable_terms__term_id__exams_from_offerings_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/exams/from-offerings/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Exams From Offerings
+         * @description Commit the exam list derived from class lecture offerings into the term.
+         */
+        post: operations["confirm_exams_from_offerings_timetable_terms__term_id__exams_from_offerings_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/exams/validate-sheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate Bdu Exam Sheet
+         * @description Validate a BDU flat mid-exam Excel sheet (read-only by default; optionally saves as a draft version).
+         */
+        post: operations["validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/exams/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Term Exams Setup
+         * @description Return the saved exam setup (days, slots, invigilators, exams) for a term.
+         */
+        get: operations["get_term_exams_setup_timetable_terms__term_id__exams_setup_get"];
         put?: never;
         /** Setup Term Exams */
         post: operations["setup_term_exams_timetable_terms__term_id__exams_setup_post"];
@@ -665,6 +829,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/timetable/exams/departments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Public Exam Departments
+         * @description List departments & sections that have exams in a published exam schedule (no auth).
+         */
+        get: operations["list_public_exam_departments_public_timetable_exams_departments_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/timetable/exams/departments/{department_code}/sections/{section_code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Public Section Exams
+         * @description Return the published read-only exam list for one section (strictly NO invigilators/teachers/internal fields).
+         */
+        get: operations["get_public_section_exams_public_timetable_exams_departments__department_code__sections__section_code__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -686,6 +890,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Body_preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post */
+        Body_preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post: {
+            /** File */
+            file: string;
+        };
         /** Body_preview_import_imports__kind__preview_post */
         Body_preview_import_imports__kind__preview_post: {
             /** File */
@@ -693,6 +902,11 @@ export interface components {
         };
         /** Body_preview_term_workbook_timetable_terms__term_id__import_preview_post */
         Body_preview_term_workbook_timetable_terms__term_id__import_preview_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post */
+        Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post: {
             /** File */
             file: string;
         };
@@ -743,9 +957,11 @@ export interface components {
             invigilators?: string[];
             /**
              * Min Capacity
-             * @default 1
+             * @default 0
              */
             min_capacity: number;
+            /** Allowed Slots */
+            allowed_slots?: string[];
         };
         /** ExamSetupRequest */
         ExamSetupRequest: {
@@ -764,11 +980,14 @@ export interface components {
             code: string;
             /** Label */
             label: string;
-            /**
-             * Sort Order
-             * @default 0
-             */
-            sort_order: number;
+            /** Sort Order */
+            sort_order?: number | null;
+            /** Start Time */
+            start_time?: string | null;
+            /** Start Minute */
+            start_minute?: number | null;
+            /** Duration Minutes */
+            duration_minutes?: number | null;
         };
         /** GenerateRequest */
         GenerateRequest: {
@@ -910,6 +1129,36 @@ export interface components {
             one_lab_per_half_day: boolean;
             /** Random Seed */
             random_seed?: number | null;
+            /**
+             * Exam Duration Minutes
+             * @default 180
+             */
+            exam_duration_minutes: number;
+            /**
+             * W Exam Room Stability
+             * @default 30
+             */
+            w_exam_room_stability: number;
+            /**
+             * Min Rest Days
+             * @default 0
+             */
+            min_rest_days: number;
+            /**
+             * Min Rest Days Hard
+             * @default false
+             */
+            min_rest_days_hard: boolean;
+            /**
+             * Seating Ratio
+             * @default 1
+             */
+            seating_ratio: number;
+            /**
+             * Use Ethiopian Clock
+             * @default true
+             */
+            use_ethiopian_clock: boolean;
         };
         /** TermSettingsResponse */
         TermSettingsResponse: {
@@ -942,6 +1191,18 @@ export interface components {
             one_lab_per_half_day?: boolean | null;
             /** Random Seed */
             random_seed?: number | null;
+            /** Exam Duration Minutes */
+            exam_duration_minutes?: number | null;
+            /** W Exam Room Stability */
+            w_exam_room_stability?: number | null;
+            /** Min Rest Days */
+            min_rest_days?: number | null;
+            /** Min Rest Days Hard */
+            min_rest_days_hard?: boolean | null;
+            /** Seating Ratio */
+            seating_ratio?: number | null;
+            /** Use Ethiopian Clock */
+            use_ethiopian_clock?: boolean | null;
         };
         /** UndoRedoRequest */
         UndoRedoRequest: {
@@ -2071,6 +2332,306 @@ export interface operations {
             };
         };
     };
+    download_exam_template_timetable_exams_template_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    list_term_exam_import_batches_timetable_terms__term_id__exams_import_batches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_exam_workbook_timetable_terms__term_id__exams_import__batch_id__confirm_post: {
+        parameters: {
+            query?: {
+                allow_delete?: boolean;
+            };
+            header?: never;
+            path: {
+                term_id: number;
+                batch_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_exam_workbook_timetable_terms__term_id__exams_import__batch_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+                batch_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_exams_from_offerings_timetable_terms__term_id__exams_from_offerings_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_exams_from_offerings_timetable_terms__term_id__exams_from_offerings_confirm_post: {
+        parameters: {
+            query?: {
+                allow_delete?: boolean;
+            };
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post: {
+        parameters: {
+            query?: {
+                save_as_draft?: boolean;
+            };
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_term_exams_setup_timetable_terms__term_id__exams_setup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     setup_term_exams_timetable_terms__term_id__exams_setup_post: {
         parameters: {
             query?: never;
@@ -2147,7 +2708,9 @@ export interface operations {
     };
     export_exam_version_pdf_timetable_versions__version_id__export_exam_pdf_get: {
         parameters: {
-            query?: never;
+            query?: {
+                layout?: "full" | "bdu" | "master" | "sections";
+            };
             header?: never;
             path: {
                 version_id: number;
@@ -2178,7 +2741,9 @@ export interface operations {
     };
     export_exam_version_excel_timetable_versions__version_id__export_exam_excel_get: {
         parameters: {
-            query?: never;
+            query?: {
+                layout?: "master" | "bdu";
+            };
             header?: never;
             path: {
                 version_id: number;
@@ -2241,6 +2806,75 @@ export interface operations {
         };
     };
     get_public_section_timetable_public_timetable_departments__department_code__sections__section_code__get: {
+        parameters: {
+            query?: {
+                term_id?: number | null;
+            };
+            header?: never;
+            path: {
+                department_code: string;
+                section_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_public_exam_departments_public_timetable_exams_departments_get: {
+        parameters: {
+            query?: {
+                term_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_public_section_exams_public_timetable_exams_departments__department_code__sections__section_code__get: {
         parameters: {
             query?: {
                 term_id?: number | null;

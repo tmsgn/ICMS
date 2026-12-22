@@ -21,7 +21,6 @@ class ExamSettings:
     min_rest_days: int = 0
     min_rest_days_hard: bool = False
     seating_ratio: float = 1.0
-    allow_shared_room: bool = False
     use_ethiopian_clock: bool = True
     semester: str = ""
 

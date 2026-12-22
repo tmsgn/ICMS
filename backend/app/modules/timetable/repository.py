@@ -246,7 +246,6 @@ def load_term_exam_data(
         min_rest_days=int(cfg.get("min_rest_days", 0)),
         min_rest_days_hard=bool(cfg.get("min_rest_days_hard", False)),
         seating_ratio=float(cfg.get("seating_ratio", 1.0)),
-        allow_shared_room=bool(cfg.get("allow_shared_room", False)),
         use_ethiopian_clock=bool(cfg.get("use_ethiopian_clock", True)),
         semester=term.semester or "",
     )
@@ -352,7 +351,6 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
             "min_rest_days": data.settings.min_rest_days,
             "min_rest_days_hard": data.settings.min_rest_days_hard,
             "seating_ratio": data.settings.seating_ratio,
-            "allow_shared_room": data.settings.allow_shared_room,
             "use_ethiopian_clock": data.settings.use_ethiopian_clock,
             "semester": data.settings.semester,
         },
@@ -421,7 +419,6 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
         min_rest_days=int(raw_settings.get("min_rest_days", 0)),
         min_rest_days_hard=bool(raw_settings.get("min_rest_days_hard", False)),
         seating_ratio=float(raw_settings.get("seating_ratio", 1.0)),
-        allow_shared_room=bool(raw_settings.get("allow_shared_room", False)),
         use_ethiopian_clock=bool(raw_settings.get("use_ethiopian_clock", True)),
         semester=str(raw_settings.get("semester") or ""),
     )

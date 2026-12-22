@@ -185,7 +185,6 @@ def exam_template_bytes() -> bytes:
         ("min_rest_days", 0),
         ("min_rest_days_hard", "no"),
         ("seating_ratio", 1.0),
-        ("allow_shared_room", "no"),
         ("use_ethiopian_clock", "yes"),
     ]:
         ws_set.append([key, val])
@@ -418,7 +417,7 @@ def read_exam_workbook(
                     errors.append(Issue("ExamSettings", r_num, "value", "'seating_ratio' must be 0.25–2.0."))
                 else:
                     settings_updates[key] = v
-            elif key in {"min_rest_days_hard", "allow_shared_room", "use_ethiopian_clock"}:
+            elif key in {"min_rest_days_hard", "use_ethiopian_clock"}:
                 txt = _clean(val).casefold()
                 if txt in _BOOL_TRUE:
                     settings_updates[key] = True
@@ -426,7 +425,8 @@ def read_exam_workbook(
                     settings_updates[key] = False
                 else:
                     errors.append(Issue("ExamSettings", r_num, "value", f"'{key}' must be yes or no."))
-            elif key != "title":
+            elif key in {"title", "allow_shared_room"}:
+                pass  # legacy setting accepted and ignored
                 warnings.append(Issue("ExamSettings", r_num, "key", f"Unknown exam setting '{key}' ignored."))
 
         use_eth_clock = bool(

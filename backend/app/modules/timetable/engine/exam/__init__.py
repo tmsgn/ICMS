@@ -17,7 +17,7 @@ from .models import (
     slot_time_window,
     slots_overlap,
 )
-from .solver import solve_exams
+from .solver import solve_exams, solve_exams_joint
 from .validator import EXAM_VALIDATOR_KINDS, validate_exams
 
 __all__ = [
@@ -34,5 +34,6 @@ __all__ = [
     "ExamSolveResult",
     "exam_summary",
     "solve_exams",
+    "solve_exams_joint",
     "validate_exams",
 ]

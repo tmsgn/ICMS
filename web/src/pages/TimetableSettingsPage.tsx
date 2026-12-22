@@ -142,7 +142,6 @@ type FormDraft = {
   min_rest_days: string;
   min_rest_days_hard: boolean;
   seating_ratio: string;
-  allow_shared_room: boolean;
   use_ethiopian_clock: boolean;
 };
 
@@ -164,7 +163,6 @@ function toDraft(s: TermSettings): FormDraft {
     min_rest_days: String(s.min_rest_days ?? 0),
     min_rest_days_hard: s.min_rest_days_hard ?? false,
     seating_ratio: String(s.seating_ratio ?? 1.0),
-    allow_shared_room: s.allow_shared_room ?? false,
     use_ethiopian_clock: s.use_ethiopian_clock ?? true,
   };
 }
@@ -284,7 +282,6 @@ export function TimetableSettingsPage() {
       min_rest_days: Number(draft.min_rest_days),
       min_rest_days_hard: draft.min_rest_days_hard,
       seating_ratio: Number(draft.seating_ratio),
-      allow_shared_room: draft.allow_shared_room,
       use_ethiopian_clock: draft.use_ethiopian_clock,
     });
   };
@@ -714,39 +711,6 @@ export function TimetableSettingsPage() {
                       </strong>
                       <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
                         When off, minimum rest days is a soft preference. Turn on to forbid shorter gaps strictly.
-                      </span>
-                    </span>
-                  </label>
-
-                  <label
-                    htmlFor="setting-allow_shared_room"
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 10,
-                      padding: "12px 14px",
-                      borderRadius: "var(--radius-md)",
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-subtle)",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      id="setting-allow_shared_room"
-                      type="checkbox"
-                      checked={draft.allow_shared_room}
-                      onChange={(e) => {
-                        setBanner(null);
-                        setDraft({ ...draft, allow_shared_room: e.target.checked });
-                      }}
-                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
-                    />
-                    <span>
-                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
-                        Allow two sections to share one hall at once
-                      </strong>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                        Default off (one exam per room per time window). When on, combined seating must fit capacity.
                       </span>
                     </span>
                   </label>
