@@ -199,6 +199,13 @@ export interface ImportIssue {
   message: string;
 }
 
+export interface ImportSettingChange {
+  key: string;
+  label: string;
+  current_value: unknown;
+  new_value: unknown;
+}
+
 export interface TermImportPreviewResponse {
   batch_id: number;
   term_id: number;
@@ -215,6 +222,7 @@ export interface TermImportPreviewResponse {
   };
   errors: ImportIssue[];
   warnings: ImportIssue[];
+  settings_changes?: ImportSettingChange[];
   duplicates?: Array<{ row: number; key: string; message: string }>;
   changed_values?: Array<{ row: number; changes: Record<string, { old: unknown; new: unknown }> }>;
 }
