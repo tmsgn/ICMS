@@ -1,4 +1,4 @@
-"""Independent exam placement validator (17 rule kinds). Never reads solver variables."""
+"""Independent exam placement validator (18 rule kinds). Never reads solver variables."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ EXAM_VALIDATOR_KINDS = (
     "day",
     "slot",
     "allowed_slot",
+    "fixed_slot",
     "room",
     "room_capacity",
     "room_clash",
@@ -93,6 +94,22 @@ def validate_exams(
                     "allowed_slot",
                     f"Exam '{exam.code}' is placed in slot '{p.slot_code}', outside allowed shift(s) "
                     f"({', '.join(exam.allowed_slot_codes)}).",
+                )
+
+        if exam.fixed_day and exam.fixed_day.strip():
+            if dk != normalize_key(exam.fixed_day):
+                add(
+                    "fixed_slot",
+                    f"Exam '{exam.code}' is placed on day '{p.day}', "
+                    f"but is pinned to day '{exam.fixed_day}'.",
+                )
+
+        if exam.fixed_slot_code and exam.fixed_slot_code.strip():
+            if sk != normalize_key(exam.fixed_slot_code):
+                add(
+                    "fixed_slot",
+                    f"Exam '{exam.code}' is placed in slot '{p.slot_code}', "
+                    f"but is pinned to slot '{exam.fixed_slot_code}'.",
                 )
 
         room = data.rooms.get(rk)

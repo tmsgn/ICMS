@@ -149,6 +149,7 @@ def _validate_exam_domains(
     diagnostics: list[str] = []
 
     for exam in data.exams:
+        exam_diag_added = False
         allowed_day_indices = list(range(len(days)))
         for inv_name in exam.invigilators:
             inv = data.invigilators.get(normalize_key(inv_name))
@@ -160,6 +161,28 @@ def _validate_exam_domains(
                     if normalize_key(days[d_idx]) in inv_days
                 ]
 
+        if exam.fixed_day and exam.fixed_day.strip():
+            pinned_day_key = normalize_key(exam.fixed_day)
+            matching_days = [
+                d_idx for d_idx, d in enumerate(days) if normalize_key(d) == pinned_day_key
+            ]
+            if not matching_days:
+                diagnostics.append(
+                    f"Exam '{exam.code}' ({exam.course_name}) is pinned to day '{exam.fixed_day}', "
+                    "which is not in exam_days."
+                )
+                allowed_day_indices = []
+                exam_diag_added = True
+            else:
+                intersected_days = [d_idx for d_idx in allowed_day_indices if d_idx in matching_days]
+                if not intersected_days:
+                    diagnostics.append(
+                        f"Exam '{exam.code}' ({exam.course_name}) is pinned to day '{exam.fixed_day}', "
+                        "which conflicts with its invigilator availability."
+                    )
+                    exam_diag_added = True
+                allowed_day_indices = intersected_days
+
         if exam.allowed_slot_codes:
             allowed_slot_keys = {normalize_key(c) for c in exam.allowed_slot_codes}
             allowed_slot_indices = [
@@ -170,9 +193,31 @@ def _validate_exam_domains(
         else:
             allowed_slot_indices = list(range(len(slots)))
 
+        if exam.fixed_slot_code and exam.fixed_slot_code.strip():
+            pinned_slot_key = normalize_key(exam.fixed_slot_code)
+            matching_slots = [
+                s_idx for s_idx, s in enumerate(slots) if normalize_key(s.code) == pinned_slot_key
+            ]
+            if not matching_slots:
+                diagnostics.append(
+                    f"Exam '{exam.code}' ({exam.course_name}) is pinned to slot '{exam.fixed_slot_code}', "
+                    "which is not in exam slots."
+                )
+                allowed_slot_indices = []
+                exam_diag_added = True
+            else:
+                intersected_slots = [s_idx for s_idx in allowed_slot_indices if s_idx in matching_slots]
+                if not intersected_slots:
+                    diagnostics.append(
+                        f"Exam '{exam.code}' ({exam.course_name}) is pinned to slot '{exam.fixed_slot_code}', "
+                        "which conflicts with its allowed_slot_codes."
+                    )
+                    exam_diag_added = True
+                allowed_slot_indices = intersected_slots
+
         req_cap = effective_exam_capacity(exam, data)
         fitting_rooms = [r for r in rooms if r.capacity >= req_cap]
-        if not allowed_day_indices or not allowed_slot_indices or not fitting_rooms:
+        if not exam_diag_added and (not allowed_day_indices or not allowed_slot_indices or not fitting_rooms):
             diagnostics.append(
                 f"Exam '{exam.code}' ({exam.course_name}) has no legal (day, slot, room) "
                 f"choice (required capacity {req_cap}). Check room capacities, allowed shifts, "

@@ -18,7 +18,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit import AuditLog, log_audit
@@ -52,7 +52,7 @@ from .engine.ethiopian import (
     parse_western_clock,
     try_parse_ethiopian_date,
 )
-from .engine.exam import solve_exams, validate_exams
+from .engine.exam import move_exam, solve_exams, swap_exams, validate_exams
 from .engine.feasibility import compute_feasible_moves, resolve_pair_window
 from .engine.keys import normalize_key
 from .engine.models import Placement
@@ -93,6 +93,7 @@ from .models import (
     TTExamPlacement,
     TTExamSlot,
     TTGenerationJob,
+    TTPlacedSession,
     TTRoom,
     TTSection,
     TTTerm,
@@ -313,6 +314,8 @@ class ExamItemIn(BaseModel):
     invigilators: list[str] = Field(default_factory=list)
     min_capacity: int = Field(default=0, ge=0)
     allowed_slots: list[str] = Field(default_factory=list)
+    fixed_day: str | None = None
+    fixed_slot_code: str | None = None
 
 
 class ExamSetupRequest(BaseModel):
@@ -320,6 +323,35 @@ class ExamSetupRequest(BaseModel):
     slots: list[ExamSlotIn]
     invigilators: list[ExamInvigilatorIn] = Field(default_factory=list)
     exams: list[ExamItemIn]
+
+
+class FromOfferingsConfirmRequest(BaseModel):
+    excluded_codes: list[str] = Field(default_factory=list)
+    common_group_overrides: dict[str, str] = Field(default_factory=dict)
+    allowed_slots_overrides: dict[str, list[str]] = Field(default_factory=dict)
+    fixed_day_overrides: dict[str, str | None] = Field(default_factory=dict)
+    fixed_slot_overrides: dict[str, str | None] = Field(default_factory=dict)
+
+
+class ExamMoveRequest(BaseModel):
+    exam_code: str
+    target_day: str
+    target_slot_code: str
+    target_room_code: str
+    move_common_group: bool = False
+
+
+class ExamSwapRequest(BaseModel):
+    exam_code_a: str
+    exam_code_b: str
+
+
+class TermRoomUpsertRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    building: str = ""
+    capacity: int = Field(ge=1)
+    room_type: str = "lecture_hall"
+    display_name: str = ""
 
 
 # ------------------------------------------------------------------ template & terms
@@ -2585,6 +2617,7 @@ def preview_exams_from_offerings(
 @router.post("/terms/{term_id}/exams/from-offerings/confirm")
 def confirm_exams_from_offerings(
     term_id: int,
+    payload: FromOfferingsConfirmRequest | None = None,
     allow_delete: bool = Query(default=False),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
@@ -2640,6 +2673,73 @@ def confirm_exams_from_offerings(
             },
         ]
     )
+
+    req = payload or FromOfferingsConfirmRequest()
+    excluded_keys = {normalize_key(c) for c in req.excluded_codes if c.strip()}
+    cg_ov = {normalize_key(k): v.strip() for k, v in req.common_group_overrides.items()}
+    allowed_ov = {
+        normalize_key(k): [s.strip() for s in v if s.strip()]
+        for k, v in req.allowed_slots_overrides.items()
+    }
+    fd_ov = {
+        normalize_key(k): ((v or "").strip() or None)
+        for k, v in req.fixed_day_overrides.items()
+    }
+    fs_ov = {
+        normalize_key(k): ((v or "").strip() or None)
+        for k, v in req.fixed_slot_overrides.items()
+    }
+    valid_day_keys = {normalize_key(d) for d in existing_days}
+    valid_slot_keys = {normalize_key(str(s["code"])) for s in slots_payload}
+
+    final_exams: list[dict[str, Any]] = []
+    common_groups_used: set[str] = set()
+    for item in derived["exams"]:
+        ek = normalize_key(item["code"])
+        if ek in excluded_keys:
+            continue
+        updated = dict(item)
+        if ek in cg_ov:
+            updated["common_group"] = cg_ov[ek]
+        if ek in allowed_ov:
+            for sc in allowed_ov[ek]:
+                if normalize_key(sc) not in valid_slot_keys:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Unknown allowed slot '{sc}' for exam '{item['code']}'.",
+                    )
+            updated["allowed_slots"] = allowed_ov[ek]
+        if ek in fd_ov:
+            fday = fd_ov[ek]
+            if fday is not None and normalize_key(fday) not in valid_day_keys:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Fixed day '{fday}' for exam '{item['code']}' is not in exam_days.",
+                )
+            updated["fixed_day"] = fday
+        if ek in fs_ov:
+            fslot = fs_ov[ek]
+            if fslot is not None and normalize_key(fslot) not in valid_slot_keys:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Fixed slot '{fslot}' for exam '{item['code']}' is not in exam slots.",
+                )
+            updated["fixed_slot_code"] = fslot
+        if updated.get("common_group"):
+            common_groups_used.add(normalize_key(str(updated["common_group"])))
+        final_exams.append(updated)
+
+    if not final_exams:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="All derived exams were excluded; at least one exam is required.",
+        )
+
+    counts = {
+        "exams": len(final_exams),
+        "sections": len({it["section_codes"][0] for it in final_exams}),
+        "common_groups": len(common_groups_used),
+    }
     parsed = ParsedExamWorkbook(
         ok=True,
         errors=[],
@@ -2648,8 +2748,8 @@ def confirm_exams_from_offerings(
         exam_days=existing_days,
         slots=slots_payload,
         invigilators=[],
-        exams=derived["exams"],
-        counts=derived["counts"],
+        exams=final_exams,
+        counts=counts,
     )
     applied = upsert_exam_workbook_into_term(db, term, parsed, allow_delete=allow_delete)
     warnings = list(applied.pop("warnings", []))
@@ -2659,12 +2759,16 @@ def confirm_exams_from_offerings(
         action="exam_from_offerings_commit",
         entity_type="timetable_term",
         entity_id=term_id,
-        details={"counts": applied, "common_groups": derived["counts"]["common_groups"]},
+        details={
+            "counts": applied,
+            "common_groups": counts["common_groups"],
+            "excluded": len(derived["exams"]) - len(final_exams),
+        },
     )
     db.commit()
     return {
         "term_id": term_id,
-        "counts": {**applied, "common_groups": derived["counts"]["common_groups"]},
+        "counts": {**applied, "common_groups": counts["common_groups"]},
         "warnings": warnings,
     }
 
@@ -2674,6 +2778,7 @@ async def validate_bdu_exam_sheet(
     term_id: int,
     file: UploadFile = File(...),
     save_as_draft: bool = Query(default=False),
+    duration_minutes: int | None = Query(default=None, ge=15, le=480),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -2703,11 +2808,16 @@ async def validate_bdu_exam_sheet(
     cfg = term.default_settings or {}
     year_match = re.search(r"\b(19\d{2}|20\d{2})\b", term.academic_year or "")
     expected_year = int(year_match.group(1)) if year_match else None
+    effective_duration = (
+        duration_minutes
+        if duration_minutes is not None
+        else int(cfg.get("exam_duration_minutes", 180))
+    )
     result = analyze_bdu_flat_exam_sheet(
         raw,
         term_sections=term_sections,
         term_rooms=term_rooms,
-        default_duration=int(cfg.get("exam_duration_minutes", 180)),
+        default_duration=effective_duration,
         use_ethiopian_clock=bool(cfg.get("use_ethiopian_clock", True)),
         expected_year=expected_year,
     )
@@ -2837,6 +2947,8 @@ def get_term_exams_setup(
                 "invigilators": [i.name for i in e.invigilators],
                 "min_capacity": e.min_capacity,
                 "allowed_slots": list(e.allowed_slot_codes or []),
+                "fixed_day": e.fixed_day or None,
+                "fixed_slot_code": e.fixed_slot_code or None,
             }
             for e in exams
         ],
@@ -2963,6 +3075,21 @@ def setup_term_exams(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Unknown allowed slot '{ac}' on exam '{item.code}'.",
                 )
+        fixed_day_val = (item.fixed_day or "").strip() or None
+        if fixed_day_val is not None:
+            valid_day_keys = {normalize_key(d) for d in payload.exam_days}
+            if normalize_key(fixed_day_val) not in valid_day_keys:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Fixed day '{fixed_day_val}' on exam '{item.code}' is not in exam_days.",
+                )
+        fixed_slot_val = (item.fixed_slot_code or "").strip() or None
+        if fixed_slot_val is not None:
+            if normalize_key(fixed_slot_val) not in existing_slots:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Unknown fixed slot '{fixed_slot_val}' on exam '{item.code}'.",
+                )
         k = normalize_key(item.code)
         submitted_exam_keys.add(k)
         obj = existing_exams.get(k)
@@ -2975,6 +3102,8 @@ def setup_term_exams(
                 common_group=item.common_group,
                 min_capacity=item.min_capacity,
                 allowed_slot_codes=allowed_codes or None,
+                fixed_day=fixed_day_val,
+                fixed_slot_code=fixed_slot_val,
             )
             obj.sections = sec_objs
             obj.invigilators = inv_objs
@@ -2985,6 +3114,8 @@ def setup_term_exams(
             obj.common_group = item.common_group
             obj.min_capacity = item.min_capacity
             obj.allowed_slot_codes = allowed_codes or None
+            obj.fixed_day = fixed_day_val
+            obj.fixed_slot_code = fixed_slot_val
             obj.sections = sec_objs
             obj.invigilators = inv_objs
     db.flush()
@@ -3223,3 +3354,353 @@ def export_exam_version_excel(
             "Content-Disposition": f'attachment; filename="exam_schedule_v{version.version_number}{suffix}.xlsx"'
         },
     )
+
+
+# ------------------------------------------------------------------ exam manual move / swap
+
+
+def _persist_exam_placements(
+    db: Session,
+    version: TTVersion,
+    placements: tuple[Any, ...],
+) -> None:
+    """Persist validated zero-violation exam placements onto a draft exam version."""
+    existing_rows = list(
+        db.scalars(select(TTExamPlacement).where(TTExamPlacement.version_id == version.id))
+    )
+    if existing_rows:
+        exams_by_key = {
+            normalize_key(e.code): e
+            for e in db.scalars(select(TTExam).where(TTExam.term_id == version.term_id))
+        }
+        slots_by_key = {
+            normalize_key(s.code): s
+            for s in db.scalars(select(TTExamSlot).where(TTExamSlot.term_id == version.term_id))
+        }
+        rooms_by_key = {
+            normalize_key(r.code): r
+            for r in db.scalars(select(TTRoom).where(TTRoom.term_id == version.term_id))
+        }
+        rows_by_exam_id = {r.exam_id: r for r in existing_rows}
+        for p in placements:
+            ex = exams_by_key.get(normalize_key(p.exam_code))
+            sl = slots_by_key.get(normalize_key(p.slot_code))
+            rm = rooms_by_key.get(normalize_key(p.room_code))
+            if ex is None or sl is None or rm is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Exam placement references missing term entity ({p.exam_code}, {p.slot_code}, {p.room_code}).",
+                )
+            row = rows_by_exam_id.get(ex.id)
+            if row is not None:
+                row.day_label = p.day
+                row.slot_id = sl.id
+                row.room_id = rm.id
+            else:
+                db.add(
+                    TTExamPlacement(
+                        version_id=version.id,
+                        exam_id=ex.id,
+                        day_label=p.day,
+                        slot_id=sl.id,
+                        room_id=rm.id,
+                    )
+                )
+    else:
+        metrics = dict(version.metrics_json or {})
+        metrics["imported_placements"] = [
+            {
+                "exam_code": p.exam_code,
+                "day": p.day,
+                "slot_code": p.slot_code,
+                "room_code": p.room_code,
+            }
+            for p in placements
+        ]
+        version.metrics_json = metrics
+
+    db.execute(delete(TTViolation).where(TTViolation.version_id == version.id))
+    version.manually_edited = True
+    bump_version_revision(version)
+
+
+@router.post("/versions/{version_id}/exams/move")
+def manual_move_exam(
+    version_id: int,
+    payload: ExamMoveRequest,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Move one exam (and optionally its common-course partners) on a draft exam version."""
+    version = db.get(TTVersion, version_id)
+    if version is None or version.schedule_type != "exam":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam version not found.")
+    if version.status == "published":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot edit a published exam schedule. Unpublish this version first.",
+        )
+
+    exam_data = load_exam_version_data(db, version)
+    current = load_exam_version_placements(db, version.id)
+    try:
+        adjusted = move_exam(
+            exam_data,
+            current,
+            payload.exam_code,
+            payload.target_day,
+            payload.target_slot_code,
+            payload.target_room_code,
+            move_common_group=payload.move_common_group,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if not adjusted.ok:
+        first_label = rule_label(adjusted.violation_kinds[0]) if adjusted.violation_kinds else "Constraint violation"
+        return {
+            "ok": False,
+            "version_id": version.id,
+            "display_message": f"Move rejected: {first_label}. Stored exam schedule unchanged.",
+            "violation_kinds": list(adjusted.violation_kinds),
+            "violations": [
+                format_violation(v.kind, v.message, schedule_type="exam")
+                for v in adjusted.report.violations
+            ],
+        }
+
+    _persist_exam_placements(db, version, adjusted.placements)
+    msg = (
+        f"Moved {payload.exam_code}"
+        f"{' and common-course group' if payload.move_common_group else ''} "
+        f"to {payload.target_day} ({payload.target_slot_code}) in {payload.target_room_code} (0 violations)."
+    )
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="exam_manual_edit",
+        entity_type="timetable_version",
+        entity_id=version.id,
+        details={
+            "op": "move",
+            "exam_code": payload.exam_code,
+            "target_day": payload.target_day,
+            "target_slot_code": payload.target_slot_code,
+            "target_room_code": payload.target_room_code,
+            "move_common_group": payload.move_common_group,
+            "violations": 0,
+        },
+    )
+    db.commit()
+    return {
+        "ok": True,
+        "version_id": version.id,
+        "display_message": msg,
+        "violation_kinds": [],
+        "violations": [],
+    }
+
+
+@router.post("/versions/{version_id}/exams/swap")
+def manual_swap_exams(
+    version_id: int,
+    payload: ExamSwapRequest,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Swap day, shift, and room between two exams on a draft exam version."""
+    version = db.get(TTVersion, version_id)
+    if version is None or version.schedule_type != "exam":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam version not found.")
+    if version.status == "published":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot edit a published exam schedule. Unpublish this version first.",
+        )
+
+    exam_data = load_exam_version_data(db, version)
+    current = load_exam_version_placements(db, version.id)
+    try:
+        adjusted = swap_exams(
+            exam_data,
+            current,
+            payload.exam_code_a,
+            payload.exam_code_b,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if not adjusted.ok:
+        first_label = rule_label(adjusted.violation_kinds[0]) if adjusted.violation_kinds else "Constraint violation"
+        return {
+            "ok": False,
+            "version_id": version.id,
+            "display_message": f"Swap rejected: {first_label}. Stored exam schedule unchanged.",
+            "violation_kinds": list(adjusted.violation_kinds),
+            "violations": [
+                format_violation(v.kind, v.message, schedule_type="exam")
+                for v in adjusted.report.violations
+            ],
+        }
+
+    _persist_exam_placements(db, version, adjusted.placements)
+    msg = f"Swapped {payload.exam_code_a} and {payload.exam_code_b} (0 violations)."
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="exam_manual_edit",
+        entity_type="timetable_version",
+        entity_id=version.id,
+        details={
+            "op": "swap",
+            "exam_code_a": payload.exam_code_a,
+            "exam_code_b": payload.exam_code_b,
+            "violations": 0,
+        },
+    )
+    db.commit()
+    return {
+        "ok": True,
+        "version_id": version.id,
+        "display_message": msg,
+        "violation_kinds": [],
+        "violations": [],
+    }
+
+
+# ------------------------------------------------------------------ term rooms management
+
+
+def _serialize_room(room: TTRoom) -> dict[str, Any]:
+    return {
+        "id": room.id,
+        "code": room.code,
+        "building": room.building,
+        "capacity": room.capacity,
+        "room_type": room.room_type,
+        "display_name": room.display_name,
+    }
+
+
+@router.get("/terms/{term_id}/rooms")
+def list_term_rooms(
+    term_id: int,
+    _user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """List all rooms registered on a term ordered by code."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    rooms = list(
+        db.scalars(select(TTRoom).where(TTRoom.term_id == term_id).order_by(TTRoom.code))
+    )
+    return [_serialize_room(r) for r in rooms]
+
+
+@router.post("/terms/{term_id}/rooms")
+def upsert_term_room(
+    term_id: int,
+    payload: TermRoomUpsertRequest,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Create or update a room on a term (matched by normalized room code)."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    clean_code = " ".join(payload.code.strip().split())
+    if not clean_code:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Room code cannot be blank.",
+        )
+    target_key = normalize_key(clean_code)
+    existing_rooms = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term_id)))
+    room = next((r for r in existing_rooms if normalize_key(r.code) == target_key), None)
+    clean_type = payload.room_type.strip() or "lecture_hall"
+    is_lab = clean_type.casefold() == "lab"
+    if room is None:
+        room = TTRoom(
+            term_id=term_id,
+            code=clean_code,
+            building=payload.building.strip(),
+            capacity=payload.capacity,
+            room_type=clean_type,
+            display_name=payload.display_name.strip(),
+            is_lab=is_lab,
+        )
+        db.add(room)
+        db.flush()
+    else:
+        room.building = payload.building.strip()
+        room.capacity = payload.capacity
+        room.room_type = clean_type
+        room.display_name = payload.display_name.strip()
+        room.is_lab = is_lab
+        db.flush()
+
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="room_upsert",
+        entity_type="timetable_room",
+        entity_id=room.id,
+        details={
+            "term_id": term_id,
+            "code": room.code,
+            "capacity": room.capacity,
+            "room_type": room.room_type,
+        },
+    )
+    db.commit()
+    db.refresh(room)
+    _invalidate_bind_cache(db)
+    return _serialize_room(room)
+
+
+@router.delete("/terms/{term_id}/rooms/{room_id}")
+def delete_term_room(
+    term_id: int,
+    room_id: int,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete a room from a term unless referenced by any class or exam placement."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    room = db.scalar(select(TTRoom).where(TTRoom.id == room_id, TTRoom.term_id == term_id))
+    if room is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+
+    exam_refs = int(
+        db.scalar(select(func.count(TTExamPlacement.id)).where(TTExamPlacement.room_id == room.id))
+        or 0
+    )
+    class_refs = int(
+        db.scalar(select(func.count(TTPlacedSession.id)).where(TTPlacedSession.room_id == room.id))
+        or 0
+    )
+    if exam_refs > 0 or class_refs > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Cannot delete room '{room.code}': referenced by "
+                f"{exam_refs} exam placement(s) and {class_refs} class placement(s)."
+            ),
+        )
+
+    code = room.code
+    db.delete(room)
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="room_delete",
+        entity_type="timetable_room",
+        entity_id=room_id,
+        details={"term_id": term_id, "code": code},
+    )
+    db.commit()
+    _invalidate_bind_cache(db)
+    return {"deleted": True, "room_id": room_id}

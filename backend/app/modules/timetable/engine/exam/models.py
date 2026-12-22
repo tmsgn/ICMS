@@ -72,6 +72,8 @@ class ExamItem:
     min_capacity: int
     row: int
     allowed_slot_codes: tuple[str, ...] = ()
+    fixed_day: str = ""
+    fixed_slot_code: str = ""
 
 
 @dataclass(frozen=True)

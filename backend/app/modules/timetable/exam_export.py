@@ -82,6 +82,39 @@ def _sort_exam_placements(
     )
 
 
+def _short_semester_label(semester: str) -> str:
+    """Shorten verbose semester names so BDU flat-table 'Sem.' column never wraps mid-word."""
+    raw = " ".join((semester or "").strip().split())
+    if not raw:
+        return "I"
+    norm = raw.casefold().rstrip(".")
+    mapping = {
+        "semester i": "I",
+        "semester 1": "I",
+        "sem i": "I",
+        "sem 1": "I",
+        "i": "I",
+        "semester ii": "II",
+        "semester 2": "II",
+        "sem ii": "II",
+        "sem 2": "II",
+        "ii": "II",
+        "semester iii": "III",
+        "semester 3": "III",
+        "sem iii": "III",
+        "sem 3": "III",
+        "iii": "III",
+        "summer": "Sum.",
+        "sum": "Sum.",
+        "kiremt": "Sum.",
+    }
+    if norm in mapping:
+        return mapping[norm]
+    if norm.startswith("semester "):
+        return raw[len("semester ") :].strip() or "I"
+    return raw
+
+
 def _bdu_flat_rows(
     data: ExamImportData, placements: tuple[ExamPlacement, ...]
 ) -> list[dict[str, object]]:
@@ -90,7 +123,7 @@ def _bdu_flat_rows(
     slots_by_code = {normalize_key(s.code): s for s in data.slots}
     day_order = {normalize_key(d): i for i, d in enumerate(data.settings.exam_days)}
     slot_order = {normalize_key(s.code): (s.order, s.code) for s in data.slots}
-    sem_text = (data.settings.semester or "I").strip() or "I"
+    sem_text = _short_semester_label(data.settings.semester)
     use_eth = bool(data.settings.use_ethiopian_clock)
 
     rows: list[dict[str, object]] = []
@@ -287,7 +320,7 @@ def export_exam_pdf(
             story.append(
                 _make_table(
                     tbl_rows,
-                    [95, 38, 38, 42, 82, 235, 78, 62, 130],
+                    [95, 36, 40, 42, 82, 235, 78, 62, 130],
                     extra_styles=span_styles,
                 )
             )

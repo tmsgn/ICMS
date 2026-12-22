@@ -324,6 +324,8 @@ def load_term_exam_data(
             min_capacity=e.min_capacity,
             row=idx,
             allowed_slot_codes=tuple(str(c) for c in (e.allowed_slot_codes or ())),
+            fixed_day=e.fixed_day or "",
+            fixed_slot_code=e.fixed_slot_code or "",
         )
         for idx, e in enumerate(exam_rows, start=2)
     )
@@ -395,6 +397,8 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
                 "invigilators": list(e.invigilators),
                 "min_capacity": e.min_capacity,
                 "allowed_slot_codes": list(e.allowed_slot_codes),
+                "fixed_day": e.fixed_day,
+                "fixed_slot_code": e.fixed_slot_code,
                 "row": e.row,
             }
             for e in data.exams
@@ -477,6 +481,8 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             min_capacity=int(e.get("min_capacity", 1)),
             row=int(e.get("row", idx + 2)),
             allowed_slot_codes=tuple(str(c) for c in (e.get("allowed_slot_codes") or ())),
+            fixed_day=str(e.get("fixed_day") or ""),
+            fixed_slot_code=str(e.get("fixed_slot_code") or ""),
         )
         for idx, e in enumerate(snapshot.get("exams") or ())
     )

@@ -54,6 +54,7 @@ def _concrete_path(path: str) -> str:
     return (
         path.replace("{term_id}", "9999")
         .replace("{batch_id}", "9999")
+        .replace("{room_id}", "9999")
         .replace("{job_id}", "9999")
         .replace("{version_id}", "9999")
         .replace("{placement_ref}", "CS-1A-LEC:0")
@@ -110,6 +111,11 @@ def test_every_timetable_route_enforces_auth_and_all_five_roles(matrix_env) -> N
         ("GET", "/timetable/versions/{version_id}/history"),
         ("POST", "/timetable/versions/{version_id}/undo"),
         ("POST", "/timetable/versions/{version_id}/redo"),
+        ("GET", "/timetable/terms/{term_id}/rooms"),
+        ("POST", "/timetable/terms/{term_id}/rooms"),
+        ("DELETE", "/timetable/terms/{term_id}/rooms/{room_id}"),
+        ("POST", "/timetable/versions/{version_id}/exams/move"),
+        ("POST", "/timetable/versions/{version_id}/exams/swap"),
     ):
         assert expected_route in discovered_officer, f"Missing route {expected_route}"
 

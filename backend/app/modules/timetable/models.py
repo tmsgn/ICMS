@@ -535,6 +535,8 @@ class TTExam(Base):
     allowed_slot_codes: Mapped[list[str] | None] = mapped_column(
         JSONBVariant, nullable=True, default=None
     )
+    fixed_day: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    fixed_slot_code: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
     import_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     term: Mapped[TTTerm] = relationship(back_populates="exams")
