@@ -503,6 +503,22 @@ def test_validate_bdu_flat_exam_sheet_catches_all_planted_quirks_and_clashes(api
     assert len(db.scalars(select(TTVersion).where(TTVersion.term_id == term.id)).all()) == 0
 
     # 4. With save_as_draft=true, saves draft version (readable via GET /versions/{id}) without mutating sections/rooms
+    assert body["exam_duration_minutes"] == 180
+    assert body["schedule_year"] == 2019
+    assert body["room_capacity_checked"] is False
+    assert "capacity was not checked" in (body["room_capacity_note"] or "").lower()
+    assert len(body["unchecked_rows"]) == 3
+    assert {u["row"] for u in body["unchecked_rows"]} == {12, 35, 41}
+
+    # No internal codes anywhere in violation messages
+    import re as _re
+    for v in body["violations"]:
+        assert not _re.search(r"\bt_\d+\b", v["message"]), v["message"]
+        assert not _re.search(r"\bR\d+-", v["message"]), v["message"]
+        assert "hall-1a" not in v["message"], v["message"]
+        assert "hall-2b" not in v["message"], v["message"]
+        assert "se-y2-a" not in v["message"], v["message"]
+
     resp_draft = client.post(
         f"/timetable/terms/{term.id}/exams/validate-sheet?save_as_draft=true",
         headers=headers,
@@ -524,10 +540,133 @@ def test_validate_bdu_flat_exam_sheet_catches_all_planted_quirks_and_clashes(api
     assert vbody["schedule_type"] == "exam"
     assert vbody["status"] == "draft"
     assert vbody["solver_status"] == "IMPORTED"
-    assert len(vbody["placements"]) == 60
+    assert len(vbody["placements"]) == 57  # 60 parsed minus 3 invalid-date rows excluded from clash checks
     assert len(vbody["violations"]) >= 3
 
     # Still NEVER auto-created missing sections or rooms!
     db.expire_all()
     assert len(db.scalars(select(TTSection).where(TTSection.term_id == term.id)).all()) == 2
     assert len(db.scalars(select(TTRoom).where(TTRoom.term_id == term.id)).all()) == 3
+
+
+def test_bdu_validator_polish_dates_collapse_messages_hint_and_utc(api_env) -> None:
+    """Part A tests: year 2109/2020/209 errors, collapsed datetimes, human labels, hint, and UTC ISO."""
+    import re as _re
+
+    db, client, users = api_env
+    headers = users["timetable_officer"]["headers"]
+
+    term = TTTerm(name="Polish Term 2019", academic_year="2019", semester="I", working_days=[1, 2, 3, 4, 5])
+    db.add(term)
+    db.flush()
+    d_it = TTDepartment(code="IT", name="IT")
+    d_cs = TTDepartment(code="CS", name="CS")
+    db.add_all([d_it, d_cs])
+    db.flush()
+    db.add(TTRoom(term_id=term.id, code="NDD-5", capacity=80, room_type="lecture"))
+    db.commit()
+
+    # Build synthetic flat sheet exercising every Part A rule
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Exams"
+    ws.append(["Department", "Year", "Sem.", "Sec", "Course Code", "Course Title", "Date", "Time", "Room"])
+    # 5 valid rows stored as Excel datetimes (to verify collapse into ONE summary line)
+    ws.append(["IT", 2, "I", "A", "IT201", "Databases", datetime(2019, 7, 3), "2:30", "ndd-5"])
+    ws.append(["CS", 4, "I", "A", "CoSc4051", "Compilers", datetime(2019, 7, 3), "2:30", "ndd-5"])  # room clash!
+    ws.append(["IT", 2, "I", "A", "IT202", "Networks", datetime(2019, 8, 3), "2:30", "NDD-5"])
+    ws.append(["IT", 2, "I", "A", "IT203", "OS", datetime(2019, 9, 3), "2:30", "NDD-5"])
+    ws.append(["IT", 2, "I", "A", "IT204", "Security", datetime(2019, 10, 3), "2:30", "NDD-5"])
+    # Invalid / wrong-year rows
+    ws.append(["IT", 2, "I", "A", "IT205", "AI", datetime(2109, 11, 3), "2:30", "NDD-5"])   # row 7: datetime year 2109 -> ERROR
+    ws.append(["IT", 2, "I", "A", "IT206", "Web", "11/3/209", "2:30", "NDD-5"])              # row 8: 3-digit year -> ERROR
+    ws.append(["IT", 2, "I", "A", "IT207", "Cloud", "12/3/2020", "2:30", "NDD-5"])           # row 9: wrong schedule year -> ERROR
+    ws.append(["IT", 2, "I", "A", "IT208", "Graphics", datetime(2020, 7, 3), "2:30", "NDD-5"])  # row 10: datetime wrong year -> ERROR
+    # Unusual month (month 7 among month 3) -> WARNING (still checked for clashes)
+    ws.append(["IT", 2, "I", "A", "IT209", "Ethics", "10/7/2019", "2:30", "NDD-5"])          # row 11: off-month -> WARNING
+    # Also test section daily limit on row 12 (same section IT 2nd year A on 8/3/2019)
+    ws.append(["IT", 2, "I", "A", "IT210", "Mobile", "8/3/2019", "8:00", "NDD-5"])           # row 12: section daily limit with row 4
+    buf = BytesIO()
+    wb.save(buf)
+    xlsx_bytes = buf.getvalue()
+
+    # 1. Uploading flat exam sheet to class Terms & Imports preview flags looks_like_exam_sheet=True
+    cls_prev = client.post(
+        f"/timetable/terms/{term.id}/import/preview",
+        headers=headers,
+        files={"file": ("flat_exam.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert cls_prev.status_code == 200, cls_prev.text
+    assert cls_prev.json()["ok"] is False
+    assert cls_prev.json()["looks_like_exam_sheet"] is True
+
+    # 2. Verify UTC offset is explicitly included on batch timestamps (SQLite strips tzinfo!)
+    batches = client.get(f"/timetable/terms/{term.id}/import/batches", headers=headers)
+    assert batches.status_code == 200
+    assert len(batches.json()) >= 1
+    created_iso = batches.json()[0]["created_at"]
+    assert created_iso.endswith("+00:00") or created_iso.endswith("Z"), created_iso
+
+    # 3. Validate BDU sheet
+    resp = client.post(
+        f"/timetable/terms/{term.id}/exams/validate-sheet",
+        headers=headers,
+        files={"file": ("flat_exam.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert body["schedule_year"] == 2019
+    assert body["exam_duration_minutes"] == 180
+    assert body["room_capacity_checked"] is False
+    assert "not checked" in body["room_capacity_note"].lower()
+
+    # 4. Invalid/wrong-year rows are ERRORS and listed in unchecked_rows
+    unchecked_row_nums = {u["row"] for u in body["unchecked_rows"]}
+    assert unchecked_row_nums == {7, 8, 9, 10}, body["unchecked_rows"]
+
+    issues = body["issues"]
+    # Errors MUST appear strictly before warnings
+    severities = [i["severity"] for i in issues]
+    assert severities == sorted(severities, key=lambda s: 0 if s == "error" else 1), issues
+
+    err_by_row = {i["row"]: i for i in issues if i["severity"] == "error"}
+    assert err_by_row[7]["kind"] == "invalid_ethiopian_date"
+    assert "2109" in err_by_row[7]["message"]
+    assert err_by_row[8]["kind"] == "invalid_ethiopian_date"
+    assert "209" in err_by_row[8]["message"]
+    assert err_by_row[9]["kind"] == "wrong_schedule_year"
+    assert "2020" in err_by_row[9]["message"]
+    assert err_by_row[10]["kind"] == "wrong_schedule_year"
+    assert "2020" in err_by_row[10]["message"]
+
+    # Off-month warning present before collapsed Excel datetime summary
+    off_month = [i for i in issues if i["kind"] == "off_month_date"]
+    assert len(off_month) == 1 and off_month[0]["row"] == 11
+    assert "Megabit" in off_month[0]["message"] and "Hidar" in off_month[0]["message"]
+
+    # Repeated Excel datetime warnings collapsed into ONE summary entry covering rows 2..6
+    dt_warns = [i for i in issues if i["kind"] == "excel_swapped_date"]
+    assert len(dt_warns) == 1, dt_warns
+    assert dt_warns[0]["count"] == 5
+    assert dt_warns[0]["rows"] == [2, 3, 4, 5, 6]
+    assert issues[-1]["kind"] == "excel_swapped_date"
+
+    # 5. Violation messages use ONLY human-readable labels (zero internal codes)
+    clash_msgs = [v["message"] for v in body["violations"] if v["kind"] == "room_clash"]
+    assert len(clash_msgs) == 1
+    msg = clash_msgs[0]
+    assert "NDD-5" in msg
+    assert "2:30" in msg
+    assert "IT 2nd year A" in msg
+    assert "row 3, CS 4th year A, CoSc4051" in msg
+    assert "t_230" not in msg
+    assert "ndd-5" not in msg
+    assert "it-y2-a" not in msg
+    assert not _re.search(r"\bR\d+-", msg), msg
+
+    sec_msgs = [v["message"] for v in body["violations"] if v["kind"] == "section_daily_limit"]
+    assert len(sec_msgs) == 1
+    assert "IT 2nd year A" in sec_msgs[0]
+    assert "it-y2-a" not in sec_msgs[0]
+    assert not _re.search(r"\bR\d+-", sec_msgs[0]), sec_msgs[0]

@@ -1028,6 +1028,14 @@ def mark_edit_redone(db: Session, version: TTVersion, row: TTManualEdit) -> None
     db.flush()
 
 
+def _iso_utc(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc).isoformat()
+    return dt.astimezone(timezone.utc).isoformat()
+
+
 def serialize_version_history(db: Session, version: TTVersion) -> dict[str, Any]:
     meta = _manual_meta(version)
     rows = list_manual_edits(db, version.id)
@@ -1047,7 +1055,7 @@ def serialize_version_history(db: Session, version: TTVersion) -> dict[str, Any]
                 "op": r.op,
                 "summary": r.summary,
                 "actor_id": r.actor_id,
-                "timestamp": r.created_at.isoformat() if r.created_at else None,
+                "timestamp": _iso_utc(r.created_at),
                 "active": bool(r.is_active),
             }
             for r in rows

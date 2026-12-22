@@ -232,6 +232,7 @@ export interface TermImportPreviewResponse {
   settings_changes?: ImportSettingChange[];
   duplicates?: Array<{ row: number; key: string; message: string }>;
   changed_values?: Array<{ row: number; changes: Record<string, { old: unknown; new: unknown }> }>;
+  looks_like_exam_sheet?: boolean;
 }
 
 export interface ImportBatchItem {
@@ -612,11 +613,14 @@ export interface BduExamSheetValidationResponse {
   filename: string;
   ok: boolean;
   rows_parsed: number;
+  schedule_year?: number | null;
+  exam_duration_minutes?: number;
   counts: {
     rows_parsed: number;
     violations: number;
     errors: number;
     warnings: number;
+    unchecked_rows?: number;
     suggested_sections: number;
     suggested_rooms: number;
   };
@@ -629,13 +633,27 @@ export interface BduExamSheetValidationResponse {
   issues: Array<{
     severity: "error" | "warning";
     row: number;
+    rows?: number[];
+    count?: number;
     column: string;
     kind: string;
     rule_label: string;
     message: string;
   }>;
+  unchecked_rows?: Array<{
+    row: number;
+    section: string;
+    course_code: string;
+    course_title: string;
+    raw_date: string;
+    reason: string;
+  }>;
+  excel_datetime_rows?: number[];
+  room_capacity_checked?: boolean;
+  room_capacity_note?: string | null;
   suggested_sections: Array<{
     code: string;
+    label?: string;
     department: string;
     year: number | null;
     section: string;

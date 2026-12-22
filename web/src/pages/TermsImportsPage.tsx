@@ -17,6 +17,7 @@ import {
   TermSummary,
 } from "../api/client";
 import { EmptyState, FileDropzone, useDocumentTitle } from "../components/ui";
+import { formatLocalDateTime } from "../utils/datetime";
 import { triggerBlobDownload } from "../utils/download";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
 
@@ -28,13 +29,6 @@ const DAY_LABELS: Array<{ num: number; name: string }> = [
   { num: 5, name: "Fri" },
   { num: 6, name: "Sat" },
 ];
-
-const DATE_TIME_FMT = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
 
 function formatWorkingDays(days: number[]): string {
   const sorted = [...days].sort((a, b) => a - b);
@@ -436,6 +430,24 @@ export function TermsImportsPage() {
                   </div>
                 )}
 
+                {!preview.ok && preview.looks_like_exam_sheet && (
+                  <div className="alert alert-info" role="status" data-testid="exam-sheet-hint">
+                    <FileSpreadsheet size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <div className="alert-body">
+                      <strong>This looks like a BDU flat exam schedule.</strong>{" "}
+                      This page imports class timetable workbooks. To check an exam sheet for
+                      clashes and date issues, open{" "}
+                      <Link
+                        to="/staff/timetable/exams?tab=validate"
+                        style={{ fontWeight: 600, textDecoration: "underline" }}
+                      >
+                        Exam Schedule → Validate BDU Sheet
+                      </Link>
+                      .
+                    </div>
+                  </div>
+                )}
+
                 {!preview.ok && (
                   <div className="alert alert-error" role="alert">
                     <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -697,9 +709,9 @@ export function TermsImportsPage() {
                           style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}
                         >
                           {b.committed_at
-                            ? DATE_TIME_FMT.format(new Date(b.committed_at))
+                            ? formatLocalDateTime(b.committed_at)
                             : b.created_at
-                              ? DATE_TIME_FMT.format(new Date(b.created_at))
+                              ? formatLocalDateTime(b.created_at)
                               : "—"}
                         </td>
                       </tr>

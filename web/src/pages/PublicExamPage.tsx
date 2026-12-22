@@ -4,6 +4,7 @@ import { CalendarOff, Printer } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { PublicLayout } from "../components/PublicLayout";
 import { EmptyState, useDocumentTitle } from "../components/ui";
+import { formatLocalDate } from "../utils/datetime";
 
 export function PublicExamPage() {
   useDocumentTitle("Published Exam Schedule");
@@ -197,12 +198,7 @@ export function PublicExamPage() {
                     {examsQuery.data.published_at && (
                       <>
                         {" "}
-                        · Published{" "}
-                        {new Intl.DateTimeFormat(undefined, {
-                          year: "numeric",
-                          month: "short",
-                          day: "numeric",
-                        }).format(new Date(examsQuery.data.published_at))}
+                        · Published {formatLocalDate(examsQuery.data.published_at)}
                       </>
                     )}
                   </p>

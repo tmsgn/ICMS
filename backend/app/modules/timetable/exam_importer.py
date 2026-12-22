@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .display import rule_label
 from .engine.ethiopian import (
+    ETHIOPIAN_MONTHS_EN,
     EthiopianDate,
     format_ethiopian_clock,
     format_ethiopian_short,
@@ -884,6 +885,77 @@ def _build_merged_cell_map(ws) -> dict[tuple[int, int], tuple[object, bool]]:
     return merged_map
 
 
+_BDU_HEADER_ALIASES: dict[str, str] = {
+    "department": "department",
+    "dept": "department",
+    "year": "year",
+    "sem": "sem",
+    "sem.": "sem",
+    "semester": "sem",
+    "sec": "sec",
+    "section": "sec",
+    "course code": "course_code",
+    "course_code": "course_code",
+    "course title": "course_title",
+    "course_title": "course_title",
+    "course name": "course_title",
+    "date": "date",
+    "time": "time",
+    "room": "room",
+}
+_BDU_REQUIRED_HEADERS = frozenset({"department", "year", "course_code", "date", "time", "room"})
+
+
+def _match_bdu_header(row_vals: tuple[object, ...]) -> dict[str, int] | None:
+    found: dict[str, int] = {}
+    for c_idx, v in enumerate(row_vals, start=1):
+        k = normalize_key(_clean(v))
+        if k in _BDU_HEADER_ALIASES:
+            found[_BDU_HEADER_ALIASES[k]] = c_idx
+    return found if _BDU_REQUIRED_HEADERS.issubset(found.keys()) else None
+
+
+def looks_like_bdu_flat_exam_sheet(raw: bytes) -> bool:
+    """Return True if an uploaded .xlsx workbook looks like a BDU flat mid-exam schedule."""
+    try:
+        wb = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        for ws in wb.worksheets:
+            for row_vals in ws.iter_rows(min_row=1, max_row=10, values_only=True):
+                if _match_bdu_header(tuple(row_vals)) is not None:
+                    return True
+        return False
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        wb.close()
+
+
+def _ordinal(n: int) -> str:
+    if 11 <= (n % 100) <= 13:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def _human_section_label(dept: str, year: int | None, sec_raw: str) -> str:
+    parts: list[str] = []
+    if dept:
+        parts.append(dept)
+    if year is not None:
+        parts.append(f"{_ordinal(year)} year")
+    if sec_raw:
+        parts.append(sec_raw)
+    return " ".join(parts) if parts else "Unknown section"
+
+
+def _human_exam_ref(item: dict[str, Any]) -> str:
+    return f"row {item['row']}, {item['human_section']}, {item['course_code']}"
+
+
 def analyze_bdu_flat_exam_sheet(
     raw: bytes,
     *,
@@ -891,21 +963,38 @@ def analyze_bdu_flat_exam_sheet(
     term_rooms: list[TTRoom],
     default_duration: int = 180,
     use_ethiopian_clock: bool = True,
+    expected_year: int | None = None,
 ) -> dict[str, Any]:
     """Parse a BDU flat mid-exam schedule sheet, detect quirks/typos/swapped dates, and validate clashes."""
     issues: list[dict[str, Any]] = []
 
-    def add_issue(severity: str, row: int, column: str, kind: str, message: str) -> None:
-        issues.append(
-            {
-                "severity": severity,
-                "row": row,
-                "column": column,
-                "kind": kind,
-                "rule_label": rule_label(kind) if kind in _KNOWN_RULE_LABELS else kind.replace("_", " ").capitalize(),
-                "message": message,
-            }
-        )
+    def add_issue(
+        severity: str,
+        row: int,
+        column: str,
+        kind: str,
+        message: str,
+        *,
+        rows: list[int] | None = None,
+        count: int | None = None,
+    ) -> None:
+        entry: dict[str, Any] = {
+            "severity": severity,
+            "row": row,
+            "column": column,
+            "kind": kind,
+            "rule_label": (
+                rule_label(kind)
+                if kind in _KNOWN_RULE_LABELS
+                else kind.replace("_", " ").capitalize()
+            ),
+            "message": message,
+        }
+        if rows is not None:
+            entry["rows"] = rows
+        if count is not None:
+            entry["count"] = count
+        issues.append(entry)
 
     try:
         wb = load_workbook(BytesIO(raw), data_only=True)
@@ -914,8 +1003,14 @@ def analyze_bdu_flat_exam_sheet(
         return {
             "ok": False,
             "rows_parsed": 0,
+            "schedule_year": expected_year,
+            "exam_duration_minutes": default_duration,
             "issues": issues,
             "violations": [],
+            "unchecked_rows": [],
+            "excel_datetime_rows": [],
+            "room_capacity_checked": False,
+            "room_capacity_note": None,
             "suggested_sections": [],
             "suggested_rooms": [],
             "exam_data": None,
@@ -928,37 +1023,10 @@ def analyze_bdu_flat_exam_sheet(
         header_row_idx = None
         col_map: dict[str, int] = {}
 
-        def _match_header(row_vals: tuple[object, ...]) -> dict[str, int] | None:
-            found: dict[str, int] = {}
-            aliases = {
-                "department": "department",
-                "dept": "department",
-                "year": "year",
-                "sem": "sem",
-                "sem.": "sem",
-                "semester": "sem",
-                "sec": "sec",
-                "section": "sec",
-                "course code": "course_code",
-                "course_code": "course_code",
-                "course title": "course_title",
-                "course_title": "course_title",
-                "course name": "course_title",
-                "date": "date",
-                "time": "time",
-                "room": "room",
-            }
-            for c_idx, v in enumerate(row_vals, start=1):
-                k = normalize_key(_clean(v))
-                if k in aliases:
-                    found[aliases[k]] = c_idx
-            required = {"department", "year", "course_code", "date", "time", "room"}
-            return found if required.issubset(found.keys()) else None
-
         for ws in wb.worksheets:
             for r_idx in range(1, min(10, ws.max_row + 1)):
                 vals = tuple(ws.cell(r_idx, c).value for c in range(1, ws.max_column + 1))
-                matched = _match_header(vals)
+                matched = _match_bdu_header(vals)
                 if matched is not None:
                     target_ws = ws
                     header_row_idx = r_idx
@@ -978,8 +1046,14 @@ def analyze_bdu_flat_exam_sheet(
             return {
                 "ok": False,
                 "rows_parsed": 0,
+                "schedule_year": expected_year,
+                "exam_duration_minutes": default_duration,
                 "issues": issues,
                 "violations": [],
+                "unchecked_rows": [],
+                "excel_datetime_rows": [],
+                "room_capacity_checked": False,
+                "room_capacity_note": None,
                 "suggested_sections": [],
                 "suggested_rooms": [],
                 "exam_data": None,
@@ -1000,7 +1074,7 @@ def analyze_bdu_flat_exam_sheet(
         rooms_by_key = {normalize_key(r.code): r for r in term_rooms}
 
         parsed_rows: list[dict[str, Any]] = []
-        valid_months: Counter[int] = Counter()
+        valid_years: Counter[int] = Counter()
         suggested_sections: dict[str, dict[str, Any]] = {}
         suggested_rooms: dict[str, dict[str, Any]] = {}
 
@@ -1017,6 +1091,7 @@ def analyze_bdu_flat_exam_sheet(
             year_val = _as_int(_val(r, "year"))
             sem_val, sem_warn = _normalize_sem(_val(r, "sem"))
             sec_raw = _clean(_val(r, "sec"))
+            human_sec = _human_section_label(dept, year_val, sec_raw)
 
             if not dept:
                 add_issue("error", r, "Department", "missing_department", f"Row {r}: missing Department.")
@@ -1029,18 +1104,18 @@ def analyze_bdu_flat_exam_sheet(
             sec_obj = _resolve_section_code(dept, year_val, sec_raw, by_sec_code, by_sec_tuple)
             if sec_obj is not None:
                 sec_code = sec_obj.code
-                sec_display = sec_obj.display_name or sec_obj.code
+                sec_display = sec_obj.display_name or human_sec
                 sec_enroll = sec_obj.enrollment
             else:
-                # Synthetic canonical section label for validation + preview suggestion (never auto-saved!)
                 yr_part = f"Y{year_val}" if year_val is not None else "Y?"
                 sec_code = f"{dept}-{yr_part}-{sec_raw}".strip("-") if sec_raw else f"{dept}-{yr_part}"
-                sec_display = f"{dept} {yr_part} {sec_raw}".strip()
+                sec_display = human_sec
                 sec_enroll = 50
                 suggested_sections.setdefault(
                     normalize_key(sec_code),
                     {
                         "code": sec_code,
+                        "label": human_sec,
                         "department": dept,
                         "year": year_val,
                         "section": sec_raw or "(single)",
@@ -1052,10 +1127,12 @@ def analyze_bdu_flat_exam_sheet(
             room_obj = rooms_by_key.get(normalize_key(room_raw)) if room_raw else None
             if room_obj is not None:
                 room_code = room_obj.code
+                room_disp = room_obj.code
                 room_cap = room_obj.capacity
                 room_bldg = room_obj.building
             else:
                 room_code = room_raw.upper() if room_raw else "UNKNOWN"
+                room_disp = room_code
                 room_cap = 100
                 room_bldg = ""
                 if room_raw:
@@ -1066,44 +1143,58 @@ def analyze_bdu_flat_exam_sheet(
                 else:
                     add_issue("error", r, "Room", "missing_room", f"Row {r}: Room is blank.")
 
-            # TEXT-first Ethiopian date reading + Excel swapped datetime detection
+            # TEXT-first Ethiopian date reading + strict validation (year typos like 2109 / 209 are ERRORS)
             day_label: str | None = None
             eth_date: EthiopianDate | None = None
+            date_valid = False
+            from_excel_datetime = False
+            unchecked_reason: str | None = None
             if isinstance(raw_date, (datetime, date)):
-                # Excel converted e.g. '7/3/2019' under M/D/YYYY into 2019-07-03 (month & day swapped!)
+                raw_date_display = raw_date.strftime("%Y-%m-%d")
                 g_m, g_d, g_y = raw_date.month, raw_date.day, raw_date.year
-                add_issue(
-                    "warning",
-                    r,
-                    "Date",
-                    "excel_swapped_date",
-                    f"Row {r}: Excel stored Date as datetime {raw_date.strftime('%Y-%m-%d')} "
-                    f"(likely swapped from Ethiopian text '{g_m}/{g_d}/{g_y}'). Save dates as text.",
-                )
-                # Use the unswapped candidate for clash analysis if valid, while keeping the warning
-                candidate = try_parse_ethiopian_date(f"{g_m}/{g_d}/{g_y}")
-                if candidate is not None:
+                try:
+                    candidate = parse_ethiopian_date(f"{g_m}/{g_d}/{g_y}")
                     eth_date = candidate
                     day_label = format_ethiopian_short(candidate)
-                else:
-                    day_label = raw_date.strftime("%Y-%m-%d")
+                    date_valid = True
+                    from_excel_datetime = True
+                    valid_years[candidate.year] += 1
+                except ValueError as exc:
+                    unchecked_reason = str(exc)
+                    add_issue(
+                        "error",
+                        r,
+                        "Date",
+                        "invalid_ethiopian_date",
+                        f"Row {r}: {exc} (stored as Excel datetime {raw_date_display}). Not checked for clashes.",
+                    )
             else:
                 txt_d = _clean(raw_date)
+                raw_date_display = txt_d
                 if not txt_d:
-                    add_issue("error", r, "Date", "missing_date", f"Row {r}: Date is blank.")
+                    unchecked_reason = "Date is blank"
+                    add_issue("error", r, "Date", "missing_date", f"Row {r}: Date is blank. Not checked for clashes.")
                 else:
                     try:
                         eth_date = parse_ethiopian_date(txt_d)
                         day_label = format_ethiopian_short(eth_date)
-                        valid_months[eth_date.month] += 1
+                        date_valid = True
+                        valid_years[eth_date.year] += 1
                     except ValueError as exc:
-                        add_issue("error", r, "Date", "invalid_ethiopian_date", f"Row {r}: {exc}")
-                        day_label = txt_d
+                        unchecked_reason = str(exc)
+                        add_issue(
+                            "error",
+                            r,
+                            "Date",
+                            "invalid_ethiopian_date",
+                            f"Row {r}: {exc} Not checked for clashes.",
+                        )
 
             # Time (Ethiopian clock)
             start_min: int | None = None
             slot_code = ""
             slot_label = ""
+            time_display = ""
             try:
                 start_min, t_warn = _parse_clock_cell(raw_time, use_ethiopian=use_ethiopian_clock)
                 if t_warn:
@@ -1112,10 +1203,18 @@ def analyze_bdu_flat_exam_sheet(
                     eth_t = format_ethiopian_clock(start_min)
                     slot_code = f"T_{eth_t.replace(':', '')}"
                     slot_label = f"{eth_t} EC"
+                    time_display = eth_t
                 else:
+                    if unchecked_reason is None:
+                        unchecked_reason = "Time is blank"
                     add_issue("error", r, "Time", "missing_time", f"Row {r}: Time is blank.")
             except ValueError as exc:
+                if unchecked_reason is None:
+                    unchecked_reason = str(exc)
                 add_issue("error", r, "Time", "invalid_time", f"Row {r}: {exc}")
+
+            if room_code == "UNKNOWN" and unchecked_reason is None:
+                unchecked_reason = "Room is blank"
 
             parsed_rows.append(
                 {
@@ -1126,36 +1225,109 @@ def analyze_bdu_flat_exam_sheet(
                     "sec_raw": sec_raw,
                     "sec_code": sec_code,
                     "sec_display": sec_display,
+                    "human_section": human_sec,
                     "sec_enroll": sec_enroll,
                     "course_code": course_code or f"ROW-{r}",
                     "course_title": course_title or course_code or f"Row {r}",
                     "day_label": day_label,
                     "eth_date": eth_date,
+                    "date_valid": date_valid,
+                    "from_excel_datetime": from_excel_datetime,
+                    "raw_date_display": raw_date_display,
+                    "unchecked_reason": unchecked_reason,
                     "slot_code": slot_code,
                     "slot_label": slot_label,
+                    "time_display": time_display,
                     "start_minute": start_min,
                     "room_code": room_code,
+                    "room_disp": room_disp,
                     "room_cap": room_cap,
                     "room_bldg": room_bldg,
                 }
             )
 
-        # Detect off-month dates against dominant exam month (e.g. 10/7/2019 in a month-3 block)
+        # Determine the schedule's Ethiopian year (dominant valid year, tie-break with expected_year)
+        schedule_year: int | None = None
+        if valid_years:
+            max_cnt = max(valid_years.values())
+            top_years = sorted(y for y, cnt in valid_years.items() if cnt == max_cnt)
+            if expected_year is not None and expected_year in top_years:
+                schedule_year = expected_year
+            else:
+                schedule_year = top_years[0]
+        else:
+            schedule_year = expected_year
+
+        # Any row whose year differs from the schedule's year is an ERROR and excluded from clash checks
+        valid_months: Counter[int] = Counter()
+        for item in parsed_rows:
+            if not item["date_valid"] or item["eth_date"] is None:
+                continue
+            ed = item["eth_date"]
+            if schedule_year is not None and ed.year != schedule_year:
+                item["date_valid"] = False
+                item["day_label"] = None
+                item["from_excel_datetime"] = False
+                item["unchecked_reason"] = f"Year {ed.year} does not match schedule year {schedule_year}"
+                add_issue(
+                    "error",
+                    item["row"],
+                    "Date",
+                    "wrong_schedule_year",
+                    f"Row {item['row']}: Date '{item['raw_date_display']}' has year {ed.year}, "
+                    f"which does not match the schedule's year ({schedule_year}). Not checked for clashes.",
+                )
+            else:
+                valid_months[ed.month] += 1
+
+        # Off-month date warning against dominant exam month (e.g. 10/7/2019 among Hidar/month 3)
         dominant_month = valid_months.most_common(1)[0][0] if valid_months else None
         if dominant_month is not None and valid_months[dominant_month] >= 3:
+            dom_name = ETHIOPIAN_MONTHS_EN[dominant_month - 1]
             for item in parsed_rows:
+                if not item["date_valid"] or item["eth_date"] is None:
+                    continue
                 ed = item["eth_date"]
-                if ed is not None and ed.month != dominant_month:
+                if ed.month != dominant_month:
+                    row_m_name = ETHIOPIAN_MONTHS_EN[ed.month - 1]
                     add_issue(
                         "warning",
                         item["row"],
                         "Date",
                         "off_month_date",
-                        f"Row {item['row']}: Date '{item['day_label']}' is in month {ed.month}, "
-                        f"outside the main exam month ({dominant_month}). Possible typo.",
+                        f"Row {item['row']}: Unusual month — date '{item['day_label']}' is in "
+                        f"{row_m_name} (month {ed.month}), while most of the sheet is in "
+                        f"{dom_name} (month {dominant_month}).",
                     )
 
-        # Build in-memory ExamImportData & ExamPlacements to run the official exam validator
+        # Collapse repeated Excel-datetime formatting warnings into ONE summary line
+        excel_datetime_rows = sorted(
+            item["row"]
+            for item in parsed_rows
+            if item["date_valid"] and item["from_excel_datetime"]
+        )
+        if excel_datetime_rows:
+            add_issue(
+                "warning",
+                excel_datetime_rows[0],
+                "Date",
+                "excel_swapped_date",
+                f"{len(excel_datetime_rows)} row(s) stored Date as an Excel datetime instead of text "
+                f"(month and day were unswapped for clash checks). Save dates as text.",
+                rows=excel_datetime_rows,
+                count=len(excel_datetime_rows),
+            )
+
+        # Order: errors first, then unusual values/other warnings, then collapsed datetime format summary
+        issues.sort(
+            key=lambda i: (
+                0 if i["severity"] == "error" else 1,
+                1 if i["kind"] == "excel_swapped_date" else 0,
+                i["row"],
+            )
+        )
+
+        # Build in-memory ExamImportData & ExamPlacements (ONLY rows with valid date, time, and room)
         days_ordered: list[str] = []
         seen_d: set[str] = set()
         slots_by_code: dict[str, ExamSlot] = {}
@@ -1164,28 +1336,49 @@ def analyze_bdu_flat_exam_sheet(
         exam_items: list[ExamItem] = []
         placements: list[ExamPlacement] = []
         row_by_exam_code: dict[str, int] = {}
+        item_by_exam_code: dict[str, dict[str, Any]] = {}
+        room_display_by_key: dict[str, str] = {}
+        slot_time_by_key: dict[str, str] = {}
+        section_display_by_key: dict[str, str] = {}
+        unchecked_rows: list[dict[str, Any]] = []
 
         for item in parsed_rows:
-            if item["day_label"] and normalize_key(item["day_label"]) not in seen_d:
+            if not (item["date_valid"] and item["day_label"] and item["slot_code"] and item["room_code"] != "UNKNOWN"):
+                unchecked_rows.append(
+                    {
+                        "row": item["row"],
+                        "section": item["human_section"],
+                        "course_code": item["course_code"],
+                        "course_title": item["course_title"],
+                        "raw_date": item["raw_date_display"],
+                        "reason": item["unchecked_reason"] or "Invalid date, time, or room",
+                    }
+                )
+                continue
+
+            if normalize_key(item["day_label"]) not in seen_d:
                 seen_d.add(normalize_key(item["day_label"]))
                 days_ordered.append(item["day_label"])
-            if item["slot_code"] and normalize_key(item["slot_code"]) not in slots_by_code:
-                slots_by_code[normalize_key(item["slot_code"])] = ExamSlot(
+            sk_slot = normalize_key(item["slot_code"])
+            if sk_slot not in slots_by_code:
+                slots_by_code[sk_slot] = ExamSlot(
                     code=item["slot_code"],
-                    label=item["slot_label"],
+                    label=item["time_display"],
                     order=item["start_minute"] or 0,
                     row=item["row"],
                     start_minute=item["start_minute"],
                     duration_minutes=default_duration,
                 )
+                slot_time_by_key[sk_slot] = item["time_display"]
             rk = normalize_key(item["room_code"])
-            if rk not in rooms_in_mem and item["room_code"] != "UNKNOWN":
+            if rk not in rooms_in_mem:
                 rooms_in_mem[rk] = ExamRoom(
                     code=item["room_code"],
                     building=item["room_bldg"],
                     capacity=item["room_cap"],
                     row=item["row"],
                 )
+                room_display_by_key[rk] = item["room_disp"]
             sk = normalize_key(item["sec_code"])
             if sk not in secs_in_mem:
                 secs_in_mem[sk] = ExamSection(
@@ -1196,9 +1389,11 @@ def analyze_bdu_flat_exam_sheet(
                     display_name=item["sec_display"],
                     row=item["row"],
                 )
+                section_display_by_key[sk] = item["sec_display"]
 
             ex_code = f"R{item['row']}-{item['sec_code']}-{item['course_code']}"
             row_by_exam_code[ex_code] = item["row"]
+            item_by_exam_code[ex_code] = item
             exam_items.append(
                 ExamItem(
                     code=ex_code,
@@ -1211,15 +1406,14 @@ def analyze_bdu_flat_exam_sheet(
                     row=item["row"],
                 )
             )
-            if item["day_label"] and item["slot_code"] and item["room_code"] != "UNKNOWN":
-                placements.append(
-                    ExamPlacement(
-                        exam_code=ex_code,
-                        day=item["day_label"],
-                        slot_code=item["slot_code"],
-                        room_code=item["room_code"],
-                    )
+            placements.append(
+                ExamPlacement(
+                    exam_code=ex_code,
+                    day=item["day_label"],
+                    slot_code=item["slot_code"],
+                    room_code=item["room_code"],
                 )
+            )
 
         # Sort days chronologically when Ethiopian dates parse cleanly
         def _day_sort_key(lbl: str) -> tuple[int, Any]:
@@ -1243,30 +1437,78 @@ def analyze_bdu_flat_exam_sheet(
         )
         report = validate_exams(exam_data, tuple(placements))
 
-        # Enrich each validator violation with exact Excel row references
+        def _humanize_violation(v_kind: str, raw_msg: str, refs: list[dict[str, Any]]) -> str:
+            if v_kind == "room_clash" and refs:
+                r0 = refs[0]
+                names = "; ".join(_human_exam_ref(x) for x in refs)
+                return (
+                    f"Room {r0['room_disp']} is double-booked on {r0['day_label']} "
+                    f"at {r0['time_display']}: {names}."
+                )
+            if v_kind == "room_time_overlap" and len(refs) >= 2:
+                a, b = refs[0], refs[1]
+                return (
+                    f"Room {a['room_disp']} has overlapping exams on {a['day_label']}: "
+                    f"{_human_exam_ref(a)} ({a['time_display']}) and "
+                    f"{_human_exam_ref(b)} ({b['time_display']})."
+                )
+            if v_kind == "section_daily_limit" and refs:
+                r0 = refs[0]
+                names = "; ".join(_human_exam_ref(x) for x in refs)
+                return (
+                    f"{r0['sec_display']} has {len(refs)} exams on {r0['day_label']} "
+                    f"({names}); at most one exam per section per day is allowed."
+                )
+            # Fallback sanitizer: strip internal exam/slot/room/section codes
+            msg = raw_msg
+            for code in sorted(item_by_exam_code, key=len, reverse=True):
+                if code in msg:
+                    msg = msg.replace(code, _human_exam_ref(item_by_exam_code[code]))
+            for sk_slot, t_disp in sorted(slot_time_by_key.items(), key=lambda kv: len(kv[0]), reverse=True):
+                msg = re.sub(rf"\b{re.escape(sk_slot)}\b", t_disp, msg, flags=re.IGNORECASE)
+            for rk_key, r_disp in sorted(room_display_by_key.items(), key=lambda kv: len(kv[0]), reverse=True):
+                msg = re.sub(rf"'{re.escape(rk_key)}'", r_disp, msg, flags=re.IGNORECASE)
+            for sk_sec, s_disp in sorted(section_display_by_key.items(), key=lambda kv: len(kv[0]), reverse=True):
+                msg = re.sub(rf"'{re.escape(sk_sec)}'", s_disp, msg, flags=re.IGNORECASE)
+            return msg
+
+        # Enrich each validator violation with exact Excel row references & plain-language text
         enriched_violations: list[dict[str, Any]] = []
         for v in report.violations:
-            referenced_rows = sorted(
-                {
-                    row_num
-                    for code, row_num in row_by_exam_code.items()
-                    if code in v.message
-                }
+            matched_items = sorted(
+                (item for code, item in item_by_exam_code.items() if code in v.message),
+                key=lambda x: x["row"],
             )
+            referenced_rows = sorted({it["row"] for it in matched_items})
             enriched_violations.append(
                 {
                     "kind": v.kind,
                     "rule_label": rule_label(v.kind),
-                    "message": v.message,
+                    "message": _humanize_violation(v.kind, v.message, matched_items),
                     "rows": referenced_rows,
                 }
             )
 
+        room_capacity_checked = (
+            len(suggested_sections) == 0 and len(suggested_rooms) == 0 and len(term_rooms) > 0
+        )
+        room_capacity_note = (
+            None
+            if room_capacity_checked
+            else "Room capacity was not checked because one or more sections or rooms in this sheet are not registered in this term."
+        )
+
         return {
             "ok": len(enriched_violations) == 0 and not any(i["severity"] == "error" for i in issues),
             "rows_parsed": len(parsed_rows),
+            "schedule_year": schedule_year,
+            "exam_duration_minutes": default_duration,
             "issues": issues,
             "violations": enriched_violations,
+            "unchecked_rows": unchecked_rows,
+            "excel_datetime_rows": excel_datetime_rows,
+            "room_capacity_checked": room_capacity_checked,
+            "room_capacity_note": room_capacity_note,
             "suggested_sections": list(suggested_sections.values()),
             "suggested_rooms": list(suggested_rooms.values()),
             "exam_data": exam_data,

@@ -160,14 +160,10 @@ function formatOpLabel(op: string): string {
   return "Move";
 }
 
+import { formatLocalTime } from "../utils/datetime";
+
 function formatShortTime(iso: string | null): string {
-  if (!iso) return "";
-  try {
-    const d = new Date(iso);
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return "";
-  }
+  return formatLocalTime(iso);
 }
 
 export function VersionViewerPage() {

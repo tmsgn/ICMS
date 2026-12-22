@@ -5,6 +5,7 @@ import { api, ApiError } from "../api/client";
 import { BduPublicDayAgenda, BduPublicGrid } from "../components/BduGrid";
 import { PublicLayout } from "../components/PublicLayout";
 import { EmptyState, useDocumentTitle } from "../components/ui";
+import { formatLocalDate } from "../utils/datetime";
 
 export function PublicTimetablePage() {
   useDocumentTitle("Published Class Timetable");
@@ -193,12 +194,7 @@ export function PublicTimetablePage() {
                     {sectionQuery.data.published_at && (
                       <>
                         {" "}
-                        · Published{" "}
-                        {new Intl.DateTimeFormat(undefined, {
-                          year: "numeric",
-                          month: "short",
-                          day: "numeric",
-                        }).format(new Date(sectionQuery.data.published_at))}
+                        · Published {formatLocalDate(sectionQuery.data.published_at)}
                       </>
                     )}
                   </p>
