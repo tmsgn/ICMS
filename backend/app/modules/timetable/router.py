@@ -36,6 +36,8 @@ from app.core.security import CurrentUser
 
 from .display import (
     enrich_class_placement,
+    format_exam_move_success,
+    format_exam_swap_success,
     format_lab_pair_move_success,
     format_move_success,
     format_swap_success,
@@ -1227,8 +1229,8 @@ def get_version(
     exam_days_out: list[str] | None = None
     exam_slots_out: list[dict[str, Any]] | None = None
     if version.schedule_type == "exam":
-        data = None
-        exam_data = load_exam_version_data(db, version)
+        data = load_exam_version_data(db, version)
+        exam_data = data
         exams_by_code = {normalize_key(e.code): e for e in exam_data.exams}
         slots_by_code = {normalize_key(s.code): s for s in exam_data.slots}
         day_order = {normalize_key(d): i for i, d in enumerate(exam_data.settings.exam_days)}
@@ -3464,16 +3466,19 @@ def manual_move_exam(
             "display_message": f"Move rejected: {first_label}. Stored exam schedule unchanged.",
             "violation_kinds": list(adjusted.violation_kinds),
             "violations": [
-                format_violation(v.kind, v.message, schedule_type="exam")
+                format_violation(v.kind, v.message, exam_data, schedule_type="exam")
                 for v in adjusted.report.violations
             ],
         }
 
     _persist_exam_placements(db, version, adjusted.placements)
-    msg = (
-        f"Moved {payload.exam_code}"
-        f"{' and common-course group' if payload.move_common_group else ''} "
-        f"to {payload.target_day} ({payload.target_slot_code}) in {payload.target_room_code} (0 violations)."
+    msg = format_exam_move_success(
+        exam_data,
+        payload.exam_code,
+        payload.target_day,
+        payload.target_slot_code,
+        payload.target_room_code,
+        move_common_group=payload.move_common_group,
     )
     log_audit(
         db,
@@ -3538,13 +3543,13 @@ def manual_swap_exams(
             "display_message": f"Swap rejected: {first_label}. Stored exam schedule unchanged.",
             "violation_kinds": list(adjusted.violation_kinds),
             "violations": [
-                format_violation(v.kind, v.message, schedule_type="exam")
+                format_violation(v.kind, v.message, exam_data, schedule_type="exam")
                 for v in adjusted.report.violations
             ],
         }
 
     _persist_exam_placements(db, version, adjusted.placements)
-    msg = f"Swapped {payload.exam_code_a} and {payload.exam_code_b} (0 violations)."
+    msg = format_exam_swap_success(exam_data, payload.exam_code_a, payload.exam_code_b)
     log_audit(
         db,
         actor_id=user.id,

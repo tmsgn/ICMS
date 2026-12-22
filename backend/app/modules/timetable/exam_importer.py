@@ -861,8 +861,170 @@ def _normalize_course_title(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", title.casefold().replace("&", " and ")).strip()
 
 
-def _title_slug(norm_title: str) -> str:
-    return re.sub(r"\s+", "-", norm_title).upper()[:40]
+_TITLE_STOP_WORDS = frozenset(
+    {
+        "of",
+        "and",
+        "in",
+        "for",
+        "to",
+        "the",
+        "a",
+        "an",
+        "with",
+        "on",
+        "introduction",
+        "intro",
+        "fundamentals",
+        "fundamental",
+        "principles",
+        "basic",
+        "basics",
+        "general",
+    }
+)
+
+_TITLE_ABBREVS: dict[str, str] = {
+    "algorithm": "ALGO",
+    "algorithms": "ALGO",
+    "analysis": "ANL",
+    "anthropology": "ANTH",
+    "application": "APP",
+    "applications": "APP",
+    "architecture": "ARCH",
+    "artificial": "ART",
+    "calculus": "CALC",
+    "chemistry": "CHEM",
+    "circuit": "CKT",
+    "circuits": "CKT",
+    "communication": "COMM",
+    "communications": "COMM",
+    "communicative": "COMM",
+    "compiler": "CMPL",
+    "computer": "COMP",
+    "computing": "COMP",
+    "database": "DB",
+    "databases": "DB",
+    "design": "DSN",
+    "development": "DEV",
+    "device": "DEV",
+    "devices": "DEV",
+    "differential": "DIFF",
+    "digital": "DIG",
+    "discrete": "DISC",
+    "distributed": "DIST",
+    "economics": "ECON",
+    "education": "EDU",
+    "electricity": "ELEC",
+    "electronic": "ELTX",
+    "electronics": "ELTX",
+    "embedded": "EMB",
+    "emerging": "EMRG",
+    "engineering": "ENG",
+    "english": "ENG",
+    "entrepreneurship": "ENTR",
+    "equations": "EQ",
+    "ethics": "ETH",
+    "geography": "GEOG",
+    "graphics": "GFX",
+    "history": "HIST",
+    "inclusiveness": "INCL",
+    "information": "INFO",
+    "intelligence": "AI",
+    "laboratory": "LAB",
+    "language": "LANG",
+    "learning": "LRN",
+    "logic": "LOG",
+    "machine": "ML",
+    "management": "MGMT",
+    "mathematics": "MATH",
+    "methods": "METH",
+    "microcontroller": "UCTRL",
+    "microprocessor": "UPROC",
+    "mobile": "MOB",
+    "network": "NET",
+    "networking": "NET",
+    "networks": "NET",
+    "numerical": "NUM",
+    "object": "OBJ",
+    "operating": "OP",
+    "organization": "ORG",
+    "oriented": "ORI",
+    "physics": "PHYS",
+    "probability": "PROB",
+    "professional": "PROF",
+    "programming": "PROG",
+    "psychology": "PSYC",
+    "research": "RES",
+    "science": "SCI",
+    "sciences": "SCI",
+    "security": "SEC",
+    "skill": "SKL",
+    "skills": "SKL",
+    "software": "SW",
+    "statistical": "STAT",
+    "statistics": "STAT",
+    "structure": "STR",
+    "structures": "STR",
+    "system": "SYS",
+    "systems": "SYS",
+    "technical": "TECH",
+    "technologies": "TECH",
+    "technology": "TECH",
+    "wireless": "WL",
+    "writing": "WRT",
+}
+
+_ROMAN_OR_NUM_RE = re.compile(r"^(?:i|ii|iii|iv|v|\d+)$")
+
+
+def _fit_tokens(tokens: list[str], max_len: int) -> str:
+    """Join whole tokens with '-' up to ``max_len``, never slicing mid-word.
+
+    Preserves a trailing numeral/Roman suffix (e.g. 'I', 'II') when present.
+    """
+    if not tokens:
+        return "COMMON"
+    joined = "-".join(tokens)
+    if len(joined) <= max_len:
+        return joined
+
+    suffix = tokens[-1] if len(tokens) > 1 and _ROMAN_OR_NUM_RE.fullmatch(tokens[-1].casefold()) else None
+    body = tokens[:-1] if suffix is not None else tokens
+    reserve = len(suffix) + 1 if suffix is not None else 0
+
+    kept: list[str] = []
+    used = 0
+    for tok in body:
+        add_len = len(tok) if not kept else len(tok) + 1
+        if used + add_len + reserve <= max_len:
+            kept.append(tok)
+            used += add_len
+        elif not kept:
+            # First word alone exceeds max_len: fall back to keeping its upper stem
+            kept.append(tok[: max(1, max_len - reserve)])
+            break
+        else:
+            break
+    if suffix is not None:
+        kept.append(suffix)
+    return "-".join(kept)
+
+
+def _title_slug(norm_title: str, *, max_len: int = 20) -> str:
+    """Build a concise, readable, word-boundary slug for cross-dept common titles."""
+    all_tokens = [t for t in norm_title.split() if t]
+    if not all_tokens:
+        return "COMMON"
+    meaningful = [t for t in all_tokens if t not in _TITLE_STOP_WORDS] or all_tokens
+
+    full_upper = [t.upper() for t in meaningful]
+    full_joined = "-".join(full_upper)
+    if len(full_joined) <= max_len:
+        return full_joined
+
+    abbrev_tokens = [_TITLE_ABBREVS.get(t, t.upper()) for t in meaningful]
+    return _fit_tokens(abbrev_tokens, max_len)
 
 
 def derive_exams_from_offerings(db: Session, term: TTTerm) -> dict[str, Any]:
@@ -935,8 +1097,12 @@ def derive_exams_from_offerings(db: Session, term: TTTerm) -> dict[str, Any]:
         components[_find(idx)].append(idx)
 
     group_info: dict[int, tuple[str, str | None]] = {}
-    used_title_slugs: dict[str, int] = {}
-    for comp_idxs in sorted(components.values(), key=lambda ids: ids[0]):
+    used_group_ids: set[str] = set()
+    sorted_components = sorted(components.values(), key=lambda ids: ids[0])
+
+    # Pass 1: assign same_code groups first so they own CMN-{course_code} cleanly.
+    same_title_components: list[list[int]] = []
+    for comp_idxs in sorted_components:
         sec_keys = {sorted_entries[i][0][0] for i in comp_idxs}
         if len(sec_keys) < 2:
             for i in comp_idxs:
@@ -946,17 +1112,26 @@ def derive_exams_from_offerings(db: Session, term: TTTerm) -> dict[str, Any]:
         if len(code_keys) == 1:
             cc = sorted_entries[comp_idxs[0]][1][1]
             cg = f"CMN-{cc}"
-            reason: str | None = "same_code"
+            used_group_ids.add(normalize_key(cg))
+            for i in comp_idxs:
+                group_info[i] = (cg, "same_code")
         else:
-            nt = next((norm_titles[i] for i in comp_idxs if norm_titles[i]), "COMMON")
-            base_slug = _title_slug(nt) or "COMMON"
-            cnt = used_title_slugs.get(base_slug, 0) + 1
-            used_title_slugs[base_slug] = cnt
-            slug = base_slug if cnt == 1 else f"{base_slug}-{cnt}"
-            cg = f"CMN-TITLE-{slug}"
-            reason = "same_title"
+            same_title_components.append(comp_idxs)
+
+    # Pass 2: assign concise, collision-free, word-boundary CMN-* IDs for same_title groups.
+    for comp_idxs in same_title_components:
+        nt = next((norm_titles[i] for i in comp_idxs if norm_titles[i]), "COMMON")
+        base_slug = _title_slug(nt) or "COMMON"
+        cg = f"CMN-{base_slug}"
+        cnt = 2
+        while normalize_key(cg) in used_group_ids:
+            suffix = f"-{cnt}"
+            trimmed = _fit_tokens(base_slug.split("-"), max_len=max(4, 24 - len(suffix)))
+            cg = f"CMN-{trimmed}{suffix}"
+            cnt += 1
+        used_group_ids.add(normalize_key(cg))
         for i in comp_idxs:
-            group_info[i] = (cg, reason)
+            group_info[i] = (cg, "same_title")
 
     items: list[dict[str, Any]] = []
     common_groups_used: set[str] = set()

@@ -22,7 +22,7 @@ import app.core.models  # noqa: F401
 from app.core.roles import ALL_ROLES, ROLE_ADMIN, ROLE_TIMETABLE_OFFICER
 from app.core.security import User, create_access_token, hash_password
 from app.main import create_app
-from app.modules.timetable.display import rule_label
+from app.modules.timetable.display import format_exam_violation_display, rule_label
 from app.modules.timetable.engine.exam import (
     EXAM_VALIDATOR_KINDS,
     ExamImportData,
@@ -473,7 +473,9 @@ def test_derive_from_offerings_cross_dept_titles_exclusions_and_confirm_override
     }
     assert len(econ_groups) == 1
     econ_grp = next(iter(econ_groups))
-    assert econ_grp.startswith("CMN-TITLE-ECONOMICS")
+    assert econ_grp == "CMN-ECONOMICS"
+    assert len(econ_grp) <= 28
+    assert "TITLE" not in econ_grp
     for c in ("EX-CS-2A-Econ2021", "EX-CS-2B-Econ2021", "EX-SE-2A-Econ2013", "EX-IT-2A-Econ2011"):
         assert by_code[c]["grouping_reason"] == "same_title"
 
@@ -632,6 +634,12 @@ def test_exam_move_and_swap_api(env) -> None:
     assert bb["ok"] is False
     assert "room_clash" in bb["violation_kinds"]
     assert all(v["rule_label"] and v["display_message"] for v in bb["violations"])
+    v0_disp = bb["violations"][0]["display_message"]
+    assert "EX-" not in v0_disp
+    assert "'r1'" not in v0_disp and "'r2'" not in v0_disp
+    assert "(am)" not in v0_disp and "(pm)" not in v0_disp
+    assert "Morning" in v0_disp or "Afternoon" in v0_disp
+    assert "R1" in v0_disp or "R2" in v0_disp
     ver_after_bad = client.get(f"/timetable/versions/{vid}", headers=hdr).json()
     assert ver_after_bad["placements"] == ver_before["placements"]
     assert ver_after_bad["manually_edited"] is False
@@ -644,6 +652,9 @@ def test_exam_move_and_swap_api(env) -> None:
     )
     assert sw.status_code == 200, sw.text
     assert sw.json()["ok"] is True
+    assert "EX-" not in sw.json()["display_message"]
+    assert "C1 (CS-1A)" in sw.json()["display_message"]
+    assert "C2 (CS-2A)" in sw.json()["display_message"]
     ver_after_sw = client.get(f"/timetable/versions/{vid}", headers=hdr).json()
     assert ver_after_sw["manually_edited"] is True
     after_map = {p["exam_code"]: p for p in ver_after_sw["placements"]}
@@ -666,6 +677,10 @@ def test_exam_move_and_swap_api(env) -> None:
     )
     assert mg.status_code == 200, mg.text
     assert mg.json()["ok"] is True
+    mg_msg = mg.json()["display_message"]
+    assert "EX-" not in mg_msg
+    assert "P1 (CS-1A)" in mg_msg
+    assert ("Morning" if other_slot == "AM" else "Afternoon") in mg_msg
     after_mg = {p["exam_code"]: p for p in client.get(f"/timetable/versions/{vid}", headers=hdr).json()["placements"]}
     assert after_mg["EX-P1"]["slot_code"] == other_slot
     assert after_mg["EX-P2"]["slot_code"] == other_slot
@@ -797,3 +812,135 @@ def test_bdu_pdf_short_semester_label_never_wraps_mid_word() -> None:
     assert "Semester I" not in full_text
     assert "Sem." in full_text
     assert "\nI\n" in full_text or " I " in full_text or "I" in full_text.split()
+
+
+# ------------------------------------------------------------------ 8. Human-readable exam violations & concise CMN-* slugs
+
+
+def test_format_exam_violation_display_resolves_canonical_labels() -> None:
+    data = ExamImportData(
+        settings=ExamSettings(title="Test", exam_days=("7/3/2019", "8/3/2019")),
+        slots=(
+            ExamSlot(code="S1", label="Morning 1 (2:30-4:00 EC)", order=0, row=2),
+            ExamSlot(code="S3", label="Afternoon (8:00-9:30 EC)", order=1, row=3),
+        ),
+        rooms={
+            "ndc-11": ExamRoom(code="NDC-11", building="NDC", capacity=60, row=2),
+            "nda-1": ExamRoom(code="NDA-1", building="NDA", capacity=60, row=3),
+        },
+        sections={
+            "cs-2a": ExamSection(code="CS-2A", program="CS", year=2, enrollment=40, display_name="CS 2A", row=2),
+            "it-2a": ExamSection(code="IT-2A", program="IT", year=2, enrollment=40, display_name="IT 2A", row=3),
+        },
+        invigilators={
+            "dr. abebe kebede": ExamInvigilator(name="Dr. Abebe Kebede", available_days=(), row=2),
+        },
+        exams=(
+            ExamItem(
+                code="EX-CS-2A-CS2-DCCN",
+                course_code="CS2-DCCN",
+                course_name="Data Comm",
+                section_codes=("CS-2A",),
+                common_group="CMN-CS2-DCCN",
+                invigilators=("Dr. Abebe Kebede",),
+                min_capacity=40,
+                row=2,
+            ),
+            ExamItem(
+                code="EX-IT-2A-IT2-DB",
+                course_code="IT2-DB",
+                course_name="Databases",
+                section_codes=("IT-2A",),
+                common_group="",
+                invigilators=(),
+                min_capacity=40,
+                row=3,
+            ),
+        ),
+    )
+
+    room_clash = format_exam_violation_display(
+        "room_clash",
+        "Room 'ndc-11' is double-booked on 7/3/2019 (s3): EX-CS-2A-CS2-DCCN, EX-IT-2A-IT2-DB.",
+        data,
+    )
+    assert "NDC-11" in room_clash and "'ndc-11'" not in room_clash
+    assert "Afternoon (8:00-9:30 EC)" in room_clash and "(s3)" not in room_clash
+    assert "CS2-DCCN (CS-2A)" in room_clash and "EX-CS-2A-CS2-DCCN" not in room_clash
+    assert "IT2-DB (IT-2A)" in room_clash and "EX-IT-2A-IT2-DB" not in room_clash
+
+    sec_limit = format_exam_violation_display(
+        "section_daily_limit",
+        "Section 'cs-2a' has 2 exams on 7/3/2019 (EX-CS-2A-CS2-DCCN, EX-IT-2A-IT2-DB); at most one exam per section per day is allowed.",
+        data,
+    )
+    assert "Section CS-2A" in sec_limit and "'cs-2a'" not in sec_limit
+
+    inv_clash = format_exam_violation_display(
+        "invigilator_clash",
+        "Invigilator 'dr. abebe kebede' is double-booked on 8/3/2019 (s1): EX-CS-2A-CS2-DCCN, EX-IT-2A-IT2-DB.",
+        data,
+    )
+    assert "Invigilator Dr. Abebe Kebede" in inv_clash
+    assert "Morning 1 (2:30-4:00 EC)" in inv_clash
+
+    sync_msg = format_exam_violation_display(
+        "common_course_sync",
+        "Common exam group 'cmn-cs2-dccn' does not share one date & time: EX-CS-2A-CS2-DCCN@7/3/2019/s1, EX-IT-2A-IT2-DB@8/3/2019/s3.",
+        data,
+    )
+    assert "CMN-CS2-DCCN" in sync_msg
+    assert "CS2-DCCN (CS-2A) on 7/3/2019, Morning 1 (2:30-4:00 EC)" in sync_msg
+    assert "IT2-DB (IT-2A) on 8/3/2019, Afternoon (8:00-9:30 EC)" in sync_msg
+
+
+def test_derive_exams_concise_distinct_common_group_slugs(env) -> None:
+    db, client, tokens = env
+    hdr = tokens[ROLE_TIMETABLE_OFFICER]
+    tid = client.post("/timetable/terms", headers=hdr, json={"name": "Slug Term"}).json()["id"]
+    term = db.get(TTTerm, tid)
+
+    d_cs = TTDepartment(code="CS", name="CS")
+    d_ee = TTDepartment(code="EE", name="EE")
+    db.add_all([d_cs, d_ee])
+    db.flush()
+
+    s_cs = TTSection(term_id=tid, department_id=d_cs.id, code="CS-2A", program="CS", year=2, enrollment=40)
+    s_ee = TTSection(term_id=tid, department_id=d_ee.id, code="EE-2A", program="EE", year=2, enrollment=40)
+    db.add_all([s_cs, s_ee])
+    db.flush()
+
+    titles_and_codes = [
+        ("Fundamentals of Database Systems", "CS201", "EE201"),
+        ("Fundamentals of Electricity and Electronics Devices", "CS202", "EE202"),
+        ("Fundamentals of Programming II", "CS203", "EE203"),
+        ("Economics", "CS204", "EE204"),
+    ]
+    for title, c1_code, c2_code in titles_and_codes:
+        c1 = TTCourse(term_id=tid, code=c1_code, name=title)
+        c2 = TTCourse(term_id=tid, code=c2_code, name=title)
+        db.add_all([c1, c2])
+        db.flush()
+        o1 = TTOffering(term_id=tid, course_id=c1.id, code=f"O-{c1_code}", name=title, session_type="lecture", required_room_type="lecture_hall")
+        o1.sections = [s_cs]
+        o2 = TTOffering(term_id=tid, course_id=c2.id, code=f"O-{c2_code}", name=title, session_type="lecture", required_room_type="lecture_hall")
+        o2.sections = [s_ee]
+        db.add_all([o1, o2])
+    db.commit()
+
+    derived = derive_exams_from_offerings(db, term)
+    group_by_title: dict[str, str] = {}
+    for ex in derived["exams"]:
+        assert ex["grouping_reason"] == "same_title"
+        group_by_title[ex["course_name"]] = ex["common_group"]
+
+    assert len(group_by_title) == 4
+    slugs = list(group_by_title.values())
+    assert len(set(slugs)) == 4, f"Expected 4 distinct slugs, got {group_by_title}"
+    for title, slug in group_by_title.items():
+        assert slug.startswith("CMN-"), f"{title} -> {slug}"
+        assert "CMN-TITLE-" not in slug, f"{title} -> {slug}"
+        assert len(slug) <= 28, f"{title} -> {slug} ({len(slug)} chars)"
+        assert "ELECTRON" not in slug, f"Mid-word truncation in {slug}"
+    assert group_by_title["Economics"] == "CMN-ECONOMICS"
+
