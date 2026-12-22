@@ -8,17 +8,27 @@ import {
   ChevronRight,
   Code2,
   Download,
+  FileCheck2,
   FileSpreadsheet,
   GraduationCap,
   Info,
   Play,
   Plus,
   Save,
+  Sparkles,
   Trash2,
+  Upload,
   XCircle,
 } from "lucide-react";
-import { api, ApiError, ExamSetupResponse } from "../api/client";
-import { EmptyState, useDocumentTitle } from "../components/ui";
+import {
+  api,
+  ApiError,
+  BduExamSheetValidationResponse,
+  ExamFromOfferingsPreviewResponse,
+  ExamSetupResponse,
+  ExamWorkbookPreviewResponse,
+} from "../api/client";
+import { EmptyState, FileDropzone, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
 
@@ -183,6 +193,15 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   const [banner, setBanner] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [setupWarnings, setSetupWarnings] = useState<string[]>([]);
 
+  // Stage E3: Exam Workbook Import, Derive from Class Offerings, Validate BDU Sheet
+  const [importTab, setImportTab] = useState<"workbook" | "offerings" | "validate">("workbook");
+  const [examFile, setExamFile] = useState<File | null>(null);
+  const [examPreview, setExamPreview] = useState<ExamWorkbookPreviewResponse | null>(null);
+  const [offeringsPreview, setOfferingsPreview] = useState<ExamFromOfferingsPreviewResponse | null>(null);
+  const [bduFile, setBduFile] = useState<File | null>(null);
+  const [saveBduDraft, setSaveBduDraft] = useState(false);
+  const [bduResult, setBduResult] = useState<BduExamSheetValidationResponse | null>(null);
+
   const termsQuery = useQuery({
     queryKey: ["timetable", "terms"],
     queryFn: () => api.listTerms(),
@@ -223,6 +242,146 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
     queryFn: () => api.listVersions(selectedTermId!, "exam"),
     enabled: Boolean(selectedTermId),
   });
+
+  const examBatchesQuery = useQuery({
+    queryKey: ["timetable", "exams", "import-batches", selectedTermId],
+    queryFn: () => api.listExamImportBatches(selectedTermId!),
+    enabled: Boolean(selectedTermId),
+    retry: false,
+  });
+
+  const previewExamWorkbookMutation = useMutation({
+    mutationFn: ({ termId, file }: { termId: number; file: File }) =>
+      api.previewExamWorkbook(termId, file),
+    onSuccess: (res) => {
+      setExamPreview(res);
+      setBanner(null);
+      queryClient.invalidateQueries({
+        queryKey: ["timetable", "exams", "import-batches", selectedTermId],
+      });
+    },
+    onError: (err) => {
+      setBanner({
+        kind: "error",
+        text: err instanceof ApiError ? err.message : "Failed to preview exam workbook.",
+      });
+    },
+  });
+
+  const confirmExamWorkbookMutation = useMutation({
+    mutationFn: ({ termId, batchId }: { termId: number; batchId: number }) =>
+      api.confirmExamWorkbook(termId, batchId, false),
+    onSuccess: (res) => {
+      setExamPreview(null);
+      setExamFile(null);
+      setSetupWarnings(res.warnings ?? []);
+      setBanner({
+        kind: "success",
+        text: `Imported exam workbook: ${res.counts.exams ?? 0} exam(s), ${res.counts.slots ?? 0} slot(s), ${res.counts.days ?? 0} day(s).`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["timetable", "exams", "setup", selectedTermId] });
+      queryClient.invalidateQueries({
+        queryKey: ["timetable", "exams", "import-batches", selectedTermId],
+      });
+    },
+    onError: (err) => {
+      setBanner({
+        kind: "error",
+        text: err instanceof ApiError ? err.message : "Failed to confirm exam workbook.",
+      });
+    },
+  });
+
+  const cancelExamWorkbookMutation = useMutation({
+    mutationFn: ({ termId, batchId }: { termId: number; batchId: number }) =>
+      api.cancelExamWorkbook(termId, batchId),
+    onSuccess: () => {
+      setExamPreview(null);
+      setBanner({ kind: "success", text: "Exam import preview cancelled." });
+      queryClient.invalidateQueries({
+        queryKey: ["timetable", "exams", "import-batches", selectedTermId],
+      });
+    },
+  });
+
+  const previewOfferingsMutation = useMutation({
+    mutationFn: (termId: number) => api.previewExamsFromOfferings(termId),
+    onSuccess: (res) => {
+      setOfferingsPreview(res);
+      setBanner(null);
+    },
+    onError: (err) => {
+      setBanner({
+        kind: "error",
+        text:
+          err instanceof ApiError
+            ? err.message
+            : "Could not derive exams from class offerings.",
+      });
+    },
+  });
+
+  const confirmOfferingsMutation = useMutation({
+    mutationFn: (termId: number) => api.confirmExamsFromOfferings(termId, false),
+    onSuccess: (res) => {
+      setOfferingsPreview(null);
+      setSetupWarnings(res.warnings ?? []);
+      setBanner({
+        kind: "success",
+        text: `Saved ${res.counts.exams ?? 0} exam(s) derived from class offerings (${res.counts.common_groups ?? 0} common course group(s)).`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["timetable", "exams", "setup", selectedTermId] });
+    },
+    onError: (err) => {
+      setBanner({
+        kind: "error",
+        text:
+          err instanceof ApiError
+            ? err.message
+            : "Could not save exams derived from class offerings.",
+      });
+    },
+  });
+
+  const validateBduSheetMutation = useMutation({
+    mutationFn: ({ termId, file, saveDraft }: { termId: number; file: File; saveDraft: boolean }) =>
+      api.validateBduExamSheet(termId, file, saveDraft),
+    onSuccess: (res) => {
+      setBduResult(res);
+      setBanner(
+        res.ok
+          ? { kind: "success", text: `Validated ${res.rows_parsed} exam row(s) with 0 issues.` }
+          : {
+              kind: "error",
+              text: `Checked ${res.rows_parsed} row(s): found ${res.counts.violations} schedule violation(s) and ${res.counts.errors} format error(s).`,
+            }
+      );
+      if (res.draft_version_id) {
+        queryClient.invalidateQueries({
+          queryKey: ["timetable", "versions", selectedTermId, "exam"],
+        });
+      }
+    },
+    onError: (err) => {
+      setBanner({
+        kind: "error",
+        text: err instanceof ApiError ? err.message : "Could not validate BDU exam sheet.",
+      });
+    },
+  });
+
+  const handleDownloadExamTemplate = async () => {
+    setBanner(null);
+    try {
+      const blob = await api.downloadExamTemplate();
+      triggerBlobDownload(blob, "bdu_exam_template.xlsx");
+    } catch (err) {
+      setBanner({
+        kind: "error",
+        text: err instanceof ApiError ? err.message : "Could not download exam template.",
+      });
+    }
+  };
 
   const versionList = versionsQuery.data ?? [];
 
@@ -509,6 +668,543 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
           </div>
         )}
       </section>
+
+      {/* Stage E3: Exam Import, Derive from Class Offerings & Validate BDU Sheet */}
+      {selectedTermId && (
+        <section className="card" aria-labelledby="exam-import-tools-heading" data-testid="exam-import-tools">
+          <div className="card-header">
+            <div>
+              <h2 id="exam-import-tools-heading" className="card-title">
+                Exam Import &amp; BDU Sheet Validator
+              </h2>
+              <p className="card-desc">
+                Import a 4-sheet exam workbook, derive an exam list from class offerings, or audit an existing BDU mid-exam Excel sheet for clashes and date typos
+              </p>
+            </div>
+            <div className="row" role="tablist" aria-label="Exam import tools">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={importTab === "workbook"}
+                className={`btn btn-sm ${importTab === "workbook" ? "btn-primary" : ""}`}
+                onClick={() => setImportTab("workbook")}
+              >
+                <FileSpreadsheet size={14} strokeWidth={1.5} aria-hidden="true" />
+                <span>Import Workbook</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={importTab === "offerings"}
+                className={`btn btn-sm ${importTab === "offerings" ? "btn-primary" : ""}`}
+                onClick={() => setImportTab("offerings")}
+              >
+                <Sparkles size={14} strokeWidth={1.5} aria-hidden="true" />
+                <span>From Class Offerings</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={importTab === "validate"}
+                className={`btn btn-sm ${importTab === "validate" ? "btn-primary" : ""}`}
+                onClick={() => setImportTab("validate")}
+              >
+                <FileCheck2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                <span>Validate BDU Sheet</span>
+              </button>
+            </div>
+          </div>
+
+          {importTab === "workbook" && (
+            <div className="stack" style={{ gap: 16 }} data-testid="exam-workbook-panel">
+              <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
+                <span style={{ fontSize: "0.875rem", color: "var(--text-secondary)" }}>
+                  Upload a 4-sheet workbook (<code>ExamSettings</code>, <code>ExamSlots</code>,{" "}
+                  <code>ExamDays</code>, <code>Exams</code>). Re-imports update and add without deleting.
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={handleDownloadExamTemplate}
+                >
+                  <Download size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Download Exam Template (.xlsx)</span>
+                </button>
+              </div>
+
+              <FileDropzone
+                id="exam-workbook-file"
+                label="Exam Workbook (.xlsx)"
+                file={examFile}
+                onFileChange={(f) => setExamFile(f)}
+              />
+
+              <div className="row">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!examFile || previewExamWorkbookMutation.isPending}
+                  onClick={() => {
+                    if (examFile && selectedTermId) {
+                      previewExamWorkbookMutation.mutate({ termId: selectedTermId, file: examFile });
+                    }
+                  }}
+                >
+                  <Upload size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>
+                    {previewExamWorkbookMutation.isPending
+                      ? "Validating workbook…"
+                      : "Upload & Preview"}
+                  </span>
+                </button>
+              </div>
+
+              {examPreview && (
+                <div
+                  style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}
+                  data-testid="exam-workbook-preview"
+                >
+                  <div className="card-header">
+                    <h3 className="card-title">Exam Preview — Batch #{examPreview.batch_id}</h3>
+                    <span className={`badge ${examPreview.ok ? "badge-success" : "badge-danger"}`}>
+                      {examPreview.ok ? "Valid — Ready to Confirm" : "Blocked — Fix Errors"}
+                    </span>
+                  </div>
+                  <div className="stat-grid">
+                    <div className="stat-box">
+                      <div className="stat-label">Exam Days</div>
+                      <div className="stat-value">{examPreview.counts.days}</div>
+                    </div>
+                    <div className="stat-box">
+                      <div className="stat-label">Slots</div>
+                      <div className="stat-value">{examPreview.counts.slots}</div>
+                    </div>
+                    <div className="stat-box">
+                      <div className="stat-label">Exams</div>
+                      <div className="stat-value">{examPreview.counts.exams}</div>
+                    </div>
+                    <div className="stat-box">
+                      <div className="stat-label">Invigilators</div>
+                      <div className="stat-value">{examPreview.counts.invigilators}</div>
+                    </div>
+                    <div className="stat-box">
+                      <div className="stat-label">Errors</div>
+                      <div
+                        className="stat-value"
+                        style={{
+                          color: examPreview.counts.errors > 0 ? "var(--danger)" : "var(--success)",
+                        }}
+                      >
+                        {examPreview.counts.errors}
+                      </div>
+                    </div>
+                    <div className="stat-box">
+                      <div className="stat-label">Warnings</div>
+                      <div className="stat-value">{examPreview.counts.warnings}</div>
+                    </div>
+                  </div>
+
+                  {examPreview.errors.length > 0 && (
+                    <div className="alert alert-error" style={{ marginTop: 12 }}>
+                      <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                      <div className="alert-body">
+                        <strong>Errors ({examPreview.errors.length})</strong>
+                        <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                          {examPreview.errors.slice(0, 20).map((e, i) => (
+                            <li key={i}>
+                              <span className="mono">{e.sheet}</span> row {e.row}: {e.message}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  )}
+
+                  {examPreview.warnings.length > 0 && (
+                    <div className="alert alert-warning" style={{ marginTop: 12 }}>
+                      <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                      <div className="alert-body">
+                        <strong>Warnings ({examPreview.warnings.length})</strong>
+                        <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                          {examPreview.warnings.slice(0, 20).map((w, i) => (
+                            <li key={i}>
+                              <span className="mono">{w.sheet}</span> row {w.row}: {w.message}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="row" style={{ marginTop: 14 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!examPreview.ok || confirmExamWorkbookMutation.isPending}
+                      onClick={() =>
+                        confirmExamWorkbookMutation.mutate({
+                          termId: examPreview.term_id,
+                          batchId: examPreview.batch_id,
+                        })
+                      }
+                    >
+                      <CheckCircle2 size={15} strokeWidth={1.5} aria-hidden="true" />
+                      <span>
+                        {confirmExamWorkbookMutation.isPending ? "Committing…" : "Confirm Import"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={cancelExamWorkbookMutation.isPending}
+                      onClick={() =>
+                        cancelExamWorkbookMutation.mutate({
+                          termId: examPreview.term_id,
+                          batchId: examPreview.batch_id,
+                        })
+                      }
+                    >
+                      Cancel Preview
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(examBatchesQuery.data?.length ?? 0) > 0 && (
+                <div style={{ borderTop: "1px solid var(--border)", paddingTop: 14 }}>
+                  <h3 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
+                    Recent Exam Import History
+                  </h3>
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Batch</th>
+                          <th>File</th>
+                          <th>Status</th>
+                          <th>Exams</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(examBatchesQuery.data ?? []).slice(0, 6).map((b) => (
+                          <tr key={b.batch_id}>
+                            <td className="mono">#{b.batch_id}</td>
+                            <td>{b.filename}</td>
+                            <td>
+                              <span
+                                className={`badge ${
+                                  b.status === "committed"
+                                    ? "badge-success"
+                                    : b.status === "cancelled"
+                                      ? "badge-neutral"
+                                      : "badge-warning"
+                                }`}
+                              >
+                                {b.status}
+                              </span>
+                            </td>
+                            <td className="mono">{b.counts.exams ?? 0}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {importTab === "offerings" && (
+            <div className="stack" style={{ gap: 16 }} data-testid="exam-offerings-panel">
+              <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--text-secondary)" }}>
+                Build the exam list directly from this term&apos;s imported class lecture offerings.
+                Courses shared by two or more sections are automatically grouped into common exams so
+                they sit at the same date and shift.
+              </p>
+              <div className="row">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={previewOfferingsMutation.isPending}
+                  onClick={() => selectedTermId && previewOfferingsMutation.mutate(selectedTermId)}
+                >
+                  <Sparkles size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>
+                    {previewOfferingsMutation.isPending
+                      ? "Scanning class offerings…"
+                      : "Preview Exam List from Offerings"}
+                  </span>
+                </button>
+                {offeringsPreview && offeringsPreview.exams.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={confirmOfferingsMutation.isPending}
+                    onClick={() => selectedTermId && confirmOfferingsMutation.mutate(selectedTermId)}
+                  >
+                    <CheckCircle2 size={15} strokeWidth={1.5} aria-hidden="true" />
+                    <span>
+                      {confirmOfferingsMutation.isPending
+                        ? "Saving exams…"
+                        : `Confirm & Save ${offeringsPreview.counts.exams} Exam(s)`}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {offeringsPreview && (
+                <div data-testid="exam-offerings-preview">
+                  <div className="stat-grid">
+                    <div className="stat-box">
+                      <div className="stat-label">Exams Derived</div>
+                      <div className="stat-value">{offeringsPreview.counts.exams}</div>
+                    </div>
+                    <div className="stat-box">
+                      <div className="stat-label">Sections</div>
+                      <div className="stat-value">{offeringsPreview.counts.sections}</div>
+                    </div>
+                    <div className="stat-box">
+                      <div className="stat-label">Common Course Groups</div>
+                      <div className="stat-value">{offeringsPreview.counts.common_groups}</div>
+                    </div>
+                  </div>
+                  {offeringsPreview.exams.length === 0 ? (
+                    <EmptyState
+                      icon={<GraduationCap size={18} strokeWidth={1.5} />}
+                      title="No lecture offerings found"
+                      description="Import a class timetable workbook on this term first."
+                    />
+                  ) : (
+                    <div className="table-wrap" style={{ marginTop: 12, maxHeight: 320, overflowY: "auto" }}>
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Section</th>
+                            <th>Course</th>
+                            <th>Common Group</th>
+                            <th>Min Seats</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {offeringsPreview.exams.slice(0, 60).map((ex) => (
+                            <tr key={ex.code}>
+                              <td className="mono">{ex.section_codes.join(", ")}</td>
+                              <td>
+                                <strong className="mono">{ex.course_code}</strong> — {ex.course_name}
+                              </td>
+                              <td className="mono">{ex.common_group || "—"}</td>
+                              <td className="mono">{ex.min_capacity}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {importTab === "validate" && (
+            <div className="stack" style={{ gap: 16 }} data-testid="exam-validate-sheet-panel">
+              <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--text-secondary)" }}>
+                Upload an existing BDU flat mid-exam schedule (.xlsx with merged Department, Year,
+                Sem., and Sec cells) to find room double-bookings, overlapping start times, swapped
+                Excel dates, and date typos without modifying term data.
+              </p>
+
+              <FileDropzone
+                id="bdu-sheet-file"
+                label="Existing BDU Exam Schedule (.xlsx)"
+                file={bduFile}
+                onFileChange={(f) => setBduFile(f)}
+              />
+
+              <label className="check-chip" style={{ alignSelf: "flex-start" }}>
+                <input
+                  type="checkbox"
+                  checked={saveBduDraft}
+                  onChange={(e) => setSaveBduDraft(e.target.checked)}
+                />
+                <span>Also save as an unverified draft exam version (read-only snapshot)</span>
+              </label>
+
+              <div className="row">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!bduFile || validateBduSheetMutation.isPending}
+                  onClick={() => {
+                    if (bduFile && selectedTermId) {
+                      validateBduSheetMutation.mutate({
+                        termId: selectedTermId,
+                        file: bduFile,
+                        saveDraft: saveBduDraft,
+                      });
+                    }
+                  }}
+                >
+                  <FileCheck2 size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>
+                    {validateBduSheetMutation.isPending ? "Validating sheet…" : "Validate BDU Sheet"}
+                  </span>
+                </button>
+              </div>
+
+              {bduResult && (
+                <div
+                  style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}
+                  data-testid="bdu-validation-results"
+                >
+                  <div className="card-header">
+                    <h3 className="card-title">Validation Report — {bduResult.filename}</h3>
+                    <div className="row">
+                      <span className={`badge ${bduResult.ok ? "badge-success" : "badge-danger"}`}>
+                        {bduResult.ok ? "Clean" : `${bduResult.counts.violations} Clash(es) · ${bduResult.counts.errors} Error(s)`}
+                      </span>
+                      {bduResult.draft_version_id && (
+                        <Link
+                          to={`/staff/timetable/versions/${bduResult.draft_version_id}`}
+                          className="btn btn-sm btn-primary"
+                        >
+                          Open Draft Version
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="stat-grid">
+                    <div className="stat-box">
+                      <div className="stat-label">Rows Parsed</div>
+                      <div className="stat-value">{bduResult.counts.rows_parsed}</div>
+                    </div>
+                    <div className="stat-box">
+                      <div className="stat-label">Schedule Clashes</div>
+                      <div
+                        className="stat-value"
+                        style={{
+                          color: bduResult.counts.violations > 0 ? "var(--danger)" : "var(--success)",
+                        }}
+                      >
+                        {bduResult.counts.violations}
+                      </div>
+                    </div>
+                    <div className="stat-box">
+                      <div className="stat-label">Format Errors</div>
+                      <div
+                        className="stat-value"
+                        style={{
+                          color: bduResult.counts.errors > 0 ? "var(--danger)" : "var(--success)",
+                        }}
+                      >
+                        {bduResult.counts.errors}
+                      </div>
+                    </div>
+                    <div className="stat-box">
+                      <div className="stat-label">Warnings</div>
+                      <div className="stat-value">{bduResult.counts.warnings}</div>
+                    </div>
+                  </div>
+
+                  {bduResult.violations.length > 0 && (
+                    <div style={{ marginTop: 14 }}>
+                      <h4 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
+                        Schedule Clashes &amp; Rule Violations ({bduResult.violations.length})
+                      </h4>
+                      <div className="table-wrap">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th style={{ width: 110 }}>Excel Rows</th>
+                              <th style={{ width: 190 }}>Rule</th>
+                              <th>Detail</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {bduResult.violations.map((v, idx) => (
+                              <tr key={idx}>
+                                <td className="mono">{v.rows.length > 0 ? v.rows.join(", ") : "—"}</td>
+                                <td>
+                                  <span className="badge badge-danger">{v.rule_label}</span>
+                                </td>
+                                <td>{v.message}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {bduResult.issues.length > 0 && (
+                    <div style={{ marginTop: 14 }}>
+                      <h4 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
+                        Date, Clock &amp; Format Checks ({bduResult.issues.length})
+                      </h4>
+                      <div className="table-wrap" style={{ maxHeight: 260, overflowY: "auto" }}>
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th style={{ width: 80 }}>Row</th>
+                              <th style={{ width: 100 }}>Severity</th>
+                              <th style={{ width: 110 }}>Column</th>
+                              <th>Message</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {bduResult.issues.map((iss, idx) => (
+                              <tr key={idx}>
+                                <td className="mono">{iss.row || "—"}</td>
+                                <td>
+                                  <span
+                                    className={`badge ${
+                                      iss.severity === "error" ? "badge-danger" : "badge-warning"
+                                    }`}
+                                  >
+                                    {iss.severity}
+                                  </span>
+                                </td>
+                                <td className="mono">{iss.column || "—"}</td>
+                                <td>{iss.message}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {(bduResult.suggested_sections.length > 0 ||
+                    bduResult.suggested_rooms.length > 0) && (
+                    <div className="alert alert-info" style={{ marginTop: 14 }}>
+                      <Info size={16} strokeWidth={1.5} aria-hidden="true" />
+                      <div className="alert-body">
+                        <strong>Unmatched sections or rooms (not added to database):</strong>
+                        {bduResult.suggested_sections.length > 0 && (
+                          <div style={{ marginTop: 4 }}>
+                            Sections ({bduResult.suggested_sections.length}):{" "}
+                            <span className="mono">
+                              {bduResult.suggested_sections.map((s) => s.code).join(", ")}
+                            </span>
+                          </div>
+                        )}
+                        {bduResult.suggested_rooms.length > 0 && (
+                          <div style={{ marginTop: 4 }}>
+                            Rooms ({bduResult.suggested_rooms.length}):{" "}
+                            <span className="mono">
+                              {bduResult.suggested_rooms.map((r) => r.code).join(", ")}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Structured Exam Setup Form */}
       {selectedTermId && (
