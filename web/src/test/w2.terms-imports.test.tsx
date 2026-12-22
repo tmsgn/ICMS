@@ -210,4 +210,88 @@ describe("W2: Terms & Workbook Imports", () => {
     expect(await screen.findByText(/Import batch #55 committed/i)).toBeInTheDocument();
     expect(confirmCalled).toBe(true);
   });
+
+  it("shows settings this import will change and hides the section when empty", async () => {
+    let previewCall = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([
+            { id: 7, name: "2019 Sem I", academic_year: "2019 EC", semester: "I", working_days: [1, 2, 3, 4, 5] },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/import/batches")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/7/import/preview") && init?.method === "POST") {
+        previewCall += 1;
+        return new Response(
+          JSON.stringify({
+            batch_id: 60 + previewCall,
+            term_id: 7,
+            status: "preview",
+            ok: true,
+            counts: {
+              errors: 0,
+              warnings: 0,
+              sections: 2,
+              courses: 2,
+              teachers: 3,
+              rooms: 3,
+              offerings: 3,
+            },
+            errors: [],
+            warnings: [],
+            settings_changes:
+              previewCall === 1
+                ? [
+                    {
+                      key: "w_home_room",
+                      label: "Keep classes in home room",
+                      current_value: 310,
+                      new_value: 180,
+                    },
+                    {
+                      key: "band_mode",
+                      label: "BDU time-band alignment",
+                      current_value: true,
+                      new_value: false,
+                    },
+                  ]
+                : [],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    renderTermsPage();
+    expect(await screen.findByText("2019 Sem I")).toBeInTheDocument();
+
+    const file = new File(["xlsx-bytes"], "reimport.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    await user.upload(screen.getByLabelText(/timetable excel workbook/i), file);
+    await user.click(screen.getByRole("button", { name: /upload & preview/i }));
+
+    const section = await screen.findByTestId("import-settings-changes");
+    expect(section).toHaveTextContent("Settings this import will change (2)");
+    expect(section).toHaveTextContent("Keep classes in home room");
+    expect(section).toHaveTextContent("w_home_room");
+    expect(section).toHaveTextContent("310");
+    expect(section).toHaveTextContent("180");
+    expect(section).toHaveTextContent("BDU time-band alignment");
+    expect(section).toHaveTextContent("Yes");
+    expect(section).toHaveTextContent("No");
+
+    // Second preview with empty settings_changes hides the section
+    await user.click(screen.getByRole("button", { name: /upload & preview/i }));
+    expect(await screen.findByText(/Preview Report — Batch #62/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("import-settings-changes")).not.toBeInTheDocument();
+  });
 });
