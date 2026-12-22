@@ -33,6 +33,82 @@ from .repository import get_or_create_department
 
 TIMETABLE_IMPORT_ROLES: tuple[str, ...] = (ROLE_TIMETABLE_OFFICER, ROLE_ADMIN)
 
+WORKBOOK_SETTING_DEFAULTS: dict[str, Any] = {
+    "solver_time_limit_seconds": 120,
+    "ethiopian_time_labels": False,
+    "band_mode": False,
+    "w_gap": 10,
+    "w_day_length": 1,
+    "w_home_room": 120,
+    "w_extra_room": 80,
+    "w_room_switch": 60,
+    "w_afternoon": 20,
+    "w_start": 8,
+    "one_lab_per_half_day": True,
+    "random_seed": None,
+}
+
+SETTING_PREVIEW_ORDER: tuple[str, ...] = (
+    "working_days",
+    "solver_time_limit_seconds",
+    "band_mode",
+    "one_lab_per_half_day",
+    "ethiopian_time_labels",
+    "w_home_room",
+    "w_extra_room",
+    "w_room_switch",
+    "w_gap",
+    "w_afternoon",
+    "w_start",
+    "w_day_length",
+    "random_seed",
+)
+
+SETTING_PREVIEW_LABELS: dict[str, str] = {
+    "working_days": "Working days",
+    "solver_time_limit_seconds": "Solver time limit (seconds)",
+    "band_mode": "BDU time-band alignment",
+    "one_lab_per_half_day": "At most one lab block per half-day",
+    "ethiopian_time_labels": "Ethiopian clock labels",
+    "w_home_room": "Keep classes in home room",
+    "w_extra_room": "Avoid extra rooms per week",
+    "w_room_switch": "Avoid mid-half-day room switches",
+    "w_gap": "Avoid student idle gaps",
+    "w_afternoon": "Prefer morning lectures",
+    "w_start": "Start student days early",
+    "w_day_length": "Keep student days compact",
+    "random_seed": "Default random seed",
+}
+
+
+def compute_workbook_settings_changes(
+    term: TTTerm,
+    data: ImportData,
+    provided_settings_keys: frozenset[str],
+) -> list[dict[str, Any]]:
+    """Return settings explicitly present in the workbook that differ from current term values."""
+    existing = term.default_settings or {}
+    changes: list[dict[str, Any]] = []
+    for key in SETTING_PREVIEW_ORDER:
+        if key not in provided_settings_keys:
+            continue
+        if key == "working_days":
+            current_val: Any = list(existing.get("working_days") or term.working_days or [1, 2, 3, 4, 5])
+            new_val: Any = list(data.settings.working_days)
+        else:
+            current_val = existing[key] if key in existing else WORKBOOK_SETTING_DEFAULTS[key]
+            new_val = getattr(data.settings, key)
+        if new_val != current_val:
+            changes.append(
+                {
+                    "key": key,
+                    "label": SETTING_PREVIEW_LABELS[key],
+                    "current_value": current_val,
+                    "new_value": new_val,
+                }
+            )
+    return changes
+
 
 def _ensure_term(db: Session, term_name: str, *, term_id: int | None = None) -> TTTerm:
     if term_id is not None:
@@ -57,12 +133,17 @@ def upsert_import_data_into_term(
     *,
     import_batch_id: int | None = None,
     allow_delete: bool = False,
+    provided_settings_keys: frozenset[str] | None = None,
 ) -> dict[str, int]:
-    """Upsert a parsed ``ImportData`` into ``term`` (updates & adds; no deletes unless allow_delete)."""
-    term.working_days = list(data.settings.working_days)
+    """Upsert a parsed ``ImportData`` into ``term`` (updates & adds; no deletes unless allow_delete).
+
+    When ``provided_settings_keys`` is supplied, only keys explicitly present in
+    the workbook's Settings sheet overwrite existing ``term.default_settings``
+    values. Omitted keys retain their current term value (or receive the global
+    default on a first import).
+    """
     # Deprecated regen_* keys are intentionally NOT stored in default_settings
-    term.default_settings = {
-        **(term.default_settings or {}),
+    parsed_map: dict[str, Any] = {
         "title": data.settings.title,
         "working_days": list(data.settings.working_days),
         "solver_time_limit_seconds": data.settings.solver_time_limit_seconds,
@@ -78,6 +159,19 @@ def upsert_import_data_into_term(
         "one_lab_per_half_day": data.settings.one_lab_per_half_day,
         "random_seed": data.settings.random_seed,
     }
+    merged = dict(term.default_settings or {})
+    if provided_settings_keys is None:
+        term.working_days = list(data.settings.working_days)
+        merged.update(parsed_map)
+    else:
+        if "working_days" in provided_settings_keys:
+            term.working_days = list(data.settings.working_days)
+        for key, parsed_val in parsed_map.items():
+            if key in provided_settings_keys:
+                merged[key] = parsed_val
+            elif key not in merged:
+                merged[key] = WORKBOOK_SETTING_DEFAULTS.get(key, parsed_val)
+    term.default_settings = merged
     db.flush()
 
     counts = {
@@ -389,7 +483,12 @@ class TimetableWorkbookImporter:
             raise ValueError("Workbook failed validation during commit.")
         term = _ensure_term(db, parsed.data.settings.title)
         return upsert_import_data_into_term(
-            db, term, parsed.data, import_batch_id=batch.id, allow_delete=allow_delete
+            db,
+            term,
+            parsed.data,
+            import_batch_id=batch.id,
+            allow_delete=allow_delete,
+            provided_settings_keys=parsed.provided_settings_keys,
         )
 
 

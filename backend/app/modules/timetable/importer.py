@@ -259,9 +259,29 @@ def _read_headers(
     return headers
 
 
+_EXPLICIT_SETTING_KEYS: frozenset[str] = frozenset(
+    {
+        "title",
+        "working_days",
+        "solver_time_limit_seconds",
+        "ethiopian_time_labels",
+        "band_mode",
+        "w_gap",
+        "w_day_length",
+        "w_home_room",
+        "w_extra_room",
+        "w_room_switch",
+        "w_afternoon",
+        "w_start",
+        "one_lab_per_half_day",
+        "random_seed",
+    }
+)
+
+
 def _parse_settings(
     rows: list[tuple[object, ...]], headers: dict[str, int], errors: list[Issue]
-) -> Settings:
+) -> tuple[Settings, frozenset[str]]:
     values: dict[str, tuple[int, object]] = {}
     for reader in _iter_rows("Settings", rows, headers, errors):
         key = reader.text("key")
@@ -442,13 +462,20 @@ def _parse_settings(
                 )
             )
 
-    return Settings(
-        title, working_days, time_limit, ethiopian, band_mode,
-        w_gap, w_day_length, w_home_room, w_afternoon, w_start,
-        one_lab_per_half_day, regen_tolerance_percent, regen_min_change_percent,
-        random_seed,
-        w_extra_room=w_extra_room,
-        w_room_switch=w_room_switch,
+    provided_keys = {k for k in values if k in _EXPLICIT_SETTING_KEYS and k != "random_seed"}
+    if random_seed is not None:
+        provided_keys.add("random_seed")
+
+    return (
+        Settings(
+            title, working_days, time_limit, ethiopian, band_mode,
+            w_gap, w_day_length, w_home_room, w_afternoon, w_start,
+            one_lab_per_half_day, regen_tolerance_percent, regen_min_change_percent,
+            random_seed,
+            w_extra_room=w_extra_room,
+            w_room_switch=w_room_switch,
+        ),
+        frozenset(provided_keys),
     )
 
 
@@ -1360,7 +1387,9 @@ def read_workbook(source: str | Path | object) -> ImportResult:
         if errors:
             return ImportResult(None, tuple(errors))
 
-        settings = _parse_settings(sheets_found["Settings"], headers["Settings"], errors)
+        settings, provided_settings_keys = _parse_settings(
+            sheets_found["Settings"], headers["Settings"], errors
+        )
         blocks = _parse_time_blocks(
             sheets_found["TimeBlocks"], headers["TimeBlocks"], errors
         )
@@ -1430,7 +1459,12 @@ def read_workbook(source: str | Path | object) -> ImportResult:
             sessions=sessions,
         )
         warnings.extend(_load_warnings(data))
-        return ImportResult(data, (), tuple(warnings))
+        return ImportResult(
+            data,
+            (),
+            tuple(warnings),
+            provided_settings_keys=provided_settings_keys,
+        )
     finally:
         workbook.close()
 

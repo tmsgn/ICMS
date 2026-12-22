@@ -182,6 +182,7 @@ class ImportResult:
     data: ImportData | None
     errors: tuple[Issue, ...]
     warnings: tuple[Issue, ...] = ()
+    provided_settings_keys: frozenset[str] = frozenset()
 
     @property
     def ok(self) -> bool:
