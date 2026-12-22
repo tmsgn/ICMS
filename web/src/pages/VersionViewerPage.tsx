@@ -22,6 +22,8 @@ import {
   api,
   ApiError,
   ClassPlacement,
+  ExamExcelLayout,
+  ExamPdfLayout,
   ExamPlacement,
   FeasibleMovesResponse,
   OfficerGridEntry,
@@ -38,6 +40,7 @@ import {
   entryKey,
   formatReasonLine,
 } from "../components/BduGrid";
+import { ExportExamModal } from "../components/ExportExamModal";
 import { ExportPdfModal, type PdfExportScope } from "../components/ExportPdfModal";
 import { MoveDestinationModal } from "../components/MoveDestinationModal";
 import { EmptyState, useDocumentTitle } from "../components/ui";
@@ -212,6 +215,7 @@ export function VersionViewerPage() {
     kind: "success" | "error";
     text: string;
   } | null>(null);
+  const [examExportFormat, setExamExportFormat] = useState<"pdf" | "excel" | null>(null);
 
   const versionQuery = useQuery({
     queryKey: ["timetable", "version", numericId],
@@ -681,7 +685,12 @@ export function VersionViewerPage() {
     [numericId]
   );
 
-  const handleExport = async (format: "pdf" | "excel", scope: PdfExportScope = "full") => {
+  const handleExport = async (
+    format: "pdf" | "excel",
+    scope: PdfExportScope = "full",
+    examPdfLayout: ExamPdfLayout = "bdu",
+    examExcelLayout: ExamExcelLayout = "bdu"
+  ) => {
     if (!version) return;
     setActionBanner(null);
     setExportBusy(true);
@@ -689,12 +698,21 @@ export function VersionViewerPage() {
       if (isExam) {
         const blob =
           format === "pdf"
-            ? await api.exportExamPdf(version.id)
-            : await api.exportExamExcel(version.id);
+            ? await api.exportExamPdf(version.id, examPdfLayout)
+            : await api.exportExamExcel(version.id, examExcelLayout);
+        const suffix =
+          format === "pdf"
+            ? examPdfLayout === "full"
+              ? ""
+              : `_${examPdfLayout}`
+            : examExcelLayout === "master"
+              ? ""
+              : `_${examExcelLayout}`;
         triggerBlobDownload(
           blob,
-          `exam_timetable_v${version.version_number}.${format === "pdf" ? "pdf" : "xlsx"}`
+          `exam_timetable_v${version.version_number}${suffix}.${format === "pdf" ? "pdf" : "xlsx"}`
         );
+        setExamExportFormat(null);
       } else {
         const blob =
           format === "pdf"
@@ -899,7 +917,7 @@ export function VersionViewerPage() {
                 title={blockReason}
                 onClick={() => {
                   if (isExam) {
-                    void handleExport("pdf");
+                    setExamExportFormat("pdf");
                   } else {
                     setExportModalOpen(true);
                   }
@@ -913,7 +931,13 @@ export function VersionViewerPage() {
                 className="btn btn-sm"
                 disabled={hasViolations}
                 title={blockReason}
-                onClick={() => handleExport("excel")}
+                onClick={() => {
+                  if (isExam) {
+                    setExamExportFormat("excel");
+                  } else {
+                    void handleExport("excel");
+                  }
+                }}
               >
                 <FileSpreadsheet size={14} strokeWidth={1.5} aria-hidden="true" />
                 <span>Export Excel</span>
@@ -1817,6 +1841,18 @@ export function VersionViewerPage() {
           busy={exportBusy}
           onClose={() => setExportModalOpen(false)}
           onConfirm={(scope) => void handleExport("pdf", scope)}
+        />
+      )}
+      {/* Exam Export Layout Picker Modal */}
+      {examExportFormat && isExam && (
+        <ExportExamModal
+          format={examExportFormat}
+          versionNumber={version.version_number}
+          isPublished={version.status === "published"}
+          busy={exportBusy}
+          onClose={() => setExamExportFormat(null)}
+          onConfirmPdf={(layout) => void handleExport("pdf", "full", layout, "bdu")}
+          onConfirmExcel={(layout) => void handleExport("excel", "full", "bdu", layout)}
         />
       )}
     </div>

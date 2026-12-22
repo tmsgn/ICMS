@@ -20,6 +20,8 @@ EXPLICIT_PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/public/timetable/departments"),
         ("GET", "/public/timetable/departments/{department_code}/sections/{section_code}"),
+        ("GET", "/public/timetable/exams/departments"),
+        ("GET", "/public/timetable/exams/departments/{department_code}/sections/{section_code}"),
     }
 )
 

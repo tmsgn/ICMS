@@ -3109,6 +3109,7 @@ def start_exam_generation(
 @router.get("/versions/{version_id}/export/exam-pdf")
 def export_exam_version_pdf(
     version_id: int,
+    layout: Literal["full", "bdu", "master", "sections"] = Query(default="full"),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -3132,6 +3133,7 @@ def export_exam_version_pdf(
             placements,
             version=version.version_number,
             is_draft=is_draft,
+            layout=layout,
         )
     except ExportRefused as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -3142,14 +3144,15 @@ def export_exam_version_pdf(
         action="exam_export",
         entity_type="timetable_version",
         entity_id=version.id,
-        details={"format": "pdf", "is_draft": is_draft},
+        details={"format": "pdf", "layout": layout, "is_draft": is_draft},
     )
     db.commit()
+    suffix = "" if layout == "full" else f"_{layout}"
     return Response(
         content=blob,
         media_type=PDF_MIME,
         headers={
-            "Content-Disposition": f'attachment; filename="exam_schedule_v{version.version_number}.pdf"'
+            "Content-Disposition": f'attachment; filename="exam_schedule_v{version.version_number}{suffix}.pdf"'
         },
     )
 
@@ -3157,6 +3160,7 @@ def export_exam_version_pdf(
 @router.get("/versions/{version_id}/export/exam-excel")
 def export_exam_version_excel(
     version_id: int,
+    layout: Literal["master", "bdu"] = Query(default="master"),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -3174,7 +3178,12 @@ def export_exam_version_excel(
     data = load_exam_version_data(db, version)
     placements = load_exam_version_placements(db, version.id)
     try:
-        blob = export_exam_excel(data, placements, version=version.version_number)
+        blob = export_exam_excel(
+            data,
+            placements,
+            version=version.version_number,
+            layout=layout,
+        )
     except ExportRefused as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
@@ -3184,13 +3193,14 @@ def export_exam_version_excel(
         action="exam_export",
         entity_type="timetable_version",
         entity_id=version.id,
-        details={"format": "excel"},
+        details={"format": "excel", "layout": layout},
     )
     db.commit()
+    suffix = "" if layout == "master" else f"_{layout}"
     return Response(
         content=blob,
         media_type=XLSX_MIME,
         headers={
-            "Content-Disposition": f'attachment; filename="exam_schedule_v{version.version_number}.xlsx"'
+            "Content-Disposition": f'attachment; filename="exam_schedule_v{version.version_number}{suffix}.xlsx"'
         },
     )

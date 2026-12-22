@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider } from "../auth/AuthContext";
 import { ExamSchedulePage } from "../pages/ExamSchedulePage";
 import { LandingPage } from "../pages/LandingPage";
+import { PublicExamPage } from "../pages/PublicExamPage";
 import { PublicTimetablePage } from "../pages/PublicTimetablePage";
 import { setToken } from "../api/client";
 
@@ -530,5 +531,149 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     expect(results).toHaveTextContent(/Room time overlap/i);
     expect(results).toHaveTextContent(/4, 22/);
     expect(results).toHaveTextContent(/EXT-HALL-9/);
+  });
+
+  it("public exam page shows empty state on 404 and renders published section exams without login or invigilators", async () => {
+    const fetch404 = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ detail: "No published exam schedule is available." }), {
+        status: 404,
+      })
+    );
+    const { unmount } = wrap(<PublicExamPage />);
+    expect(await screen.findByTestId("public-exam-empty-state")).toHaveTextContent(
+      /No published exam schedule yet/i
+    );
+    for (const call of fetch404.mock.calls) {
+      expect(String(call[0])).toContain("/public/timetable/exams/");
+    }
+    unmount();
+
+    vi.restoreAllMocks();
+    const fetchOk = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/public/timetable/exams/departments")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              code: "CS",
+              name: "Computer Science",
+              sections: [{ code: "CS-2A", display_name: "CS Year 2 A", program: "BSc CS", year: 2 }],
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/public/timetable/exams/departments/CS/sections/CS-2A")) {
+        return new Response(
+          JSON.stringify({
+            term_name: "2019 EC Semester I",
+            academic_year: "2019",
+            semester: "I",
+            department: { code: "CS", name: "Computer Science" },
+            section: { code: "CS-2A", display_name: "CS Year 2 A", program: "BSc CS", year: 2 },
+            exams: [
+              {
+                date: "7/3/2019",
+                date_display: "7 Hidar 2019",
+                weekday: "Monday",
+                time: "2:30 EC",
+                slot_label: "Morning (2:30-5:30 EC)",
+                course_code: "CS201",
+                course_title: "Data Structures",
+                room: "HALL-1A",
+              },
+            ],
+            published_at: "2026-12-22T07:00:00Z",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    wrap(<PublicExamPage />);
+    const card = await screen.findByTestId("public-exam-card");
+    expect(card).toHaveTextContent(/7 Hidar 2019/i);
+    expect(card).toHaveTextContent(/Data Structures/i);
+    expect(card).toHaveTextContent(/HALL-1A/i);
+    expect(card).toHaveTextContent(/2:30 EC/i);
+    expect(card.textContent).not.toMatch(/invigilator/i);
+
+    for (const [url, init] of fetchOk.mock.calls) {
+      expect(String(url)).toContain("/public/timetable/exams/");
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      expect(headers["Authorization"]).toBeUndefined();
+    }
+  });
+
+  it("opens Exam Export Layout Picker modal and downloads BDU layout PDF", async () => {
+    setToken("officer-token");
+    const requestedUrls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith("/auth/me")) {
+        return new Response(JSON.stringify({ id: 1, username: "tt", role: "timetable_officer" }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([{ id: 1, name: "2019 Sem I", academic_year: "2019", semester: "I", working_days: [1, 2, 3, 4, 5] }]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/1/versions?schedule_type=exam")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 91,
+              term_id: 1,
+              schedule_type: "exam",
+              version_number: 1,
+              status: "published",
+              seed: 1,
+              solver_status: "OPTIMAL",
+              objective_value: 0,
+              manually_edited: false,
+              published_at: "2026-12-22T07:00:00Z",
+              violations_count: 0,
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/versions/91/export/exam-pdf")) {
+        return new Response(new Blob(["%PDF-1.4"], { type: "application/pdf" }), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    // Stub URL.createObjectURL for blob download in JSDOM
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:test");
+    URL.revokeObjectURL = vi.fn();
+
+    try {
+      const user = userEvent.setup();
+      wrap(<ExamSchedulePage pollIntervalMs={30} />);
+      const exportBtn = await screen.findByRole("button", { name: /Export PDF/i });
+      await user.click(exportBtn);
+
+      const modal = await screen.findByTestId("export-exam-modal");
+      expect(modal).toHaveTextContent(/BDU Official Flat Table/i);
+      await user.click(screen.getByRole("button", { name: /Download PDF/i }));
+
+      await vi.waitFor(() => {
+        expect(requestedUrls.some((u) => u.includes("/timetable/versions/91/export/exam-pdf?layout=bdu"))).toBe(
+          true
+        );
+      });
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
   });
 });

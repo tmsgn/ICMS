@@ -37,6 +37,9 @@ export function LandingPage() {
             <Link to="/timetable" className="btn btn-lg btn-primary">
               View Published Timetable
             </Link>
+            <Link to="/exams" className="btn btn-lg">
+              View Exam Schedule
+            </Link>
             <Link to="/login" className="btn btn-lg">
               Staff Sign In
             </Link>

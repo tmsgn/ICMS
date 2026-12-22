@@ -148,13 +148,14 @@ def _seed_published_template(db_url: str) -> None:
             ex_data = load_term_exam_data(db, term.id)
             ex_res = solve_exams(ex_data, time_limit_seconds=5, random_seed=1)
             ex_rep = validate_exams(ex_data, ex_res.placements)
-            save_exam_version(
+            ex_ver, _ = save_exam_version(
                 db,
                 term.id,
                 ex_res,
                 ex_rep,
                 exam_snapshot=serialize_exam_import_data(ex_data),
             )
+            publish_version(db, ex_ver.id)
         db.commit()
     finally:
         db.close()
@@ -247,6 +248,17 @@ def main() -> None:
                 page.get_by_test_id("public-timetable-card").wait_for(timeout=10_000)
                 reports.append(_run_axe(page, "/timetable (Public)"))
 
+                # 2b. Public Exam Schedule (Desktop)
+                page.goto(f"{web_url}/exams", wait_until="domcontentloaded")
+                page.get_by_test_id("public-exam-card").wait_for(timeout=10_000)
+                reports.append(_run_axe(page, "/exams (Public Desktop)"))
+
+                # 2c. Public Exam Schedule (Phone width 390px)
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.wait_for_timeout(150)
+                reports.append(_run_axe(page, "/exams (Public Phone)"))
+                page.set_viewport_size({"width": 1280, "height": 800})
+
                 # 3. Login
                 page.goto(f"{web_url}/login", wait_until="domcontentloaded")
                 page.get_by_label("Username").wait_for(timeout=10_000)
@@ -329,6 +341,13 @@ def main() -> None:
                 page.get_by_role("heading", name="Exam Schedule Grid").wait_for(timeout=10_000)
                 page.wait_for_timeout(200)
                 reports.append(_run_axe(page, "/staff/timetable/versions/3 (Exam Viewer)"))
+
+                # 7c. Exam Export Layout Picker Modal
+                page.get_by_role("button", name="Export PDF").click()
+                page.get_by_test_id("export-exam-modal").wait_for(timeout=10_000)
+                reports.append(_run_axe(page, "/staff/timetable/versions/3 (Exam Export Modal)"))
+                page.keyboard.press("Escape")
+                page.get_by_test_id("export-exam-modal").wait_for(state="detached", timeout=5_000)
 
                 # 8. Solver Settings Panel
                 page.goto(f"{web_url}/staff/timetable/settings", wait_until="domcontentloaded")

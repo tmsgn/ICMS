@@ -8,6 +8,7 @@ import { ExamSchedulePage } from "./pages/ExamSchedulePage";
 import { GenerateVersionsPage } from "./pages/GenerateVersionsPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
+import { PublicExamPage } from "./pages/PublicExamPage";
 import { PublicTimetablePage } from "./pages/PublicTimetablePage";
 import { TermsImportsPage } from "./pages/TermsImportsPage";
 import { TimetableSettingsPage } from "./pages/TimetableSettingsPage";
@@ -24,6 +25,7 @@ export function AppRoutes() {
       <Route path="/401" element={<UnauthorizedPage />} />
       <Route path="/403" element={<ForbiddenPage />} />
       <Route path="/timetable" element={<PublicTimetablePage />} />
+      <Route path="/exams" element={<PublicExamPage />} />
 
       <Route
         path="/staff"
