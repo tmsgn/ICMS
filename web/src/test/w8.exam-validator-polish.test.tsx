@@ -8,7 +8,9 @@ import { AuthProvider } from "../auth/AuthContext";
 import { setToken } from "../api/client";
 import { ExamSchedulePage } from "../pages/ExamSchedulePage";
 import { TermsImportsPage } from "../pages/TermsImportsPage";
+import { TimetableSettingsPage } from "../pages/TimetableSettingsPage";
 import { parseUtcIso } from "../utils/datetime";
+import { formatSolverQuality } from "../utils/solverQuality";
 
 function wrap(ui: React.ReactElement, initialEntry = "/") {
   const qc = new QueryClient({
@@ -220,5 +222,61 @@ describe("Part A: Exam validator polish, flat-sheet hint & local UTC timestamps"
     const unmatched = screen.getByTestId("bdu-unmatched-notice");
     expect(unmatched).toHaveTextContent(/Room capacity was not checked/i);
     expect(unmatched).toHaveTextContent(/IT 2nd year A/);
+  });
+
+  it("displays 'Optimal (spacing, then rooms)' with tooltip for STAGE_OPTIMAL and omits allow_shared_room setting", async () => {
+    const qStage = formatSolverQuality("STAGE_OPTIMAL");
+    expect(qStage.label).toBe("Optimal (spacing, then rooms)");
+    expect(qStage.tooltip).toMatch(/two stages/i);
+    const qOpt = formatSolverQuality("OPTIMAL");
+    expect(qOpt.label).toBe("Optimal");
+    expect(qOpt.tooltip).toMatch(/globally optimal/i);
+    expect(formatSolverQuality("UNKNOWN").label).toBe("Timed out");
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(JSON.stringify({ id: 1, username: "tt", role: "timetable_officer" }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([{ id: 1, name: "2019 Sem I", academic_year: "2019", semester: "I", working_days: [1, 2, 3, 4, 5] }]),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms/1/settings")) {
+        const defaults = {
+          solver_time_limit_seconds: 120,
+          w_gap: 10,
+          w_day_length: 1,
+          w_home_room: 120,
+          w_extra_room: 80,
+          w_room_switch: 60,
+          w_afternoon: 20,
+          w_start: 8,
+          band_mode: false,
+          one_lab_per_half_day: true,
+          random_seed: null,
+          exam_duration_minutes: 180,
+          w_exam_room_stability: 30,
+          min_rest_days: 0,
+          min_rest_days_hard: false,
+          seating_ratio: 1.0,
+          use_ethiopian_clock: true,
+        };
+        return new Response(
+          JSON.stringify({ term_id: 1, settings: defaults, defaults }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    wrap(<TimetableSettingsPage />, "/staff/timetable/settings");
+    expect(await screen.findByLabelText(/Default exam duration/i)).toBeInTheDocument();
+    expect(screen.queryByText(/share one hall at once/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/allow_shared_room/i)).not.toBeInTheDocument();
   });
 });

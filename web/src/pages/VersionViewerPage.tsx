@@ -146,21 +146,14 @@ function humanizeToken(raw: string): string {
   return raw.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function formatSolverQuality(solverStatus: string): string {
-  const s = solverStatus.toUpperCase();
-  if (s === "OPTIMAL") return "Optimal";
-  if (s === "FEASIBLE") return "Feasible";
-  if (s === "INFEASIBLE") return "No valid fit";
-  return solverStatus;
-}
+import { formatLocalTime } from "../utils/datetime";
+import { formatSolverQuality } from "../utils/solverQuality";
 
 function formatOpLabel(op: string): string {
   if (op === "move_pair") return "Lab Pair";
   if (op === "swap") return "Swap";
   return "Move";
 }
-
-import { formatLocalTime } from "../utils/datetime";
 
 function formatShortTime(iso: string | null): string {
   return formatLocalTime(iso);
@@ -826,7 +819,14 @@ export function VersionViewerPage() {
               {version.status === "published" && <span className="status-dot" />}
               {version.status}
             </span>
-            <span>Quality: {formatSolverQuality(version.solver_status)}</span>
+            {(() => {
+              const q = formatSolverQuality(version.solver_status);
+              return (
+                <span title={q.tooltip || undefined} style={{ cursor: q.tooltip ? "help" : undefined }}>
+                  Quality: {q.label}
+                </span>
+              );
+            })()}
             <span className="mono">Seed {version.seed ?? "—"}</span>
             <span className="mono">Penalty {version.objective_value ?? "—"}</span>
             {version.manually_edited && (

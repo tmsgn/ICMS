@@ -140,56 +140,37 @@ def validate_exams(
         if exam.common_group.strip():
             common_slots[normalize_key(exam.common_group)].append((exam.code, dk, sk))
 
-    # Room clashes & room time overlaps
+    # Room clashes & room time overlaps (confirmed BDU rule: never share a room)
     for (rk, dk, sk), items in room_usage.items():
         if len(items) > 1:
             codes = [c for c, _cap in items]
-            if not data.settings.allow_shared_room:
-                add(
-                    "room_clash",
-                    f"Room '{rk}' is double-booked on {dk} ({sk}): {', '.join(codes)}.",
-                )
-            else:
-                room = data.rooms.get(rk)
-                combined = sum(cap for _c, cap in items)
-                if room is not None and combined > room.capacity:
-                    add(
-                        "room_capacity",
-                        f"Shared room '{room.code}' (capacity {room.capacity}) holds combined "
-                        f"demand {combined} on {dk} ({sk}): {', '.join(codes)}.",
-                    )
+            add(
+                "room_clash",
+                f"Room '{rk}' is double-booked on {dk} ({sk}): {', '.join(codes)}.",
+            )
 
     for (rk, dk), entries in room_day_entries.items():
         if len(entries) < 2:
             continue
         for i in range(len(entries)):
-            code_a, sk_a, cap_a = entries[i]
+            code_a, sk_a, _cap_a = entries[i]
             slot_a = valid_slots.get(sk_a)
             if slot_a is None:
                 continue
             for j in range(i + 1, len(entries)):
-                code_b, sk_b, cap_b = entries[j]
+                code_b, sk_b, _cap_b = entries[j]
                 if sk_a == sk_b:
                     continue
                 slot_b = valid_slots.get(sk_b)
                 if slot_b is None:
                     continue
                 if slots_overlap(slot_a, slot_b, default_dur):
-                    if not data.settings.allow_shared_room:
-                        add(
-                            "room_time_overlap",
-                            f"Room '{rk}' has overlapping exams on {dk}: "
-                            f"{code_a} ({slot_a.label or slot_a.code}) and "
-                            f"{code_b} ({slot_b.label or slot_b.code}).",
-                        )
-                    else:
-                        room = data.rooms.get(rk)
-                        if room is not None and (cap_a + cap_b) > room.capacity:
-                            add(
-                                "room_capacity",
-                                f"Shared room '{room.code}' (capacity {room.capacity}) exceeds "
-                                f"capacity ({cap_a + cap_b}) during overlap on {dk}: {code_a}, {code_b}.",
-                            )
+                    add(
+                        "room_time_overlap",
+                        f"Room '{rk}' has overlapping exams on {dk}: "
+                        f"{code_a} ({slot_a.label or slot_a.code}) and "
+                        f"{code_b} ({slot_b.label or slot_b.code}).",
+                    )
 
     for (sec_k, dk), codes in section_day.items():
         if len(codes) > 1:

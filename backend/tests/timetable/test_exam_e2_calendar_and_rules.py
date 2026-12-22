@@ -178,7 +178,7 @@ def test_time_overlap_detection_shift_rule_and_solver_enforcement() -> None:
 
     # 3. Solver respects both overlap and shift rules -> 0 violations
     res = solve_exams(data, time_limit_seconds=5, random_seed=1)
-    assert res.status in {"OPTIMAL", "FEASIBLE"}, res.diagnostics
+    assert res.status in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"}, res.diagnostics
     assert validate_exams(data, res.placements).ok
     by_code = {p.exam_code: p for p in res.placements}
     assert by_code["EX-1"].slot_code == "S230"
@@ -222,7 +222,7 @@ def test_calendar_aware_rest_days_with_real_gap() -> None:
 
     # Solver finds a valid placement with 0 violations (never places both on 11/3 & 12/3)
     res = solve_exams(data, time_limit_seconds=5, random_seed=1)
-    assert res.status in {"OPTIMAL", "FEASIBLE"}
+    assert res.status in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"}
     assert validate_exams(data, res.placements).ok
     placed_days = {p.day for p in res.placements}
     assert placed_days != {"11/3/2019", "12/3/2019"}
@@ -255,7 +255,7 @@ def test_room_stability_capacity_derivation_and_determinism() -> None:
 
     res1 = solve_exams(data, time_limit_seconds=5, random_seed=7)
     res2 = solve_exams(data, time_limit_seconds=5, random_seed=7)
-    assert res1.status in {"OPTIMAL", "FEASIBLE"}
+    assert res1.status == "STAGE_OPTIMAL"
     assert res1.placements == res2.placements  # deterministic
     assert validate_exams(data, res1.placements).ok
     used_rooms = {p.room_code for p in res1.placements}
@@ -303,17 +303,35 @@ def test_e2_exam_settings_and_setup_api_validation(tmp_path: Path) -> None:
                 "min_rest_days": 1,
                 "min_rest_days_hard": True,
                 "seating_ratio": 1.25,
-                "allow_shared_room": False,
                 "use_ethiopian_clock": True,
             },
         )
         assert r.status_code == 200, r.text
         st = r.json()["settings"]
+        assert "allow_shared_room" not in st
         assert st["exam_duration_minutes"] == 150
         assert st["w_exam_room_stability"] == 45
         assert st["min_rest_days"] == 1
         assert st["min_rest_days_hard"] is True
         assert st["seating_ratio"] == 1.25
+
+        # Legacy stored allow_shared_room=True in DB & snapshot is ignored without error
+        from app.modules.timetable.models import TTTerm
+        from app.modules.timetable.repository import deserialize_exam_import_data, load_term_exam_data
+
+        term_row = db.get(TTTerm, tid)
+        assert term_row is not None
+        term_row.default_settings = {**(term_row.default_settings or {}), "allow_shared_room": True}
+        db.commit()
+        r_legacy = client.get(f"/timetable/terms/{tid}/settings", headers=hdr)
+        assert r_legacy.status_code == 200
+        assert "allow_shared_room" not in r_legacy.json()["settings"]
+        loaded_data = load_term_exam_data(db, tid)
+        assert not hasattr(loaded_data.settings, "allow_shared_room")
+        deser_data = deserialize_exam_import_data(
+            {"settings": {"title": "Legacy", "exam_days": ["7/3/2019"], "allow_shared_room": True}}
+        )
+        assert not hasattr(deser_data.settings, "allow_shared_room")
 
         # Invalid Ethiopian date in exam setup -> 422
         r_bad = client.post(

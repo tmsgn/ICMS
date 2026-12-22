@@ -18,6 +18,7 @@ import {
 } from "../api/client";
 import { EmptyState, HelpTip, useDocumentTitle } from "../components/ui";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
+import { formatSolverQuality } from "../utils/solverQuality";
 
 function jobBadgeClass(status: JobStatusResponse["status"]): string {
   switch (status) {
@@ -34,11 +35,7 @@ function jobBadgeClass(status: JobStatusResponse["status"]): string {
 }
 
 function qualityLabel(solverStatus: string): string {
-  const s = solverStatus.toUpperCase();
-  if (s === "OPTIMAL") return "Optimal";
-  if (s === "FEASIBLE") return "Feasible";
-  if (s === "INFEASIBLE") return "No valid fit";
-  return solverStatus;
+  return formatSolverQuality(solverStatus).label;
 }
 
 function deltaLabel(a: number, b: number, vB: number): string {
@@ -610,7 +607,9 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                           {v.status}
                         </span>
                       </td>
-                      <td>{qualityLabel(v.solver_status)}</td>
+                      <td title={formatSolverQuality(v.solver_status).tooltip || undefined}>
+                        {qualityLabel(v.solver_status)}
+                      </td>
                       <td className="num mono">
                         {v.objective_value !== null ? v.objective_value : "—"}
                       </td>

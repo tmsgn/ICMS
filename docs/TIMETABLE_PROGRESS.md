@@ -344,5 +344,24 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Playwright E2E smoke: **2/2 scenarios passed**; `axe-core` audit: **16/16 states, 0 violations**.
   - Visual check: Light & Dark PNGs of the polished BDU validation report inspected — clean hierarchy, human labels, collapsed datetime summary, zero overflow.
 
+### Exam Solver Fallback & Confirmed No-Shared-Room Rule (`fix/exam-solver-fallback`, branched from `7f5f289`)
+- **Part B PostgreSQL 16 verification (on `7f5f289`)**: Fresh `postgres:16-alpine` container verified `alembic upgrade head -> downgrade 0004_tt_manual_edits -> upgrade head` and **311 passed, 0 skipped, 0 failed** (`415.71s`) with `TEST_DATABASE_URL` set.
+- **Confirmed rule (`docs/rules/timetable.md`)**: BDU never lets two exams share a room at the same or overlapping time. Removed `allow_shared_room` completely from `ExamSettings`, validator, solver, repository, API schemas, exam template, `web/src/api/client.ts`, `TimetableSettingsPage.tsx`, and regenerated `web/openapi.json` + `web/src/api/schema.d.ts` (legacy stored DB/workbook values are ignored without error).
+- **Joint time+room CP-SAT fallback (`engine/exam/solver.py`)**: Upgraded `_overlapping_cliques` to exact maximal interval-graph cliques; whenever Stage B fails after Stage A succeeds, automatically runs `solve_exams_joint` within the remaining time limit. Returns `INFEASIBLE` only if proven, and `UNKNOWN` with a plain timeout message if time runs out. Updated module docstring to match the code.
+- **Honest optimality status (`STAGE_OPTIMAL` vs `OPTIMAL`)**: Two-stage exam solves now return `STAGE_OPTIMAL`, rendered in `ExamSchedulePage`, `VersionViewerPage`, and `GenerateVersionsPage` via `web/src/utils/solverQuality.ts` as **"Optimal (spacing, then rooms)"** with an explanatory tooltip. Plain **"Optimal"** is reserved for global proof from the joint model.
+- **300-instance randomized oracle test (`test_exam_oracle.py`)**: 300/300 small instances (mixed capacities, 2/3-way overlapping start times, common groups, shift restrictions, invigilators, hard/soft `min_rest_days`) matched `solve_exams_joint` with **0 mismatches, 0 `UNKNOWN`, and 0 validator violations**. Direct monkeypatch tests verified Stage B failure -> joint fallback (`OPTIMAL`, `UNKNOWN`, `INFEASIBLE`).
+- **185-exam synthetic benchmark (after changes)**:
+
+| Seed | Status | Violations | Avg Rooms/Sec | 1-Room Sections | Consec. Cal. Days | Solve Time | Objective |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | `STAGE_OPTIMAL` | 0 | **1.00** | **30 / 30** | 100 | **678 ms** | 2,500.0 |
+| 42 | `STAGE_OPTIMAL` | 0 | **1.00** | **30 / 30** | 100 | **612 ms** | 2,500.0 |
+
+- **Verification**:
+  - Backend `pytest` (SQLite): **308 passed, 6 skipped (PostgreSQL-only), 0 failed** (`420.61s`).
+  - Web Vitest (`npm test`): **39 passed (8 files), 0 failed**; `npm run build`: **passed**.
+  - Playwright E2E smoke: **2/2 scenarios passed**; `axe-core` audit: **16/16 states, 0 violations**.
+  - OpenAPI regenerated (`web/openapi.json` + `web/src/api/schema.d.ts`).
+
 ## Exact Next Step
-Part B verification on `main`: PostgreSQL 16 migration (`0004 <-> head`) + 6 PG-only tests + exam solver stress test + `"OPTIMAL"` status analysis.
+Exam module (E1–E4 + validator polish + solver fallback + confirmed no-shared-room rule) is complete on `main`. Confirm the remaining 5 exam `TODO(rule)` items in `docs/rules/timetable.md` with the BDU exam office, and re-run PostgreSQL 16 verification after future schema/repository changes.

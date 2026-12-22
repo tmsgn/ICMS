@@ -113,7 +113,7 @@ def test_small_exam_schedule_solves_with_zero_violations_and_common_course_sync(
     assert summary["common_groups"] == 1
 
     result = solve_exams(data, time_limit_seconds=5, random_seed=1)
-    assert result.status in {"OPTIMAL", "FEASIBLE"}, result.diagnostics
+    assert result.status in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"}, result.diagnostics
     assert len(result.placements) == len(data.exams)
 
     report = validate_exams(data, result.placements)
@@ -297,7 +297,7 @@ def test_large_synthetic_exam_schedule_30_sections_40_exams_4_common_groups():
     )
 
     result = solve_exams(data, time_limit_seconds=30, random_seed=1)
-    assert result.status in {"OPTIMAL", "FEASIBLE"}, result.diagnostics
+    assert result.status in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"}, result.diagnostics
     assert len(result.placements) == 40
 
     report = validate_exams(data, result.placements)

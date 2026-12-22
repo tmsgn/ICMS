@@ -1831,7 +1831,501 @@
         }
       }
     },
+    "/timetable/exams/template": {
+      "get": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Download Exam Template",
+        "description": "Download a blank 4-sheet Exam Excel template (.xlsx).",
+        "operationId": "download_exam_template_timetable_exams_template_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/timetable/terms/{term_id}/exams/import/batches": {
+      "get": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "List Term Exam Import Batches",
+        "description": "List per-term exam workbook import batches.",
+        "operationId": "list_term_exam_import_batches_timetable_terms__term_id__exams_import_batches_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Term Exam Import Batches Timetable Terms  Term Id  Exams Import Batches Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/terms/{term_id}/exams/import/preview": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Preview Exam Workbook",
+        "description": "Upload and preview a 4-sheet Exam Excel workbook before committing.",
+        "operationId": "preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Preview Exam Workbook Timetable Terms  Term Id  Exams Import Preview Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/terms/{term_id}/exams/import/{batch_id}/confirm": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Confirm Exam Workbook",
+        "description": "Commit a previously previewed exam workbook into the term.",
+        "operationId": "confirm_exam_workbook_timetable_terms__term_id__exams_import__batch_id__confirm_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "allow_delete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Allow Delete"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Confirm Exam Workbook Timetable Terms  Term Id  Exams Import  Batch Id  Confirm Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/terms/{term_id}/exams/import/{batch_id}/cancel": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Cancel Exam Workbook",
+        "description": "Cancel a pending exam workbook preview server-side.",
+        "operationId": "cancel_exam_workbook_timetable_terms__term_id__exams_import__batch_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Cancel Exam Workbook Timetable Terms  Term Id  Exams Import  Batch Id  Cancel Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/terms/{term_id}/exams/from-offerings/preview": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Preview Exams From Offerings",
+        "description": "Preview an exam list derived from the term's class lecture offerings (does not save).",
+        "operationId": "preview_exams_from_offerings_timetable_terms__term_id__exams_from_offerings_preview_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Preview Exams From Offerings Timetable Terms  Term Id  Exams From Offerings Preview Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/terms/{term_id}/exams/from-offerings/confirm": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Confirm Exams From Offerings",
+        "description": "Commit the exam list derived from class lecture offerings into the term.",
+        "operationId": "confirm_exams_from_offerings_timetable_terms__term_id__exams_from_offerings_confirm_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          },
+          {
+            "name": "allow_delete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Allow Delete"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Confirm Exams From Offerings Timetable Terms  Term Id  Exams From Offerings Confirm Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/terms/{term_id}/exams/validate-sheet": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Validate Bdu Exam Sheet",
+        "description": "Validate a BDU flat mid-exam Excel sheet (read-only by default; optionally saves as a draft version).",
+        "operationId": "validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          },
+          {
+            "name": "save_as_draft",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Save As Draft"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Validate Bdu Exam Sheet Timetable Terms  Term Id  Exams Validate Sheet Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/timetable/terms/{term_id}/exams/setup": {
+      "get": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Get Term Exams Setup",
+        "description": "Return the saved exam setup (days, slots, invigilators, exams) for a term.",
+        "operationId": "get_term_exams_setup_timetable_terms__term_id__exams_setup_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Term Exams Setup Timetable Terms  Term Id  Exams Setup Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [
           "timetable"
@@ -1977,6 +2471,22 @@
               "type": "integer",
               "title": "Version Id"
             }
+          },
+          {
+            "name": "layout",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "full",
+                "bdu",
+                "master",
+                "sections"
+              ],
+              "type": "string",
+              "default": "full",
+              "title": "Layout"
+            }
           }
         ],
         "responses": {
@@ -2021,6 +2531,20 @@
             "schema": {
               "type": "integer",
               "title": "Version Id"
+            }
+          },
+          {
+            "name": "layout",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "master",
+                "bdu"
+              ],
+              "type": "string",
+              "default": "master",
+              "title": "Layout"
             }
           }
         ],
@@ -2171,6 +2695,131 @@
         }
       }
     },
+    "/public/timetable/exams/departments": {
+      "get": {
+        "tags": [
+          "public-timetable"
+        ],
+        "summary": "List Public Exam Departments",
+        "description": "List departments & sections that have exams in a published exam schedule (no auth).",
+        "operationId": "list_public_exam_departments_public_timetable_exams_departments_get",
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Term Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Public Exam Departments Public Timetable Exams Departments Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/public/timetable/exams/departments/{department_code}/sections/{section_code}": {
+      "get": {
+        "tags": [
+          "public-timetable"
+        ],
+        "summary": "Get Public Section Exams",
+        "description": "Return the published read-only exam list for one section (strictly NO invigilators/teachers/internal fields).",
+        "operationId": "get_public_section_exams_public_timetable_exams_departments__department_code__sections__section_code__get",
+        "parameters": [
+          {
+            "name": "department_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Department Code"
+            }
+          },
+          {
+            "name": "section_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Section Code"
+            }
+          },
+          {
+            "name": "term_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Term Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Public Section Exams Public Timetable Exams Departments  Department Code  Sections  Section Code  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -2199,6 +2848,20 @@
   },
   "components": {
     "schemas": {
+      "Body_preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post"
+      },
       "Body_preview_import_imports__kind__preview_post": {
         "properties": {
           "file": {
@@ -2226,6 +2889,20 @@
           "file"
         ],
         "title": "Body_preview_term_workbook_timetable_terms__term_id__import_preview_post"
+      },
+      "Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post"
       },
       "CreateTermRequest": {
         "properties": {
@@ -2319,8 +2996,16 @@
           },
           "min_capacity": {
             "type": "integer",
+            "minimum": 0.0,
             "title": "Min Capacity",
-            "default": 1
+            "default": 0
+          },
+          "allowed_slots": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Slots"
           }
         },
         "type": "object",
@@ -2381,9 +3066,52 @@
             "title": "Label"
           },
           "sort_order": {
-            "type": "integer",
-            "title": "Sort Order",
-            "default": 0
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Order"
+          },
+          "start_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Time"
+          },
+          "start_minute": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Minute"
+          },
+          "duration_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 480.0,
+                "minimum": 15.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Minutes"
           }
         },
         "type": "object",
@@ -2678,6 +3406,44 @@
               }
             ],
             "title": "Random Seed"
+          },
+          "exam_duration_minutes": {
+            "type": "integer",
+            "maximum": 360.0,
+            "minimum": 30.0,
+            "title": "Exam Duration Minutes",
+            "default": 180
+          },
+          "w_exam_room_stability": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "W Exam Room Stability",
+            "default": 30
+          },
+          "min_rest_days": {
+            "type": "integer",
+            "maximum": 7.0,
+            "minimum": 0.0,
+            "title": "Min Rest Days",
+            "default": 0
+          },
+          "min_rest_days_hard": {
+            "type": "boolean",
+            "title": "Min Rest Days Hard",
+            "default": false
+          },
+          "seating_ratio": {
+            "type": "number",
+            "maximum": 2.0,
+            "minimum": 0.25,
+            "title": "Seating Ratio",
+            "default": 1.0
+          },
+          "use_ethiopian_clock": {
+            "type": "boolean",
+            "title": "Use Ethiopian Clock",
+            "default": true
           }
         },
         "type": "object",
@@ -2844,6 +3610,80 @@
               }
             ],
             "title": "Random Seed"
+          },
+          "exam_duration_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 360.0,
+                "minimum": 30.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exam Duration Minutes"
+          },
+          "w_exam_room_stability": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "W Exam Room Stability"
+          },
+          "min_rest_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 7.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Rest Days"
+          },
+          "min_rest_days_hard": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Rest Days Hard"
+          },
+          "seating_ratio": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 2.0,
+                "minimum": 0.25
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seating Ratio"
+          },
+          "use_ethiopian_clock": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Ethiopian Clock"
           }
         },
         "type": "object",

@@ -181,7 +181,6 @@ export interface TermSettings {
   min_rest_days?: number;
   min_rest_days_hard?: boolean;
   seating_ratio?: number;
-  allow_shared_room?: boolean;
   use_ethiopian_clock?: boolean;
 }
 

@@ -189,7 +189,6 @@ DEFAULT_TERM_SETTINGS: dict[str, Any] = {
     "min_rest_days": 0,
     "min_rest_days_hard": False,
     "seating_ratio": 1.0,
-    "allow_shared_room": False,
     "use_ethiopian_clock": True,
 }
 
@@ -239,7 +238,6 @@ class TermSettingsPayload(BaseModel):
     min_rest_days: int = Field(default=0, ge=0, le=7)
     min_rest_days_hard: bool = False
     seating_ratio: float = Field(default=1.0, ge=0.25, le=2.0)
-    allow_shared_room: bool = False
     use_ethiopian_clock: bool = True
 
 
@@ -260,7 +258,6 @@ class TermSettingsUpdateRequest(BaseModel):
     min_rest_days: int | None = Field(default=None, ge=0, le=7)
     min_rest_days_hard: bool | None = None
     seating_ratio: float | None = Field(default=None, ge=0.25, le=2.0)
-    allow_shared_room: bool | None = None
     use_ethiopian_clock: bool | None = None
 
 
@@ -912,7 +909,7 @@ def _run_exam_solve_job(
                 job.finished_at = _utcnow()
                 db.commit()
                 return
-            if result.status not in {"OPTIMAL", "FEASIBLE"} or not result.placements:
+            if result.status not in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"} or not result.placements:
                 job.status = "failed"
                 job.diagnostics = list(result.diagnostics)
                 job.error_message = result.diagnostics[0] if result.diagnostics else f"Solver returned {result.status}."
