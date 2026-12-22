@@ -26,6 +26,8 @@ interface ExamSlotDraft {
   code: string;
   label: string;
   sort_order: number;
+  start_time: string;
+  duration_minutes: string;
 }
 
 interface InvigilatorDraft {
@@ -41,6 +43,7 @@ interface ExamItemDraft {
   common_group: string;
   invigilators: string[];
   min_capacity: number;
+  allowed_slots: string[];
 }
 
 interface ExamSetupDraft {
@@ -53,8 +56,8 @@ interface ExamSetupDraft {
 const DEFAULT_DRAFT: ExamSetupDraft = {
   exam_days: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"],
   slots: [
-    { code: "AM", label: "Morning (2:30-5:30 EC)", sort_order: 1 },
-    { code: "PM", label: "Afternoon (8:00-11:00 EC)", sort_order: 2 },
+    { code: "AM", label: "Morning (2:30-5:30 EC)", sort_order: 1, start_time: "2:30", duration_minutes: "180" },
+    { code: "PM", label: "Afternoon (8:00-11:00 EC)", sort_order: 2, start_time: "8:00", duration_minutes: "180" },
   ],
   invigilators: [
     { name: "Invigilator 1", available_days: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"] },
@@ -69,6 +72,7 @@ const DEFAULT_DRAFT: ExamSetupDraft = {
       common_group: "",
       invigilators: ["Invigilator 1"],
       min_capacity: 30,
+      allowed_slots: [],
     },
   ],
 };
@@ -78,7 +82,13 @@ function setupResponseToDraft(res: ExamSetupResponse): ExamSetupDraft {
     exam_days: res.exam_days.length > 0 ? [...res.exam_days] : [...DEFAULT_DRAFT.exam_days],
     slots:
       res.slots.length > 0
-        ? res.slots.map((s) => ({ code: s.code, label: s.label, sort_order: s.sort_order }))
+        ? res.slots.map((s) => ({
+            code: s.code,
+            label: s.label,
+            sort_order: s.sort_order,
+            start_time: s.start_time ?? "",
+            duration_minutes: s.duration_minutes != null ? String(s.duration_minutes) : "",
+          }))
         : [...DEFAULT_DRAFT.slots],
     invigilators: res.invigilators.map((i) => ({
       name: i.name,
@@ -92,6 +102,7 @@ function setupResponseToDraft(res: ExamSetupResponse): ExamSetupDraft {
       common_group: ex.common_group || "",
       invigilators: [...ex.invigilators],
       min_capacity: ex.min_capacity,
+      allowed_slots: [...(ex.allowed_slots ?? [])],
     })),
   };
 }
@@ -103,6 +114,8 @@ function draftToPayload(draft: ExamSetupDraft) {
       code: s.code.trim(),
       label: s.label.trim(),
       sort_order: Number.isFinite(Number(s.sort_order)) ? Number(s.sort_order) : idx,
+      start_time: s.start_time.trim() || null,
+      duration_minutes: s.duration_minutes.trim() ? Number(s.duration_minutes.trim()) : null,
     })),
     invigilators: draft.invigilators
       .filter((inv) => inv.name.trim())
@@ -120,7 +133,8 @@ function draftToPayload(draft: ExamSetupDraft) {
         .filter(Boolean),
       common_group: ex.common_group.trim(),
       invigilators: ex.invigilators,
-      min_capacity: Number(ex.min_capacity) || 1,
+      min_capacity: Number.isFinite(Number(ex.min_capacity)) ? Number(ex.min_capacity) : 0,
+      allowed_slots: ex.allowed_slots.filter((c) => draft.slots.some((s) => s.code.trim() === c)),
     })),
   };
 }
@@ -146,8 +160,8 @@ function validateDraft(draft: ExamSetupDraft): string[] {
       .map((s) => s.trim())
       .filter(Boolean);
     if (secs.length === 0) issues.push(`Exam #${i + 1} needs at least one section code.`);
-    if (!Number.isFinite(ex.min_capacity) || ex.min_capacity < 1) {
-      issues.push(`Exam #${i + 1} minimum capacity must be at least 1.`);
+    if (!Number.isFinite(ex.min_capacity) || ex.min_capacity < 0) {
+      issues.push(`Exam #${i + 1} minimum capacity must be 0 (auto from enrollment) or higher.`);
     }
   });
   return issues;
@@ -608,6 +622,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                           code: `S${d.slots.length + 1}`,
                           label: "",
                           sort_order: d.slots.length + 1,
+                          start_time: "",
+                          duration_minutes: "",
                         },
                       ],
                     }))
@@ -621,10 +637,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th style={{ width: 120 }}>Code</th>
+                      <th style={{ width: 100 }}>Code</th>
                       <th>Time Label</th>
-                      <th style={{ width: 90 }}>Order</th>
-                      <th style={{ width: 54 }}>
+                      <th style={{ width: 110 }}>Start (EC)</th>
+                      <th style={{ width: 100 }}>Duration</th>
+                      <th style={{ width: 80 }}>Order</th>
+                      <th style={{ width: 50 }}>
                         <span className="sr-only">Remove slot</span>
                       </th>
                     </tr>
@@ -659,6 +677,45 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                               setDraft((d) => ({
                                 ...d,
                                 slots: d.slots.map((s, i) => (i === idx ? { ...s, label: val } : s)),
+                              }));
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            aria-label={`Slot ${idx + 1} start time`}
+                            className="input mono"
+                            style={{ width: "100%" }}
+                            placeholder="2:30"
+                            value={slot.start_time}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDraft((d) => ({
+                                ...d,
+                                slots: d.slots.map((s, i) =>
+                                  i === idx ? { ...s, start_time: val } : s
+                                ),
+                              }));
+                            }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            aria-label={`Slot ${idx + 1} duration minutes`}
+                            type="number"
+                            min={15}
+                            max={480}
+                            className="input mono"
+                            style={{ width: "100%" }}
+                            placeholder="180"
+                            value={slot.duration_minutes}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDraft((d) => ({
+                                ...d,
+                                slots: d.slots.map((s, i) =>
+                                  i === idx ? { ...s, duration_minutes: val } : s
+                                ),
                               }));
                             }}
                           />
@@ -826,7 +883,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                           section_codes_text: "",
                           common_group: "",
                           invigilators: invigilatorNames.slice(0, 1),
-                          min_capacity: 30,
+                          min_capacity: 0,
+                          allowed_slots: [],
                         },
                       ],
                     }))
@@ -928,11 +986,11 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                         />
                       </div>
                       <div className="field">
-                        <label htmlFor={`ex-cap-${idx}`}>Minimum Capacity</label>
+                        <label htmlFor={`ex-cap-${idx}`}>Minimum Capacity (0 = auto)</label>
                         <input
                           id={`ex-cap-${idx}`}
                           type="number"
-                          min={1}
+                          min={0}
                           className="input mono"
                           value={ex.min_capacity}
                           onChange={(e) => {
@@ -965,6 +1023,41 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                         />
                       </div>
                     </div>
+
+                    {draft.slots.length > 0 && (
+                      <div className="row" style={{ marginTop: 10, gap: 8 }}>
+                        <span style={{ fontSize: "0.8125rem", fontWeight: 500, color: "var(--text-secondary)" }}>
+                          Allowed shifts (blank = any):
+                        </span>
+                        {draft.slots
+                          .map((s) => s.code.trim())
+                          .filter(Boolean)
+                          .map((code) => {
+                            const checked = ex.allowed_slots.includes(code);
+                            return (
+                              <label key={code} className="check-pill">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    setDraft((d) => ({
+                                      ...d,
+                                      exams: d.exams.map((x, i) => {
+                                        if (i !== idx) return x;
+                                        const next = checked
+                                          ? x.allowed_slots.filter((c) => c !== code)
+                                          : [...x.allowed_slots, code];
+                                        return { ...x, allowed_slots: next };
+                                      }),
+                                    }));
+                                  }}
+                                />
+                                <span className="mono">{code}</span>
+                              </label>
+                            );
+                          })}
+                      </div>
+                    )}
 
                     {invigilatorNames.length > 0 && (
                       <div className="row" style={{ marginTop: 12, gap: 8 }}>
