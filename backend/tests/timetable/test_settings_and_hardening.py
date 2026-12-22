@@ -416,7 +416,8 @@ def test_patched_settings_reach_solver_and_version_snapshot(env, monkeypatch) ->
     assert api_settings["solver_time_limit_seconds"] == 10
     assert api_settings["random_seed"] == 77
 
-    # 5. Re-importing a workbook later overwrites settings with workbook values + parser defaults
+    # 5. Re-importing a workbook later overwrites ONLY keys explicitly present;
+    # omitted keys keep their current PATCHed values.
     wb2 = _workbook_with_settings({"w_home_room": 160}, drop_keys={"w_extra_room"})
     prev2 = client.post(
         f"/timetable/terms/{tid}/import/preview",
@@ -429,4 +430,79 @@ def test_patched_settings_reach_solver_and_version_snapshot(env, monkeypatch) ->
 
     s3 = client.get(f"/timetable/terms/{tid}/settings", headers=hdr).json()["settings"]
     assert s3["w_home_room"] == 160
-    assert s3["w_extra_room"] == 80
+    assert s3["w_extra_room"] == 140
+
+
+def test_reimport_preserves_omitted_settings_and_preview_lists_changes(env) -> None:
+    _db, client, tokens = env
+    hdr = tokens[ROLE_TIMETABLE_OFFICER]
+    tid = client.post("/timetable/terms", headers=hdr, json={"name": "Selective Reimport"}).json()["id"]
+
+    # 1. First import omits optional keys -> fills global defaults
+    wb_first = _workbook_with_settings(
+        {},
+        drop_keys={"w_home_room", "w_extra_room", "band_mode", "one_lab_per_half_day"},
+    )
+    prev_first = client.post(
+        f"/timetable/terms/{tid}/import/preview",
+        headers=hdr,
+        files={"file": ("first.xlsx", wb_first, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    ).json()
+    assert prev_first["ok"] is True, prev_first["errors"]
+    conf_first = client.post(f"/timetable/terms/{tid}/import/{prev_first['batch_id']}/confirm", headers=hdr)
+    assert conf_first.status_code == 200, conf_first.text
+
+    s_first = client.get(f"/timetable/terms/{tid}/settings", headers=hdr).json()["settings"]
+    assert s_first["w_home_room"] == 120
+    assert s_first["w_extra_room"] == 80
+    assert s_first["band_mode"] is False
+    assert s_first["one_lab_per_half_day"] is True
+
+    # 2. Officer tunes settings via PATCH
+    r_patch = client.request(
+        "PATCH",
+        f"/timetable/terms/{tid}/settings",
+        headers=hdr,
+        json={"w_home_room": 250, "w_extra_room": 150, "band_mode": True, "random_seed": 99},
+    )
+    assert r_patch.status_code == 200, r_patch.text
+
+    # 3. Preview re-import: w_home_room changed (250 -> 180), w_gap unchanged (10),
+    # random_seed blank (ignored), w_extra_room & band_mode omitted (preserved)
+    wb_re = _workbook_with_settings(
+        {"w_home_room": 180, "w_gap": 10, "random_seed": ""},
+        drop_keys={"w_extra_room", "band_mode"},
+    )
+    prev_re = client.post(
+        f"/timetable/terms/{tid}/import/preview",
+        headers=hdr,
+        files={"file": ("reimport.xlsx", wb_re, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    ).json()
+    assert prev_re["ok"] is True, prev_re["errors"]
+    assert prev_re["settings_changes"] == [
+        {
+            "key": "w_home_room",
+            "label": "Keep classes in home room",
+            "current_value": 250,
+            "new_value": 180,
+        }
+    ]
+
+    # 4. Confirm re-import: only listed key overwrites; omitted keys & blank random_seed keep PATCHed values
+    conf_re = client.post(f"/timetable/terms/{tid}/import/{prev_re['batch_id']}/confirm", headers=hdr)
+    assert conf_re.status_code == 200, conf_re.text
+
+    s_after = client.get(f"/timetable/terms/{tid}/settings", headers=hdr).json()["settings"]
+    assert s_after["w_home_room"] == 180
+    assert s_after["w_extra_room"] == 150
+    assert s_after["band_mode"] is True
+    assert s_after["random_seed"] == 99
+
+    # 5. Re-previewing the same workbook reports no setting changes
+    prev_again = client.post(
+        f"/timetable/terms/{tid}/import/preview",
+        headers=hdr,
+        files={"file": ("reimport.xlsx", wb_re, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    ).json()
+    assert prev_again["ok"] is True
+    assert prev_again["settings_changes"] == []

@@ -67,7 +67,7 @@ from .export import (
     teacher_cell_lines,
 )
 from .importer import read_workbook
-from .importers import upsert_import_data_into_term
+from .importers import compute_workbook_settings_changes, upsert_import_data_into_term
 from .layout import block_label, build_day_grid, room_display, section_display
 from .models import (
     TTExam,
@@ -580,6 +580,11 @@ async def preview_term_workbook(
     parsed = read_workbook(BytesIO(raw))
     errors = [issue.as_dict() for issue in parsed.errors]
     warnings = [issue.as_dict() for issue in parsed.warnings]
+    settings_changes = (
+        compute_workbook_settings_changes(term, parsed.data, parsed.provided_settings_keys)
+        if parsed.ok and parsed.data is not None
+        else []
+    )
     counts = {
         "errors": len(errors),
         "warnings": len(warnings),
@@ -611,6 +616,7 @@ async def preview_term_workbook(
         "counts": counts,
         "errors": errors,
         "warnings": warnings,
+        "settings_changes": settings_changes,
     }
 
 
@@ -650,7 +656,12 @@ def confirm_term_workbook(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workbook is invalid.")
 
     applied = upsert_import_data_into_term(
-        db, term, parsed.data, import_batch_id=batch.id, allow_delete=allow_delete
+        db,
+        term,
+        parsed.data,
+        import_batch_id=batch.id,
+        allow_delete=allow_delete,
+        provided_settings_keys=parsed.provided_settings_keys,
     )
     merged_counts = {**_public_batch_counts(batch.counts), **applied}
     batch.status = "committed"

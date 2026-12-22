@@ -43,6 +43,15 @@ function formatWorkingDays(days: number[]): string {
   return sorted.map((d) => DAY_LABELS.find((x) => x.num === d)?.name ?? String(d)).join(", ");
 }
 
+function formatSettingValue(key: string, value: unknown): string {
+  if (value === null || value === undefined || value === "") return "Auto";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (key === "working_days" && Array.isArray(value)) {
+    return formatWorkingDays(value.map((d) => Number(d)).filter((d) => !Number.isNaN(d)));
+  }
+  return String(value);
+}
+
 export function TermsImportsPage() {
   useDocumentTitle("Terms & Imports");
 
@@ -153,6 +162,9 @@ export function TermsImportsPage() {
       queryClient.invalidateQueries({
         queryKey: ["timetable", "terms", res.term_id, "import-batches"],
       });
+      queryClient.invalidateQueries({
+        queryKey: ["timetable", "settings", res.term_id],
+      });
     },
     onError: (err: unknown) => {
       setImportError(err instanceof ApiError ? err.message : "Failed to confirm import.");
@@ -169,6 +181,9 @@ export function TermsImportsPage() {
       setImportSuccess(`Preview batch #${res.batch_id} cancelled.`);
       queryClient.invalidateQueries({
         queryKey: ["timetable", "terms", res.term_id, "import-batches"],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["timetable", "settings", res.term_id],
       });
     },
     onError: () => {
@@ -374,6 +389,52 @@ export function TermsImportsPage() {
                     <div className="stat-value">{preview.counts.warnings}</div>
                   </div>
                 </div>
+
+                {preview.settings_changes && preview.settings_changes.length > 0 && (
+                  <div style={{ marginBottom: 16 }} data-testid="import-settings-changes">
+                    <h4 style={{ margin: "0 0 4px", fontSize: "0.875rem", fontWeight: 600 }}>
+                      Settings this import will change ({preview.settings_changes.length})
+                    </h4>
+                    <p
+                      className="card-desc"
+                      style={{ margin: "0 0 8px", fontSize: "0.8125rem" }}
+                    >
+                      Keys omitted from the workbook keep their current Solver Settings values.
+                    </p>
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Setting</th>
+                            <th>Current</th>
+                            <th>New</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.settings_changes.map((chg) => (
+                            <tr key={`set-${chg.key}`}>
+                              <td>
+                                <div style={{ fontWeight: 500 }}>{chg.label}</div>
+                                <div
+                                  className="mono"
+                                  style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}
+                                >
+                                  {chg.key}
+                                </div>
+                              </td>
+                              <td className="mono">
+                                {formatSettingValue(chg.key, chg.current_value)}
+                              </td>
+                              <td className="mono" style={{ fontWeight: 600 }}>
+                                {formatSettingValue(chg.key, chg.new_value)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
 
                 {!preview.ok && (
                   <div className="alert alert-error" role="alert">
