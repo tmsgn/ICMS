@@ -7,6 +7,7 @@ database-persisted job status (queued -> running -> done | failed | cancelled).
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -66,6 +67,7 @@ from .exam_importer import (
     analyze_bdu_flat_exam_sheet,
     derive_exams_from_offerings,
     exam_template_bytes,
+    looks_like_bdu_flat_exam_sheet,
     read_exam_workbook,
     upsert_exam_workbook_into_term,
 )
@@ -194,6 +196,14 @@ DEFAULT_TERM_SETTINGS: dict[str, Any] = {
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _iso_utc(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc).isoformat()
+    return dt.astimezone(timezone.utc).isoformat()
 
 
 # ------------------------------------------------------------------ schemas
@@ -597,8 +607,8 @@ def list_term_import_batches(
                 "uploaded_by": batch.uploaded_by,
                 "status": batch.status,
                 "counts": _public_batch_counts(batch.counts),
-                "created_at": batch.created_at.isoformat() if batch.created_at else None,
-                "committed_at": batch.committed_at.isoformat() if batch.committed_at else None,
+                "created_at": _iso_utc(batch.created_at),
+                "committed_at": _iso_utc(batch.committed_at),
             }
         )
     return out
@@ -655,6 +665,7 @@ async def preview_term_workbook(
     db.add(batch)
     db.commit()
     db.refresh(batch)
+    looks_like_exam = (not parsed.ok) and looks_like_bdu_flat_exam_sheet(raw)
     return {
         "batch_id": batch.id,
         "term_id": term_id,
@@ -664,6 +675,7 @@ async def preview_term_workbook(
         "errors": errors,
         "warnings": warnings,
         "settings_changes": settings_changes,
+        "looks_like_exam_sheet": looks_like_exam,
     }
 
 
@@ -1100,8 +1112,8 @@ def get_job_status(
         "version_id": job.version_id,
         "diagnostics": job.diagnostics,
         "error_message": job.error_message,
-        "started_at": job.started_at.isoformat() if job.started_at else None,
-        "finished_at": job.finished_at.isoformat() if job.finished_at else None,
+        "started_at": _iso_utc(job.started_at),
+        "finished_at": _iso_utc(job.finished_at),
         "completeness": completeness,
     }
 
@@ -1163,7 +1175,7 @@ def list_versions(
             "solver_status": v.solver_status,
             "objective_value": v.objective_value,
             "manually_edited": v.manually_edited,
-            "published_at": v.published_at.isoformat() if v.published_at else None,
+            "published_at": _iso_utc(v.published_at),
             "violations_count": violation_counts.get(v.id, 0),
             "metrics": _summary_metrics(v.metrics_json),
         }
@@ -2363,8 +2375,8 @@ def list_term_exam_import_batches(
                 "uploaded_by": batch.uploaded_by,
                 "status": batch.status,
                 "counts": _public_batch_counts(batch.counts),
-                "created_at": batch.created_at.isoformat() if batch.created_at else None,
-                "committed_at": batch.committed_at.isoformat() if batch.committed_at else None,
+                "created_at": _iso_utc(batch.created_at),
+                "committed_at": _iso_utc(batch.committed_at),
             }
         )
     return out
@@ -2692,12 +2704,15 @@ async def validate_bdu_exam_sheet(
     )
     term_rooms = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term_id)))
     cfg = term.default_settings or {}
+    year_match = re.search(r"\b(19\d{2}|20\d{2})\b", term.academic_year or "")
+    expected_year = int(year_match.group(1)) if year_match else None
     result = analyze_bdu_flat_exam_sheet(
         raw,
         term_sections=term_sections,
         term_rooms=term_rooms,
         default_duration=int(cfg.get("exam_duration_minutes", 180)),
         use_ethiopian_clock=bool(cfg.get("use_ethiopian_clock", True)),
+        expected_year=expected_year,
     )
 
     draft_version_id: int | None = None
@@ -2733,16 +2748,23 @@ async def validate_bdu_exam_sheet(
         "filename": filename,
         "ok": result["ok"],
         "rows_parsed": result["rows_parsed"],
+        "schedule_year": result["schedule_year"],
+        "exam_duration_minutes": result["exam_duration_minutes"],
         "counts": {
             "rows_parsed": result["rows_parsed"],
             "violations": len(result["violations"]),
             "errors": sum(1 for i in result["issues"] if i["severity"] == "error"),
             "warnings": sum(1 for i in result["issues"] if i["severity"] == "warning"),
+            "unchecked_rows": len(result["unchecked_rows"]),
             "suggested_sections": len(result["suggested_sections"]),
             "suggested_rooms": len(result["suggested_rooms"]),
         },
         "violations": result["violations"],
         "issues": result["issues"],
+        "unchecked_rows": result["unchecked_rows"],
+        "excel_datetime_rows": result["excel_datetime_rows"],
+        "room_capacity_checked": result["room_capacity_checked"],
+        "room_capacity_note": result["room_capacity_note"],
         "suggested_sections": result["suggested_sections"],
         "suggested_rooms": result["suggested_rooms"],
         "draft_version_id": draft_version_id,

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -32,6 +32,7 @@ import {
 } from "../api/client";
 import { ExportExamModal } from "../components/ExportExamModal";
 import { EmptyState, FileDropzone, useDocumentTitle } from "../components/ui";
+import { formatLocalDateTime } from "../utils/datetime";
 import { triggerBlobDownload } from "../utils/download";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
 
@@ -197,7 +198,18 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   const [setupWarnings, setSetupWarnings] = useState<string[]>([]);
 
   // Stage E3: Exam Workbook Import, Derive from Class Offerings, Validate BDU Sheet
-  const [importTab, setImportTab] = useState<"workbook" | "offerings" | "validate">("workbook");
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const initialTab: "workbook" | "offerings" | "validate" =
+    requestedTab === "validate" || requestedTab === "offerings" || requestedTab === "workbook"
+      ? requestedTab
+      : "workbook";
+  const [importTab, setImportTab] = useState<"workbook" | "offerings" | "validate">(initialTab);
+  useEffect(() => {
+    if (requestedTab === "validate" || requestedTab === "offerings" || requestedTab === "workbook") {
+      setImportTab(requestedTab);
+    }
+  }, [requestedTab]);
   const [examFile, setExamFile] = useState<File | null>(null);
   const [examPreview, setExamPreview] = useState<ExamWorkbookPreviewResponse | null>(null);
   const [offeringsPreview, setOfferingsPreview] = useState<ExamFromOfferingsPreviewResponse | null>(null);
@@ -909,6 +921,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                           <th>File</th>
                           <th>Status</th>
                           <th>Exams</th>
+                          <th>Recorded</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -930,6 +943,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                               </span>
                             </td>
                             <td className="mono">{b.counts.exams ?? 0}</td>
+                            <td
+                              className="mono"
+                              style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}
+                            >
+                              {formatLocalDateTime(b.committed_at ?? b.created_at)}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -1132,6 +1151,25 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                     </div>
                   </div>
 
+                  <div
+                    className="alert alert-info"
+                    style={{ marginTop: 14, marginBottom: 0 }}
+                    data-testid="bdu-duration-note"
+                  >
+                    <Info size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <div className="alert-body">
+                      Overlap detection assumes an exam duration of{" "}
+                      <strong>{bduResult.exam_duration_minutes ?? 180} minutes</strong>.{" "}
+                      <Link
+                        to="/staff/timetable/settings"
+                        style={{ fontWeight: 600, textDecoration: "underline" }}
+                      >
+                        Change exam duration in Solver Settings
+                      </Link>
+                      .
+                    </div>
+                  </div>
+
                   {bduResult.violations.length > 0 && (
                     <div style={{ marginTop: 14 }}>
                       <h4 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
@@ -1162,36 +1200,39 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                     </div>
                   )}
 
-                  {bduResult.issues.length > 0 && (
-                    <div style={{ marginTop: 14 }}>
-                      <h4 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
-                        Date, Clock &amp; Format Checks ({bduResult.issues.length})
+                  {(bduResult.unchecked_rows?.length ?? 0) > 0 && (
+                    <div style={{ marginTop: 14 }} data-testid="bdu-unchecked-rows">
+                      <h4
+                        style={{
+                          margin: "0 0 8px",
+                          fontSize: "0.875rem",
+                          fontWeight: 600,
+                          color: "var(--danger)",
+                        }}
+                      >
+                        Not checked for clashes ({bduResult.unchecked_rows!.length} row
+                        {bduResult.unchecked_rows!.length === 1 ? "" : "s"} with invalid dates or
+                        missing fields)
                       </h4>
-                      <div className="table-wrap" style={{ maxHeight: 260, overflowY: "auto" }}>
+                      <div className="table-wrap">
                         <table className="data-table">
                           <thead>
                             <tr>
-                              <th style={{ width: 80 }}>Row</th>
-                              <th style={{ width: 100 }}>Severity</th>
-                              <th style={{ width: 110 }}>Column</th>
-                              <th>Message</th>
+                              <th style={{ width: 70 }}>Row</th>
+                              <th style={{ width: 150 }}>Section</th>
+                              <th style={{ width: 120 }}>Course</th>
+                              <th style={{ width: 110 }}>Date</th>
+                              <th>Reason</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {bduResult.issues.map((iss, idx) => (
-                              <tr key={idx}>
-                                <td className="mono">{iss.row || "—"}</td>
-                                <td>
-                                  <span
-                                    className={`badge ${
-                                      iss.severity === "error" ? "badge-danger" : "badge-warning"
-                                    }`}
-                                  >
-                                    {iss.severity}
-                                  </span>
-                                </td>
-                                <td className="mono">{iss.column || "—"}</td>
-                                <td>{iss.message}</td>
+                            {bduResult.unchecked_rows!.map((u) => (
+                              <tr key={`unchk-${u.row}`}>
+                                <td className="mono">{u.row}</td>
+                                <td>{u.section}</td>
+                                <td className="mono">{u.course_code}</td>
+                                <td className="mono">{u.raw_date || "—"}</td>
+                                <td>{u.reason}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -1200,23 +1241,106 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                     </div>
                   )}
 
+                  {bduResult.issues.length > 0 && (() => {
+                    const errorIssues = bduResult.issues.filter((i) => i.severity === "error");
+                    const warnIssues = bduResult.issues.filter((i) => i.severity !== "error");
+                    const orderedIssues = [...errorIssues, ...warnIssues];
+                    return (
+                      <div style={{ marginTop: 14 }} data-testid="bdu-format-issues">
+                        <h4 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
+                          Date, Clock &amp; Format Checks ({errorIssues.length} error
+                          {errorIssues.length === 1 ? "" : "s"}, {warnIssues.length} warning
+                          {warnIssues.length === 1 ? "" : "s"})
+                        </h4>
+                        <div className="table-wrap" style={{ maxHeight: 300, overflowY: "auto" }}>
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th style={{ width: 88 }}>Row(s)</th>
+                                <th style={{ width: 96 }}>Severity</th>
+                                <th style={{ width: 100 }}>Column</th>
+                                <th>Message</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {orderedIssues.map((iss, idx) => (
+                                <tr key={idx}>
+                                  <td className="mono">
+                                    {iss.rows && iss.rows.length > 1
+                                      ? `${iss.rows.length} rows`
+                                      : iss.row || "—"}
+                                  </td>
+                                  <td>
+                                    <span
+                                      className={`badge ${
+                                        iss.severity === "error" ? "badge-danger" : "badge-warning"
+                                      }`}
+                                    >
+                                      {iss.severity}
+                                    </span>
+                                  </td>
+                                  <td className="mono">{iss.column || "—"}</td>
+                                  <td>
+                                    <div>{iss.message}</div>
+                                    {iss.rows && iss.rows.length > 0 && (
+                                      <details style={{ marginTop: 4 }}>
+                                        <summary
+                                          style={{
+                                            cursor: "pointer",
+                                            fontSize: "0.8rem",
+                                            color: "var(--brand)",
+                                          }}
+                                        >
+                                          Show affected rows ({iss.rows.length})
+                                        </summary>
+                                        <div
+                                          className="mono"
+                                          style={{
+                                            marginTop: 4,
+                                            fontSize: "0.75rem",
+                                            color: "var(--text-secondary)",
+                                            wordBreak: "break-word",
+                                          }}
+                                        >
+                                          {iss.rows.join(", ")}
+                                        </div>
+                                      </details>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {(bduResult.suggested_sections.length > 0 ||
-                    bduResult.suggested_rooms.length > 0) && (
-                    <div className="alert alert-info" style={{ marginTop: 14 }}>
+                    bduResult.suggested_rooms.length > 0 ||
+                    bduResult.room_capacity_checked === false) && (
+                    <div
+                      className="alert alert-warning"
+                      style={{ marginTop: 14 }}
+                      data-testid="bdu-unmatched-notice"
+                    >
                       <Info size={16} strokeWidth={1.5} aria-hidden="true" />
                       <div className="alert-body">
-                        <strong>Unmatched sections or rooms (not added to database):</strong>
+                        <strong>
+                          {bduResult.room_capacity_note ||
+                            "Room capacity was not checked because unmatched sections or rooms exist."}
+                        </strong>
                         {bduResult.suggested_sections.length > 0 && (
-                          <div style={{ marginTop: 4 }}>
-                            Sections ({bduResult.suggested_sections.length}):{" "}
-                            <span className="mono">
-                              {bduResult.suggested_sections.map((s) => s.code).join(", ")}
-                            </span>
+                          <div style={{ marginTop: 6 }}>
+                            Unmatched sections ({bduResult.suggested_sections.length}):{" "}
+                            {bduResult.suggested_sections
+                              .map((s) => s.label || s.code)
+                              .join(", ")}
                           </div>
                         )}
                         {bduResult.suggested_rooms.length > 0 && (
                           <div style={{ marginTop: 4 }}>
-                            Rooms ({bduResult.suggested_rooms.length}):{" "}
+                            Unmatched rooms ({bduResult.suggested_rooms.length}):{" "}
                             <span className="mono">
                               {bduResult.suggested_rooms.map((r) => r.code).join(", ")}
                             </span>

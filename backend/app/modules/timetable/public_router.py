@@ -10,6 +10,7 @@ Rules:
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -37,6 +38,14 @@ from .repository import (
 )
 
 public_router = APIRouter(prefix="/public/timetable", tags=["public-timetable"])
+
+
+def _iso_utc(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc).isoformat()
+    return dt.astimezone(timezone.utc).isoformat()
 
 
 def _latest_published_version(
@@ -190,7 +199,7 @@ def get_public_section_timetable(
         },
         "days": days,
         "rows": rows,
-        "published_at": version.published_at.isoformat() if version.published_at else None,
+        "published_at": _iso_utc(version.published_at),
     }
 
 
@@ -350,5 +359,5 @@ def get_public_section_exams(
             "year": sec_row.year,
         },
         "exams": exam_rows,
-        "published_at": version.published_at.isoformat() if version.published_at else None,
+        "published_at": _iso_utc(version.published_at),
     }

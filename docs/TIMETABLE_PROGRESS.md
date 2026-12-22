@@ -331,5 +331,18 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Visual check: Light & Dark PNGs of `/exams` (desktop & 390px phone) and `ExportExamModal` inspected — fixed a minor `"Sem. Semester I"` label duplication spotted during visual review; zero overflow and strong contrast in both themes.
   - **Not verified:** 6 PostgreSQL-only tests and PG16 migration verification for `0005`/`0006` (Docker Desktop not running), Docker Compose, live Render/Vercel deploy, physical mobile devices.
 
+### Exam Validator Polish (`fix/exam-validator-polish`, branched from `d2d06b5`)
+- **Date validation & unchecked rows (`exam_importer.py`, `router.py`, `ExamSchedulePage.tsx`)**: Years other than the schedule's Ethiopian year (including Excel datetimes like `2109` or wrong-year `2020`, plus text typos like `11/3/209`) are now `error` severity and excluded from clash checks under a dedicated **Not checked for clashes** table. Off-month dates (e.g. Megabit vs Hidar) are clear `warning` entries.
+- **Collapsed Excel datetime warnings & ordering**: Repeated Excel-datetime warnings collapse into one summary entry with count and expandable `<details>` row numbers; checks render errors first, unusual values second, collapsed format summary last.
+- **Plain-language messages**: BDU violation messages strip all internal codes (`t_230 -> 2:30`, `ndd-5 -> NDD-5`, `it-y2-a -> IT 2nd year A`, `R61-CS-Y4-A-CoSc4051 -> row 61, CS 4th year A, CoSc4051`) without changing pure engine validator output.
+- **Unmatched room/section capacity note & duration link**: Displays **Room capacity was not checked** whenever unmatched sections/rooms exist, and shows the exam duration assumed for overlap detection above the clash list with a direct link to `/staff/timetable/settings`.
+- **Flat-sheet detection hint (`TermsImportsPage.tsx`, `router.py`)**: Uploading a BDU flat exam sheet on Terms & Imports surfaces a link to `/staff/timetable/exams?tab=validate`; `ExamSchedulePage` honors `?tab=...`.
+- **Local-timezone UTC timestamps (`router.py`, `public_router.py`, `repository.py`, `web/src/utils/datetime.ts`)**: Serialized timestamps explicitly carry UTC offset (`+00:00`) even on SQLite, and all UI timestamp displays (`TermsImportsPage`, `ExamSchedulePage` batch history, `VersionViewerPage`, `PublicTimetablePage`, `PublicExamPage`) parse naive ISO strings as UTC and format in the user's local timezone.
+- **Verification**:
+  - Backend `pytest`: **305 passed, 6 skipped (PostgreSQL-only), 0 failed** (`416.18s`).
+  - Web Vitest (`npm test`): **38 passed (8 files), 0 failed**; `npm run build`: **passed**.
+  - Playwright E2E smoke: **2/2 scenarios passed**; `axe-core` audit: **16/16 states, 0 violations**.
+  - Visual check: Light & Dark PNGs of the polished BDU validation report inspected — clean hierarchy, human labels, collapsed datetime summary, zero overflow.
+
 ## Exact Next Step
-All four Exam Module stages (E1–E4) are complete and merged into `main`. Confirm the 6 `TODO(rule)` items in `docs/rules/timetable.md` with the BDU exam office, and run `alembic upgrade head -> downgrade -> upgrade head` + the 6 PostgreSQL-only tests against PostgreSQL 16 when Docker Desktop is running.
+Part B verification on `main`: PostgreSQL 16 migration (`0004 <-> head`) + 6 PG-only tests + exam solver stress test + `"OPTIMAL"` status analysis.
