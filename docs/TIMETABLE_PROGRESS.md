@@ -269,5 +269,31 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Visual check: Light & Dark PNGs of exam viewer inspected after slot-column fix — clean alignment, zero overflow.
   - **Not verified:** 6 PostgreSQL-only tests and PG16 migration up/down/up (Docker Desktop not running), Docker Compose, Render/Vercel deploy.
 
+### Exam Module Stage E2 — Ethiopian Calendar & Rules (`feat/exam-calendar-and-rules`, branched from `0d332a4`)
+- **Pure Ethiopian Calendar & Clock Module (`backend/app/modules/timetable/engine/ethiopian.py`)**:
+  - Zero framework imports (AST-purity verified). Supports 13 months (English & Amharic month tables), Pagume 5/6 leap-year rule (`year % 4 == 3`), exact JDN conversion to/from Gregorian, weekday lookup, calendar day distance, formatting (`"7 Hidar 2019"` / `"7/3/2019"`), strict typo rejection (`11/3/209`, `2109-11-03`, `11/3/2109`, `15/13/2019`, non-leap `6/13/2016`), and Ethiopian clock `H:MM` <-> minutes since midnight (`2:30 -> 510`, `4:00 -> 600`, `8:00 -> 840`).
+- **Migration `0006_tt_exam_calendar_and_rules`**:
+  - Additive nullable `start_minute` and `duration_minutes` on `tt_exam_slots`, and nullable `allowed_slot_codes` (JSON/JSONB) on `tt_exams`. Verified `upgrade head -> downgrade 0005_tt_exam_snapshot -> upgrade head` on SQLite (PostgreSQL 16 unverified — Docker Desktop not running).
+- **Validator (17 kinds) & Two-Stage Hall-Certified CP-SAT Exam Solver (`engine/exam/*`)**:
+  - Added `room_time_overlap`, `invigilator_time_overlap`, `allowed_slot`, and `min_rest_days` (with plain-language labels in `display.py`).
+  - Removed blind `10 * s_idx` slot-index penalty; implemented exact Hall-certified Time -> Room two-stage CP-SAT decomposition with soft per-section room stability (`w_exam_room_stability=30`), calendar-aware rest-day gaps (skipping rest days like Sunday `13/3/2019`), optional hard/soft `min_rest_days`, per-exam `allowed_slot_codes`, and enrollment x `seating_ratio` capacity derivation when `min_capacity=0`.
+- **Synthetic 185-Exam Benchmark (7 Ethiopian days with weekend rest gap, 2 shifts, 20 halls, 30 sections)**:
+
+| Seed | Mode | Status | Violations | Avg Rooms/Sec | 1-Room Sections | Consec. Cal. Days | Solve Time |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 1 | Before (`w_stab=0`, index-days) | `OPTIMAL` | 0 | 5.33 | 0 / 30 | 108 | 958 ms |
+| 1 | After (`w_stab=30`, Eth. dates) | `OPTIMAL` | 0 | **1.00** | **30 / 30** | **100** | 1,978 ms |
+| 42 | Before (`w_stab=0`, index-days) | `OPTIMAL` | 0 | 5.37 | 0 / 30 | 105 | 868 ms |
+| 42 | After (`w_stab=30`, Eth. dates) | `OPTIMAL` | 0 | **1.00** | **30 / 30** | **100** | 1,856 ms |
+
+- **API & Web (`router.py`, `client.ts`, `TimetableSettingsPage.tsx`, `ExamSchedulePage.tsx`)**:
+  - Added 7 exam settings to `GET`/`PATCH /timetable/terms/{term_id}/settings` and the **Exam Scheduling Settings** card in `TimetableSettingsPage.tsx`; added `Start (EC)`, `Duration`, and `Allowed shifts` controls in `ExamSchedulePage.tsx`.
+- **Verification**:
+  - Backend `pytest`: **298 passed, 6 skipped (PostgreSQL-only), 0 failed** (`658.64s`).
+  - Web Vitest (`npm test`): **32 passed (7 files), 0 failed**; `npm run build`: **passed**.
+  - Playwright smoke (`web/e2e/smoke_timetable.py`): **1/1 passed**; `axe-core` (`web/e2e/a11y_audit.py`): **12/12 states, 0 violations**.
+  - Visual check: Light & Dark PNGs of `TimetableSettingsPage` Exam Scheduling Settings card inspected — aligned baselines, strong contrast, zero overflow.
+  - **Not verified:** 6 PostgreSQL-only tests and PG16 migration up/down/up (Docker Desktop not running), Docker Compose, Render/Vercel deploy.
+
 ## Exact Next Step
-Proceed to Stage E2 (`feat/exam-calendar-and-rules`).
+Proceed to Stage E3 (`feat/exam-import`).
