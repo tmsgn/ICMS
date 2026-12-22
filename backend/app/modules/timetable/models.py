@@ -355,6 +355,9 @@ class TTVersion(Base):
     runtime_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     first_solution_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     metrics_json: Mapped[dict[str, Any]] = mapped_column(JSONBVariant, nullable=False, default=dict)
+    exam_snapshot_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONBVariant, nullable=True, default=None
+    )
     manually_edited: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_by: Mapped[int | None] = mapped_column(Integer, nullable=True)

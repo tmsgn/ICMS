@@ -10,6 +10,8 @@ from .models import ExamImportData, ExamItem, ExamPlacement
 
 EXAM_VALIDATOR_KINDS = (
     "unknown_exam",
+    "unknown_section",
+    "unknown_invigilator",
     "occurrence",
     "day",
     "slot",
@@ -79,11 +81,22 @@ def validate_exams(
                 )
         room_usage[(rk, dk, sk)].append(exam.code)
         for sec in exam.section_codes:
-            section_day[(normalize_key(sec), dk)].append(exam.code)
+            sk_sec = normalize_key(sec)
+            if sk_sec not in data.sections:
+                add(
+                    "unknown_section",
+                    f"Exam '{exam.code}' references unknown section '{sec}'.",
+                )
+            section_day[(sk_sec, dk)].append(exam.code)
         for inv_name in exam.invigilators:
             ik = normalize_key(inv_name)
             inv = data.invigilators.get(ik)
-            if inv is not None and inv.available_days:
+            if inv is None:
+                add(
+                    "unknown_invigilator",
+                    f"Exam '{exam.code}' references unknown invigilator '{inv_name}'.",
+                )
+            elif inv.available_days:
                 if dk not in {normalize_key(d) for d in inv.available_days}:
                     add(
                         "invigilator_availability",

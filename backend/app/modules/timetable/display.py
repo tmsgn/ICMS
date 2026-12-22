@@ -38,6 +38,8 @@ RULE_LABELS: dict[str, str] = {
     "lab_mix": "Only one lab allowed per half-day",
     # Exam validator (additional kinds)
     "unknown_exam": "Unknown exam",
+    "unknown_section": "Unknown section",
+    "unknown_invigilator": "Unknown invigilator",
     "slot": "Invalid exam slot",
     "section_daily_limit": "Section exceeds daily exam limit",
     "common_course_sync": "Common-course exams not synchronized",
@@ -143,12 +145,19 @@ def format_violation(
     kind: str,
     message: str,
     data: ImportData | None = None,
+    *,
+    schedule_type: str = "class",
 ) -> dict[str, str]:
+    display_msg = (
+        message
+        if schedule_type == "exam"
+        else format_violation_message(message, data)
+    )
     return {
         "kind": kind,
         "rule_label": rule_label(kind),
         "message": message,
-        "display_message": format_violation_message(message, data),
+        "display_message": display_msg,
     }
 
 

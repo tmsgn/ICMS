@@ -72,6 +72,7 @@ from .layout import block_label, build_day_grid, room_display, section_display
 from .models import (
     TTExam,
     TTExamInvigilator,
+    TTExamPlacement,
     TTExamSlot,
     TTGenerationJob,
     TTSection,
@@ -83,6 +84,7 @@ from .repository import (
     bump_version_revision,
     get_next_redo_row,
     get_next_undo_row,
+    load_exam_version_data,
     load_exam_version_placements,
     load_term_exam_data,
     load_term_import_data,
@@ -94,6 +96,7 @@ from .repository import (
     replace_version_placements,
     save_exam_version,
     save_solver_version,
+    serialize_exam_import_data,
     serialize_version_history,
     unpublish_version,
     version_last_modified_token,
@@ -243,7 +246,7 @@ class UndoRedoRequest(BaseModel):
 class ExamSlotIn(BaseModel):
     code: str
     label: str
-    sort_order: int = 0
+    sort_order: int | None = None
 
 
 class ExamInvigilatorIn(BaseModel):
@@ -814,22 +817,44 @@ def _run_exam_solve_job(
     time_limit_seconds: int,
     seed: int,
     actor_id: int,
+    cancel_event: threading.Event,
 ) -> None:
     try:
         with session_factory() as db:
             job = db.get(TTGenerationJob, job_id)
             if job is None:
                 return
+            if job.status == "cancelled" or cancel_event.is_set():
+                job.status = "cancelled"
+                job.finished_at = _utcnow()
+                db.commit()
+                return
             job.status = "running"
             job.started_at = _utcnow()
             db.commit()
             data = load_term_exam_data(db, term_id)
 
-        result = solve_exams(data, time_limit_seconds=time_limit_seconds, random_seed=seed)
+        result = solve_exams(
+            data,
+            time_limit_seconds=time_limit_seconds,
+            random_seed=seed,
+            cancel_event=cancel_event,
+        )
 
         with session_factory() as db:
             job = db.get(TTGenerationJob, job_id)
             if job is None:
+                return
+            if (
+                result.cancelled
+                or result.status == "CANCELLED"
+                or job.status == "cancelled"
+                or cancel_event.is_set()
+            ):
+                job.status = "cancelled"
+                job.diagnostics = list(result.diagnostics) or ["Exam generation was cancelled."]
+                job.finished_at = _utcnow()
+                db.commit()
                 return
             if result.status not in {"OPTIMAL", "FEASIBLE"} or not result.placements:
                 job.status = "failed"
@@ -845,6 +870,7 @@ def _run_exam_solve_job(
                 result,
                 report,
                 settings_snapshot=job.settings_snapshot,
+                exam_snapshot=serialize_exam_import_data(data),
                 created_by=actor_id,
             )
             job.status = "done"
@@ -859,6 +885,9 @@ def _run_exam_solve_job(
                 job.error_message = str(exc)
                 job.finished_at = _utcnow()
                 db.commit()
+    finally:
+        with _CANCEL_LOCK:
+            _CANCEL_EVENTS.pop(job_id, None)
 
 
 def _start_generation(
@@ -1110,16 +1139,45 @@ def get_version(
     violations = list(
         db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
     )
+    exam_days_out: list[str] | None = None
+    exam_slots_out: list[dict[str, Any]] | None = None
     if version.schedule_type == "exam":
         data = None
-        placements = [
-            {
-                "exam_code": p.exam_code,
-                "day": p.day,
-                "slot_code": p.slot_code,
-                "room_code": p.room_code,
-            }
-            for p in load_exam_version_placements(db, version.id)
+        exam_data = load_exam_version_data(db, version)
+        exams_by_code = {normalize_key(e.code): e for e in exam_data.exams}
+        slots_by_code = {normalize_key(s.code): s for s in exam_data.slots}
+        day_order = {normalize_key(d): i for i, d in enumerate(exam_data.settings.exam_days)}
+        slot_order = {normalize_key(s.code): (s.order, s.code) for s in exam_data.slots}
+        raw_exam_placements = sorted(
+            load_exam_version_placements(db, version.id),
+            key=lambda p: (
+                day_order.get(normalize_key(p.day), len(day_order)),
+                slot_order.get(normalize_key(p.slot_code), (999999, p.slot_code)),
+                p.exam_code,
+            ),
+        )
+        placements = []
+        for p in raw_exam_placements:
+            ex = exams_by_code.get(normalize_key(p.exam_code))
+            sl = slots_by_code.get(normalize_key(p.slot_code))
+            placements.append(
+                {
+                    "exam_code": p.exam_code,
+                    "course_code": ex.course_code if ex else "",
+                    "course_name": ex.course_name if ex else p.exam_code,
+                    "section_codes": list(ex.section_codes) if ex else [],
+                    "common_group": ex.common_group if ex else "",
+                    "invigilators": list(ex.invigilators) if ex else [],
+                    "day": p.day,
+                    "slot_code": p.slot_code,
+                    "slot_label": sl.label if sl else p.slot_code,
+                    "room_code": p.room_code,
+                }
+            )
+        exam_days_out = list(exam_data.settings.exam_days)
+        exam_slots_out = [
+            {"code": s.code, "label": s.label, "order": s.order}
+            for s in sorted(exam_data.slots, key=lambda s: (s.order, s.code))
         ]
     else:
         data = load_term_import_data(db, version.term_id)
@@ -1128,7 +1186,7 @@ def get_version(
             for p in load_version_placements(db, version.id)
         ]
     hist = serialize_version_history(db, version)
-    return {
+    resp: dict[str, Any] = {
         "id": version.id,
         "term_id": version.term_id,
         "schedule_type": version.schedule_type,
@@ -1148,8 +1206,15 @@ def get_version(
         "settings": dict(version.settings_json or {}),
         "metrics": version.metrics_json,
         "placements": placements,
-        "violations": [format_violation(v.kind, v.message, data) for v in violations],
+        "violations": [
+            format_violation(v.kind, v.message, data, schedule_type=version.schedule_type)
+            for v in violations
+        ],
     }
+    if exam_days_out is not None:
+        resp["exam_days"] = exam_days_out
+        resp["exam_slots"] = exam_slots_out
+    return resp
 
 
 @router.get("/versions/{version_id}/resources")
@@ -2211,11 +2276,76 @@ def export_version_excel(
 # ------------------------------------------------------------------ exam schedule endpoints
 
 
+@router.get("/terms/{term_id}/exams/setup")
+def get_term_exams_setup(
+    term_id: int,
+    _user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return the saved exam setup (days, slots, invigilators, exams) for a term."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+
+    cfg = term.default_settings or {}
+    saved_days = cfg.get("exam_days")
+    slots = list(
+        db.scalars(
+            select(TTExamSlot)
+            .where(TTExamSlot.term_id == term_id)
+            .order_by(TTExamSlot.sort_order, TTExamSlot.id)
+        )
+    )
+    invigs = list(
+        db.scalars(
+            select(TTExamInvigilator)
+            .where(TTExamInvigilator.term_id == term_id)
+            .order_by(TTExamInvigilator.name)
+        )
+    )
+    from sqlalchemy.orm import selectinload
+
+    exams = list(
+        db.scalars(
+            select(TTExam)
+            .options(selectinload(TTExam.sections), selectinload(TTExam.invigilators))
+            .where(TTExam.term_id == term_id)
+            .order_by(TTExam.id)
+        )
+    )
+    has_setup = bool(saved_days is not None or slots or invigs or exams)
+    return {
+        "term_id": term_id,
+        "has_setup": has_setup,
+        "exam_days": list(saved_days) if saved_days is not None else [],
+        "slots": [
+            {"code": s.code, "label": s.label, "sort_order": s.sort_order}
+            for s in slots
+        ],
+        "invigilators": [
+            {"name": i.name, "available_days": list(i.available_days or [])}
+            for i in invigs
+        ],
+        "exams": [
+            {
+                "code": e.code,
+                "course_code": e.course_code,
+                "course_name": e.course_name,
+                "section_codes": [s.code for s in e.sections],
+                "common_group": e.common_group or "",
+                "invigilators": [i.name for i in e.invigilators],
+                "min_capacity": e.min_capacity,
+            }
+            for e in exams
+        ],
+    }
+
+
 @router.post("/terms/{term_id}/exams/setup")
 def setup_term_exams(
     term_id: int,
     payload: ExamSetupRequest,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     term = db.get(TTTerm, term_id)
@@ -2224,29 +2354,36 @@ def setup_term_exams(
 
     term.default_settings = {**(term.default_settings or {}), "exam_days": list(payload.exam_days)}
 
+    warnings: list[str] = []
+
     existing_slots = {
         normalize_key(s.code): s
         for s in db.scalars(select(TTExamSlot).where(TTExamSlot.term_id == term_id))
     }
+    submitted_slot_keys: set[str] = set()
     for idx, slot in enumerate(payload.slots):
         k = normalize_key(slot.code)
+        submitted_slot_keys.add(k)
+        order_val = slot.sort_order if slot.sort_order is not None else idx
         obj = existing_slots.get(k)
         if obj is None:
             obj = TTExamSlot(
-                term_id=term_id, code=slot.code, label=slot.label, sort_order=slot.sort_order or idx
+                term_id=term_id, code=slot.code, label=slot.label, sort_order=order_val
             )
             db.add(obj)
             existing_slots[k] = obj
         else:
             obj.label = slot.label
-            obj.sort_order = slot.sort_order or idx
+            obj.sort_order = order_val
 
     existing_invigs = {
         normalize_key(i.name): i
         for i in db.scalars(select(TTExamInvigilator).where(TTExamInvigilator.term_id == term_id))
     }
+    submitted_invig_keys: set[str] = set()
     for inv in payload.invigilators:
         k = normalize_key(inv.name)
+        submitted_invig_keys.add(k)
         obj = existing_invigs.get(k)
         if obj is None:
             obj = TTExamInvigilator(
@@ -2266,6 +2403,7 @@ def setup_term_exams(
         normalize_key(e.code): e
         for e in db.scalars(select(TTExam).where(TTExam.term_id == term_id))
     }
+    submitted_exam_keys: set[str] = set()
     for item in payload.exams:
         sec_objs = []
         for sc in item.section_codes:
@@ -2284,6 +2422,7 @@ def setup_term_exams(
                 )
             inv_objs.append(inv)
         k = normalize_key(item.code)
+        submitted_exam_keys.add(k)
         obj = existing_exams.get(k)
         if obj is None:
             obj = TTExam(
@@ -2304,9 +2443,89 @@ def setup_term_exams(
             obj.min_capacity = item.min_capacity
             obj.sections = sec_objs
             obj.invigilators = inv_objs
+    db.flush()
 
+    # Sync removals without violating FK constraints from saved exam versions.
+    referenced_exam_ids = set(
+        db.scalars(
+            select(TTExamPlacement.exam_id)
+            .join(TTVersion, TTExamPlacement.version_id == TTVersion.id)
+            .where(TTVersion.term_id == term_id)
+        )
+    )
+    referenced_slot_ids = set(
+        db.scalars(
+            select(TTExamPlacement.slot_id)
+            .join(TTVersion, TTExamPlacement.version_id == TTVersion.id)
+            .where(TTVersion.term_id == term_id)
+        )
+    )
+
+    removed_exams = 0
+    kept_exam_invig_ids: set[int] = set()
+    for k, ex_obj in list(existing_exams.items()):
+        if k in submitted_exam_keys:
+            continue
+        if ex_obj.id in referenced_exam_ids:
+            warnings.append(
+                f"Exam '{ex_obj.code}' was kept because an existing exam version references it."
+            )
+            for linked_inv in ex_obj.invigilators:
+                kept_exam_invig_ids.add(linked_inv.id)
+        else:
+            db.delete(ex_obj)
+            removed_exams += 1
+
+    removed_invigs = 0
+    for k, inv_obj in list(existing_invigs.items()):
+        if k in submitted_invig_keys:
+            continue
+        if inv_obj.id in kept_exam_invig_ids:
+            warnings.append(
+                f"Invigilator '{inv_obj.name}' was kept because a referenced exam still links to them."
+            )
+        else:
+            db.delete(inv_obj)
+            removed_invigs += 1
+
+    removed_slots = 0
+    for k, slot_obj in list(existing_slots.items()):
+        if k in submitted_slot_keys:
+            continue
+        if slot_obj.id in referenced_slot_ids:
+            warnings.append(
+                f"Slot '{slot_obj.code}' was kept because an existing exam version references it."
+            )
+        else:
+            db.delete(slot_obj)
+            removed_slots += 1
+
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="exam_setup_update",
+        entity_type="timetable_term",
+        entity_id=term_id,
+        details={
+            "exam_days": len(payload.exam_days),
+            "slots": len(payload.slots),
+            "invigilators": len(payload.invigilators),
+            "exams": len(payload.exams),
+            "removed": {
+                "exams": removed_exams,
+                "slots": removed_slots,
+                "invigilators": removed_invigs,
+            },
+            "warnings": warnings,
+        },
+    )
     db.commit()
-    return {"term_id": term_id, "exams": len(payload.exams), "slots": len(payload.slots)}
+    return {
+        "term_id": term_id,
+        "exams": len(payload.exams),
+        "slots": len(payload.slots),
+        "warnings": warnings,
+    }
 
 
 @router.post("/terms/{term_id}/exams/generate", status_code=status.HTTP_202_ACCEPTED)
@@ -2345,12 +2564,16 @@ def start_exam_generation(
     db.commit()
     db.refresh(job)
 
+    cancel_event = threading.Event()
+    with _CANCEL_LOCK:
+        _CANCEL_EVENTS[job.id] = cancel_event
+
     factory = sessionmaker(
         bind=db.get_bind(), autocommit=False, autoflush=False, expire_on_commit=False
     )
     worker = threading.Thread(
         target=_run_exam_solve_job,
-        args=(factory, job.id, term_id, limit, seed, user.id),
+        args=(factory, job.id, term_id, limit, seed, user.id, cancel_event),
         name=f"tt-exam-solve-{job.id}",
         daemon=True,
     )
@@ -2375,10 +2598,16 @@ def export_exam_version_pdf(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Export refused: exam version has {len(stored_violations)} stored violation(s).",
         )
-    data = load_term_exam_data(db, version.term_id)
+    data = load_exam_version_data(db, version)
     placements = load_exam_version_placements(db, version.id)
+    is_draft = version.status != "published"
     try:
-        blob = export_exam_pdf(data, placements, version=version.version_number)
+        blob = export_exam_pdf(
+            data,
+            placements,
+            version=version.version_number,
+            is_draft=is_draft,
+        )
     except ExportRefused as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
@@ -2388,7 +2617,7 @@ def export_exam_version_pdf(
         action="exam_export",
         entity_type="timetable_version",
         entity_id=version.id,
-        details={"format": "pdf"},
+        details={"format": "pdf", "is_draft": is_draft},
     )
     db.commit()
     return Response(
@@ -2417,7 +2646,7 @@ def export_exam_version_excel(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Export refused: exam version has {len(stored_violations)} stored violation(s).",
         )
-    data = load_term_exam_data(db, version.term_id)
+    data = load_exam_version_data(db, version)
     placements = load_exam_version_placements(db, version.id)
     try:
         blob = export_exam_excel(data, placements, version=version.version_number)

@@ -13,6 +13,7 @@ Soft goals:
 from __future__ import annotations
 
 from collections import defaultdict
+import threading
 from time import monotonic
 
 from ortools.sat.python import cp_model
@@ -22,11 +23,40 @@ from ..seeding import draw_seed
 from .models import ExamImportData, ExamPlacement, ExamSolveResult
 
 
+def _solve_exam_with_cancel(
+    solver: cp_model.CpSolver,
+    model: cp_model.CpModel,
+    cancel_event: threading.Event | None,
+) -> int:
+    """Run CP-SAT exam solve while a watchdog calls StopSearch() on cancellation."""
+    if cancel_event is None:
+        return solver.Solve(model)
+    if cancel_event.is_set():
+        return cp_model.UNKNOWN
+
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.wait(0.05):
+            if cancel_event.is_set():
+                solver.StopSearch()
+                return
+
+    watcher = threading.Thread(target=watch, name="cp-sat-exam-cancel", daemon=True)
+    watcher.start()
+    try:
+        return solver.Solve(model)
+    finally:
+        done.set()
+        watcher.join(timeout=1.0)
+
+
 def solve_exams(
     data: ExamImportData,
     *,
     time_limit_seconds: int | None = None,
     random_seed: int | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> ExamSolveResult:
     """Solve the BDU exam schedule with CP-SAT."""
     started = monotonic()
@@ -148,12 +178,34 @@ def solve_exams(
     if terms:
         model.Minimize(sum(terms))
 
+    if cancel_event is not None and cancel_event.is_set():
+        return ExamSolveResult(
+            "CANCELLED",
+            (),
+            int((monotonic() - started) * 1000),
+            None,
+            ("Exam generation was cancelled.",),
+            seed,
+            cancelled=True,
+        )
+
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = float(limit)
     solver.parameters.random_seed = seed
-    status_code = solver.Solve(model)
+    status_code = _solve_exam_with_cancel(solver, model, cancel_event)
     status = solver.StatusName(status_code)
     runtime_ms = int((monotonic() - started) * 1000)
+
+    if cancel_event is not None and cancel_event.is_set():
+        return ExamSolveResult(
+            "CANCELLED",
+            (),
+            runtime_ms,
+            None,
+            ("Exam generation was cancelled.",),
+            seed,
+            cancelled=True,
+        )
 
     if status not in {"OPTIMAL", "FEASIBLE"}:
         return ExamSolveResult(

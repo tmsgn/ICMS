@@ -316,6 +316,134 @@ def load_term_exam_data(
     )
 
 
+def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
+    """Serialize an ``ExamImportData`` bundle into a JSON-safe snapshot dict."""
+    return {
+        "settings": {
+            "title": data.settings.title,
+            "exam_days": list(data.settings.exam_days),
+            "solver_time_limit_seconds": data.settings.solver_time_limit_seconds,
+            "random_seed": data.settings.random_seed,
+        },
+        "slots": [
+            {"code": s.code, "label": s.label, "order": s.order, "row": s.row}
+            for s in data.slots
+        ],
+        "rooms": [
+            {"code": r.code, "building": r.building, "capacity": r.capacity, "row": r.row}
+            for r in sorted(data.rooms.values(), key=lambda x: x.code)
+        ],
+        "sections": [
+            {
+                "code": s.code,
+                "program": s.program,
+                "year": s.year,
+                "enrollment": s.enrollment,
+                "display_name": s.display_name,
+                "row": s.row,
+            }
+            for s in sorted(data.sections.values(), key=lambda x: x.code)
+        ],
+        "invigilators": [
+            {"name": i.name, "available_days": list(i.available_days), "row": i.row}
+            for i in sorted(data.invigilators.values(), key=lambda x: x.name)
+        ],
+        "exams": [
+            {
+                "code": e.code,
+                "course_code": e.course_code,
+                "course_name": e.course_name,
+                "section_codes": list(e.section_codes),
+                "common_group": e.common_group,
+                "invigilators": list(e.invigilators),
+                "min_capacity": e.min_capacity,
+                "row": e.row,
+            }
+            for e in data.exams
+        ],
+    }
+
+
+def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
+    """Reconstruct ``ExamImportData`` from a stored ``TTVersion.exam_snapshot_json``."""
+    raw_settings = snapshot.get("settings") or {}
+    settings = ExamSettings(
+        title=str(raw_settings.get("title") or "Examination Schedule"),
+        exam_days=tuple(str(d) for d in (raw_settings.get("exam_days") or ())),
+        solver_time_limit_seconds=int(raw_settings.get("solver_time_limit_seconds", 60)),
+        random_seed=(
+            int(raw_settings["random_seed"])
+            if raw_settings.get("random_seed") is not None
+            else None
+        ),
+    )
+    slots = tuple(
+        ExamSlot(
+            code=str(s["code"]),
+            label=str(s["label"]),
+            order=int(s.get("order", idx)),
+            row=int(s.get("row", idx + 2)),
+        )
+        for idx, s in enumerate(snapshot.get("slots") or ())
+    )
+    rooms = {
+        normalize_key(str(r["code"])): ExamRoom(
+            code=str(r["code"]),
+            building=str(r.get("building") or ""),
+            capacity=int(r["capacity"]),
+            row=int(r.get("row", idx + 2)),
+        )
+        for idx, r in enumerate(snapshot.get("rooms") or ())
+    }
+    sections = {
+        normalize_key(str(s["code"])): ExamSection(
+            code=str(s["code"]),
+            program=str(s.get("program") or ""),
+            year=int(s.get("year", 1)),
+            enrollment=int(s.get("enrollment", 0)),
+            display_name=str(s.get("display_name") or s["code"]),
+            row=int(s.get("row", idx + 2)),
+        )
+        for idx, s in enumerate(snapshot.get("sections") or ())
+    }
+    invigilators = {
+        normalize_key(str(i["name"])): ExamInvigilator(
+            name=str(i["name"]),
+            available_days=tuple(str(d) for d in (i.get("available_days") or ())),
+            row=int(i.get("row", idx + 2)),
+        )
+        for idx, i in enumerate(snapshot.get("invigilators") or ())
+    }
+    exams = tuple(
+        ExamItem(
+            code=str(e["code"]),
+            course_code=str(e.get("course_code") or ""),
+            course_name=str(e.get("course_name") or ""),
+            section_codes=tuple(str(c) for c in (e.get("section_codes") or ())),
+            common_group=str(e.get("common_group") or ""),
+            invigilators=tuple(str(n) for n in (e.get("invigilators") or ())),
+            min_capacity=int(e.get("min_capacity", 1)),
+            row=int(e.get("row", idx + 2)),
+        )
+        for idx, e in enumerate(snapshot.get("exams") or ())
+    )
+    return ExamImportData(
+        settings=settings,
+        slots=slots,
+        rooms=rooms,
+        sections=sections,
+        invigilators=invigilators,
+        exams=exams,
+    )
+
+
+def load_exam_version_data(db: Session, version: TTVersion) -> ExamImportData:
+    """Load an exam version's immutable setup snapshot, falling back to live term data."""
+    if version.exam_snapshot_json:
+        return deserialize_exam_import_data(version.exam_snapshot_json)
+    return load_term_exam_data(db, version.term_id)
+
+
 def _next_version_number(db: Session, term_id: int, schedule_type: str) -> int:
     current = db.scalar(
         select(func.max(TTVersion.version_number)).where(
@@ -411,6 +539,7 @@ def save_exam_version(
     report: ValidationReport,
     *,
     settings_snapshot: dict[str, Any] | None = None,
+    exam_snapshot: dict[str, Any] | None = None,
     created_by: int | None = None,
 ) -> tuple[TTVersion, int | None]:
     """Persist an exam solve as a new draft version, enforcing max 10 kept."""
@@ -426,6 +555,7 @@ def save_exam_version(
         solver_status=exam_result.status,
         runtime_ms=exam_result.runtime_ms,
         metrics_json={},
+        exam_snapshot_json=exam_snapshot,
         manually_edited=False,
         created_by=created_by,
     )
