@@ -17,7 +17,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, ExamSetupResponse } from "../api/client";
 import { EmptyState, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
@@ -73,13 +73,36 @@ const DEFAULT_DRAFT: ExamSetupDraft = {
   ],
 };
 
+function setupResponseToDraft(res: ExamSetupResponse): ExamSetupDraft {
+  return {
+    exam_days: res.exam_days.length > 0 ? [...res.exam_days] : [...DEFAULT_DRAFT.exam_days],
+    slots:
+      res.slots.length > 0
+        ? res.slots.map((s) => ({ code: s.code, label: s.label, sort_order: s.sort_order }))
+        : [...DEFAULT_DRAFT.slots],
+    invigilators: res.invigilators.map((i) => ({
+      name: i.name,
+      available_days: [...i.available_days],
+    })),
+    exams: res.exams.map((ex) => ({
+      code: ex.code,
+      course_code: ex.course_code,
+      course_name: ex.course_name,
+      section_codes_text: ex.section_codes.join(", "),
+      common_group: ex.common_group || "",
+      invigilators: [...ex.invigilators],
+      min_capacity: ex.min_capacity,
+    })),
+  };
+}
+
 function draftToPayload(draft: ExamSetupDraft) {
   return {
     exam_days: draft.exam_days.map((d) => d.trim()).filter(Boolean),
     slots: draft.slots.map((s, idx) => ({
       code: s.code.trim(),
       label: s.label.trim(),
-      sort_order: Number(s.sort_order) || idx + 1,
+      sort_order: Number.isFinite(Number(s.sort_order)) ? Number(s.sort_order) : idx,
     })),
     invigilators: draft.invigilators
       .filter((inv) => inv.name.trim())
@@ -144,6 +167,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   );
   const [activeJobId, setActiveJobId] = useState<number | null>(null);
   const [banner, setBanner] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [setupWarnings, setSetupWarnings] = useState<string[]>([]);
 
   const termsQuery = useQuery({
     queryKey: ["timetable", "terms"],
@@ -158,6 +182,27 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
       setSavedTermId(terms[0].id);
     }
   }, [termsQuery.data, selectedTermId]);
+
+  const setupQuery = useQuery({
+    queryKey: ["timetable", "exams", "setup", selectedTermId],
+    queryFn: () => api.getExamSetup(selectedTermId!),
+    enabled: Boolean(selectedTermId),
+    retry: false,
+  });
+
+  useEffect(() => {
+    const saved = setupQuery.data;
+    if (!saved) return;
+    if (saved.has_setup) {
+      const next = setupResponseToDraft(saved);
+      setDraft(next);
+      setAdvancedJson(JSON.stringify(draftToPayload(next), null, 2));
+    } else {
+      setDraft(DEFAULT_DRAFT);
+      setAdvancedJson(JSON.stringify(draftToPayload(DEFAULT_DRAFT), null, 2));
+    }
+    setSetupWarnings([]);
+  }, [setupQuery.data]);
 
   const versionsQuery = useQuery({
     queryKey: ["timetable", "versions", selectedTermId, "exam"],
@@ -192,9 +237,13 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
       api.setupExams(selectedTermId!, payload),
     onSuccess: (res) => {
       setValidationIssues([]);
+      setSetupWarnings(res.warnings ?? []);
       setBanner({
         kind: "success",
         text: `Saved exam setup: ${res.exams} exam(s) across ${res.slots} daily slot(s).`,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["timetable", "exams", "setup", selectedTermId],
       });
     },
     onError: (err) => {
@@ -323,6 +372,20 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
             <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
           )}
           <div className="alert-body">{banner.text}</div>
+        </div>
+      )}
+
+      {setupWarnings.length > 0 && (
+        <div className="alert alert-warning" role="status" data-testid="exam-setup-warnings">
+          <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+          <div className="alert-body">
+            <strong>Items kept because saved exam versions reference them:</strong>
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+              {setupWarnings.map((w, idx) => (
+                <li key={idx}>{w}</li>
+              ))}
+            </ul>
+          </div>
         </div>
       )}
 
@@ -604,12 +667,13 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                           <input
                             aria-label={`Slot ${idx + 1} order`}
                             type="number"
-                            min={1}
+                            min={0}
                             className="input mono"
                             style={{ width: "100%" }}
                             value={slot.sort_order}
                             onChange={(e) => {
-                              const val = Number(e.target.value) || 1;
+                              const parsed = Number(e.target.value);
+                              const val = Number.isFinite(parsed) ? parsed : 0;
                               setDraft((d) => ({
                                 ...d,
                                 slots: d.slots.map((s, i) =>

@@ -98,6 +98,7 @@ class ExamSolveResult:
     objective_value: float | None
     diagnostics: tuple[str, ...]
     seed: int
+    cancelled: bool = False
 
 
 def exam_summary(data: ExamImportData) -> dict[str, object]:
