@@ -1,224 +1,134 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Code2,
   Download,
-  FileCheck2,
   FileSpreadsheet,
   GraduationCap,
   Info,
+  ListChecks,
+  Pencil,
+  Pin,
   Play,
   Plus,
   Save,
-  Sparkles,
+  Search,
   Trash2,
   Upload,
+  Users,
   XCircle,
 } from "lucide-react";
 import {
   api,
   ApiError,
-  BduExamSheetValidationResponse,
   ExamExcelLayout,
-  ExamFromOfferingsPreviewResponse,
   ExamPdfLayout,
-  ExamSetupResponse,
-  ExamWorkbookPreviewResponse,
 } from "../api/client";
 import { ExportExamModal } from "../components/ExportExamModal";
-import { EmptyState, FileDropzone, useDocumentTitle } from "../components/ui";
-import { formatLocalDateTime } from "../utils/datetime";
+import { ExamEditModal } from "../components/exam/ExamEditModal";
+import { ExamHallsPanel } from "../components/exam/ExamHallsPanel";
+import { ExamImportValidateTab, ImportSubTab } from "../components/exam/ExamImportValidateTab";
+import {
+  draftToPayload,
+  EMPTY_DRAFT,
+  ExamItemDraft,
+  ExamSetupDraft,
+  FINAL_EXAM_PRESET_SLOTS,
+  MID_EXAM_PRESET_SLOTS,
+  parseSectionMeta,
+  setupResponseToDraft,
+  validateDraft,
+} from "../components/exam/types";
+import { EmptyState, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
 import { formatSolverQuality } from "../utils/solverQuality";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
 
-interface ExamSlotDraft {
-  code: string;
-  label: string;
-  sort_order: number;
-  start_time: string;
-  duration_minutes: string;
-}
+type PageTab = "schedule" | "exams" | "calendar" | "import";
 
-interface InvigilatorDraft {
-  name: string;
-  available_days: string[];
-}
+const EXAMS_PAGE_SIZE = 25;
+const INVIGILATORS_PAGE_SIZE = 20;
 
-interface ExamItemDraft {
-  code: string;
-  course_code: string;
-  course_name: string;
-  section_codes_text: string;
-  common_group: string;
-  invigilators: string[];
-  min_capacity: number;
-  allowed_slots: string[];
-}
-
-interface ExamSetupDraft {
-  exam_days: string[];
-  slots: ExamSlotDraft[];
-  invigilators: InvigilatorDraft[];
-  exams: ExamItemDraft[];
-}
-
-const DEFAULT_DRAFT: ExamSetupDraft = {
-  exam_days: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"],
-  slots: [
-    { code: "AM", label: "Morning (2:30-5:30 EC)", sort_order: 1, start_time: "2:30", duration_minutes: "180" },
-    { code: "PM", label: "Afternoon (8:00-11:00 EC)", sort_order: 2, start_time: "8:00", duration_minutes: "180" },
-  ],
-  invigilators: [
-    { name: "Invigilator 1", available_days: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"] },
-    { name: "Invigilator 2", available_days: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"] },
-  ],
-  exams: [
-    {
-      code: "EX-01",
-      course_code: "COMP101",
-      course_name: "Introduction to Computing",
-      section_codes_text: "CS-2A",
-      common_group: "",
-      invigilators: ["Invigilator 1"],
-      min_capacity: 30,
-      allowed_slots: [],
-    },
-  ],
-};
-
-function setupResponseToDraft(res: ExamSetupResponse): ExamSetupDraft {
-  return {
-    exam_days: res.exam_days.length > 0 ? [...res.exam_days] : [...DEFAULT_DRAFT.exam_days],
-    slots:
-      res.slots.length > 0
-        ? res.slots.map((s) => ({
-            code: s.code,
-            label: s.label,
-            sort_order: s.sort_order,
-            start_time: s.start_time ?? "",
-            duration_minutes: s.duration_minutes != null ? String(s.duration_minutes) : "",
-          }))
-        : [...DEFAULT_DRAFT.slots],
-    invigilators: res.invigilators.map((i) => ({
-      name: i.name,
-      available_days: [...i.available_days],
-    })),
-    exams: res.exams.map((ex) => ({
-      code: ex.code,
-      course_code: ex.course_code,
-      course_name: ex.course_name,
-      section_codes_text: ex.section_codes.join(", "),
-      common_group: ex.common_group || "",
-      invigilators: [...ex.invigilators],
-      min_capacity: ex.min_capacity,
-      allowed_slots: [...(ex.allowed_slots ?? [])],
-    })),
-  };
-}
-
-function draftToPayload(draft: ExamSetupDraft) {
-  return {
-    exam_days: draft.exam_days.map((d) => d.trim()).filter(Boolean),
-    slots: draft.slots.map((s, idx) => ({
-      code: s.code.trim(),
-      label: s.label.trim(),
-      sort_order: Number.isFinite(Number(s.sort_order)) ? Number(s.sort_order) : idx,
-      start_time: s.start_time.trim() || null,
-      duration_minutes: s.duration_minutes.trim() ? Number(s.duration_minutes.trim()) : null,
-    })),
-    invigilators: draft.invigilators
-      .filter((inv) => inv.name.trim())
-      .map((inv) => ({
-        name: inv.name.trim(),
-        available_days: inv.available_days.filter((d) => draft.exam_days.includes(d)),
-      })),
-    exams: draft.exams.map((ex) => ({
-      code: ex.code.trim(),
-      course_code: ex.course_code.trim(),
-      course_name: ex.course_name.trim(),
-      section_codes: ex.section_codes_text
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
-      common_group: ex.common_group.trim(),
-      invigilators: ex.invigilators,
-      min_capacity: Number.isFinite(Number(ex.min_capacity)) ? Number(ex.min_capacity) : 0,
-      allowed_slots: ex.allowed_slots.filter((c) => draft.slots.some((s) => s.code.trim() === c)),
-    })),
-  };
-}
-
-function validateDraft(draft: ExamSetupDraft): string[] {
-  const issues: string[] = [];
-  const days = draft.exam_days.map((d) => d.trim()).filter(Boolean);
-  if (days.length === 0) issues.push("Add at least one exam day.");
-  if (draft.slots.length === 0) issues.push("Add at least one exam slot.");
-  draft.slots.forEach((s, i) => {
-    if (!s.code.trim() || !s.label.trim()) {
-      issues.push(`Slot #${i + 1} needs both a code and a time label.`);
-    }
-  });
-  if (draft.exams.length === 0) issues.push("Add at least one exam.");
-  draft.exams.forEach((ex, i) => {
-    if (!ex.code.trim()) issues.push(`Exam #${i + 1} is missing an exam code.`);
-    if (!ex.course_code.trim() || !ex.course_name.trim()) {
-      issues.push(`Exam #${i + 1} needs both a course code and course name.`);
-    }
-    const secs = ex.section_codes_text
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (secs.length === 0) issues.push(`Exam #${i + 1} needs at least one section code.`);
-    if (!Number.isFinite(ex.min_capacity) || ex.min_capacity < 0) {
-      issues.push(`Exam #${i + 1} minimum capacity must be 0 (auto from enrollment) or higher.`);
-    }
-  });
-  return issues;
-}
+const TOP_TABS: ReadonlyArray<{ id: PageTab; label: string }> = [
+  { id: "schedule", label: "Schedule & Versions" },
+  { id: "exams", label: "Exams" },
+  { id: "calendar", label: "Days, Slots & Halls" },
+  { id: "import", label: "Import & Validate" },
+];
 
 export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: number }) {
   useDocumentTitle("Exam Schedule");
 
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+
+  const resolveInitialTabs = (param: string | null): { main: PageTab; sub: ImportSubTab } => {
+    if (param === "validate" || param === "offerings" || param === "workbook") {
+      return { main: "import", sub: param };
+    }
+    if (param === "exams" || param === "calendar" || param === "import" || param === "schedule") {
+      return { main: param, sub: "workbook" };
+    }
+    return { main: "schedule", sub: "workbook" };
+  };
+
+  const initTabs = resolveInitialTabs(requestedTab);
+  const [activeTab, setActiveTab] = useState<PageTab>(initTabs.main);
+  const [importSubTab, setImportSubTab] = useState<ImportSubTab>(initTabs.sub);
+
+  useEffect(() => {
+    if (requestedTab === "validate" || requestedTab === "offerings" || requestedTab === "workbook") {
+      setActiveTab("import");
+      setImportSubTab(requestedTab);
+    } else if (
+      requestedTab === "exams" ||
+      requestedTab === "calendar" ||
+      requestedTab === "schedule"
+    ) {
+      setActiveTab(requestedTab);
+    }
+  }, [requestedTab]);
+
   const [selectedTermId, setSelectedTermId] = useState<number | null>(() => getSavedTermId());
   const [timeLimit, setTimeLimit] = useState("60");
-  const [draft, setDraft] = useState<ExamSetupDraft>(DEFAULT_DRAFT);
+  const [draft, setDraft] = useState<ExamSetupDraft>(EMPTY_DRAFT);
+  const [isDirty, setIsDirty] = useState(false);
   const [validationIssues, setValidationIssues] = useState<string[]>([]);
   const [showAdvancedJson, setShowAdvancedJson] = useState(false);
   const [advancedJson, setAdvancedJson] = useState(() =>
-    JSON.stringify(draftToPayload(DEFAULT_DRAFT), null, 2)
+    JSON.stringify(draftToPayload(EMPTY_DRAFT), null, 2)
   );
   const [activeJobId, setActiveJobId] = useState<number | null>(null);
   const [banner, setBanner] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [setupWarnings, setSetupWarnings] = useState<string[]>([]);
 
-  // Stage E3: Exam Workbook Import, Derive from Class Offerings, Validate BDU Sheet
-  const [searchParams] = useSearchParams();
-  const requestedTab = searchParams.get("tab");
-  const initialTab: "workbook" | "offerings" | "validate" =
-    requestedTab === "validate" || requestedTab === "offerings" || requestedTab === "workbook"
-      ? requestedTab
-      : "workbook";
-  const [importTab, setImportTab] = useState<"workbook" | "offerings" | "validate">(initialTab);
-  useEffect(() => {
-    if (requestedTab === "validate" || requestedTab === "offerings" || requestedTab === "workbook") {
-      setImportTab(requestedTab);
-    }
-  }, [requestedTab]);
-  const [examFile, setExamFile] = useState<File | null>(null);
-  const [examPreview, setExamPreview] = useState<ExamWorkbookPreviewResponse | null>(null);
-  const [offeringsPreview, setOfferingsPreview] = useState<ExamFromOfferingsPreviewResponse | null>(null);
-  const [bduFile, setBduFile] = useState<File | null>(null);
-  const [saveBduDraft, setSaveBduDraft] = useState(false);
-  const [bduResult, setBduResult] = useState<BduExamSheetValidationResponse | null>(null);
+  // Exams tab filters & pagination
+  const [examSearch, setExamSearch] = useState("");
+  const [deptFilter, setDeptFilter] = useState("");
+  const [yearFilter, setYearFilter] = useState("");
+  const [shiftFilter, setShiftFilter] = useState("");
+  const [examPage, setExamPage] = useState(0);
 
-  // Stage E4: Exam Export Layout Picker Modal
+  // Exam edit modal state (index === null means adding a new exam)
+  const [editingExamModal, setEditingExamModal] = useState<{
+    mode: "add" | "edit";
+    index: number | null;
+    exam: ExamItemDraft;
+  } | null>(null);
+
+  // Invigilators optional section (collapsed by default)
+  const [showInvigilators, setShowInvigilators] = useState(false);
+  const [invigSearch, setInvigSearch] = useState("");
+  const [invigPage, setInvigPage] = useState(0);
+
+  // Export modal state
   const [exportModal, setExportModal] = useState<{
     versionId: number;
     versionNumber: number;
@@ -226,6 +136,9 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
     format: "pdf" | "excel";
   } | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
+
+  // Strict double-submit lock for Generate Exam Schedule
+  const generateLockRef = useRef(false);
 
   const termsQuery = useQuery({
     queryKey: ["timetable", "terms"],
@@ -251,14 +164,11 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   useEffect(() => {
     const saved = setupQuery.data;
     if (!saved) return;
-    if (saved.has_setup) {
-      const next = setupResponseToDraft(saved);
-      setDraft(next);
-      setAdvancedJson(JSON.stringify(draftToPayload(next), null, 2));
-    } else {
-      setDraft(DEFAULT_DRAFT);
-      setAdvancedJson(JSON.stringify(draftToPayload(DEFAULT_DRAFT), null, 2));
-    }
+    const next = saved.has_setup ? setupResponseToDraft(saved) : EMPTY_DRAFT;
+    setDraft(next);
+    setAdvancedJson(JSON.stringify(draftToPayload(next), null, 2));
+    setIsDirty(false);
+    setValidationIssues([]);
     setSetupWarnings([]);
   }, [setupQuery.data]);
 
@@ -267,148 +177,6 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
     queryFn: () => api.listVersions(selectedTermId!, "exam"),
     enabled: Boolean(selectedTermId),
   });
-
-  const examBatchesQuery = useQuery({
-    queryKey: ["timetable", "exams", "import-batches", selectedTermId],
-    queryFn: () => api.listExamImportBatches(selectedTermId!),
-    enabled: Boolean(selectedTermId),
-    retry: false,
-  });
-
-  const previewExamWorkbookMutation = useMutation({
-    mutationFn: ({ termId, file }: { termId: number; file: File }) =>
-      api.previewExamWorkbook(termId, file),
-    onSuccess: (res) => {
-      setExamPreview(res);
-      setBanner(null);
-      queryClient.invalidateQueries({
-        queryKey: ["timetable", "exams", "import-batches", selectedTermId],
-      });
-    },
-    onError: (err) => {
-      setBanner({
-        kind: "error",
-        text: err instanceof ApiError ? err.message : "Failed to preview exam workbook.",
-      });
-    },
-  });
-
-  const confirmExamWorkbookMutation = useMutation({
-    mutationFn: ({ termId, batchId }: { termId: number; batchId: number }) =>
-      api.confirmExamWorkbook(termId, batchId, false),
-    onSuccess: (res) => {
-      setExamPreview(null);
-      setExamFile(null);
-      setSetupWarnings(res.warnings ?? []);
-      setBanner({
-        kind: "success",
-        text: `Imported exam workbook: ${res.counts.exams ?? 0} exam(s), ${res.counts.slots ?? 0} slot(s), ${res.counts.days ?? 0} day(s).`,
-      });
-      queryClient.invalidateQueries({ queryKey: ["timetable", "exams", "setup", selectedTermId] });
-      queryClient.invalidateQueries({
-        queryKey: ["timetable", "exams", "import-batches", selectedTermId],
-      });
-    },
-    onError: (err) => {
-      setBanner({
-        kind: "error",
-        text: err instanceof ApiError ? err.message : "Failed to confirm exam workbook.",
-      });
-    },
-  });
-
-  const cancelExamWorkbookMutation = useMutation({
-    mutationFn: ({ termId, batchId }: { termId: number; batchId: number }) =>
-      api.cancelExamWorkbook(termId, batchId),
-    onSuccess: () => {
-      setExamPreview(null);
-      setBanner({ kind: "success", text: "Exam import preview cancelled." });
-      queryClient.invalidateQueries({
-        queryKey: ["timetable", "exams", "import-batches", selectedTermId],
-      });
-    },
-  });
-
-  const previewOfferingsMutation = useMutation({
-    mutationFn: (termId: number) => api.previewExamsFromOfferings(termId),
-    onSuccess: (res) => {
-      setOfferingsPreview(res);
-      setBanner(null);
-    },
-    onError: (err) => {
-      setBanner({
-        kind: "error",
-        text:
-          err instanceof ApiError
-            ? err.message
-            : "Could not derive exams from class offerings.",
-      });
-    },
-  });
-
-  const confirmOfferingsMutation = useMutation({
-    mutationFn: (termId: number) => api.confirmExamsFromOfferings(termId, false),
-    onSuccess: (res) => {
-      setOfferingsPreview(null);
-      setSetupWarnings(res.warnings ?? []);
-      setBanner({
-        kind: "success",
-        text: `Saved ${res.counts.exams ?? 0} exam(s) derived from class offerings (${res.counts.common_groups ?? 0} common course group(s)).`,
-      });
-      queryClient.invalidateQueries({ queryKey: ["timetable", "exams", "setup", selectedTermId] });
-    },
-    onError: (err) => {
-      setBanner({
-        kind: "error",
-        text:
-          err instanceof ApiError
-            ? err.message
-            : "Could not save exams derived from class offerings.",
-      });
-    },
-  });
-
-  const validateBduSheetMutation = useMutation({
-    mutationFn: ({ termId, file, saveDraft }: { termId: number; file: File; saveDraft: boolean }) =>
-      api.validateBduExamSheet(termId, file, saveDraft),
-    onSuccess: (res) => {
-      setBduResult(res);
-      setBanner(
-        res.ok
-          ? { kind: "success", text: `Validated ${res.rows_parsed} exam row(s) with 0 issues.` }
-          : {
-              kind: "error",
-              text: `Checked ${res.rows_parsed} row(s): found ${res.counts.violations} schedule violation(s) and ${res.counts.errors} format error(s).`,
-            }
-      );
-      if (res.draft_version_id) {
-        queryClient.invalidateQueries({
-          queryKey: ["timetable", "versions", selectedTermId, "exam"],
-        });
-      }
-    },
-    onError: (err) => {
-      setBanner({
-        kind: "error",
-        text: err instanceof ApiError ? err.message : "Could not validate BDU exam sheet.",
-      });
-    },
-  });
-
-  const handleDownloadExamTemplate = async () => {
-    setBanner(null);
-    try {
-      const blob = await api.downloadExamTemplate();
-      triggerBlobDownload(blob, "bdu_exam_template.xlsx");
-    } catch (err) {
-      setBanner({
-        kind: "error",
-        text: err instanceof ApiError ? err.message : "Could not download exam template.",
-      });
-    }
-  };
-
-  const versionList = versionsQuery.data ?? [];
 
   const jobQuery = useQuery({
     queryKey: ["timetable", "job", activeJobId],
@@ -435,6 +203,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
       api.setupExams(selectedTermId!, payload),
     onSuccess: (res) => {
       setValidationIssues([]);
+      setIsDirty(false);
       setSetupWarnings(res.warnings ?? []);
       setBanner({
         kind: "success",
@@ -469,6 +238,9 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         text: err instanceof ApiError ? err.message : "Failed to start exam generation.",
       });
     },
+    onSettled: () => {
+      generateLockRef.current = false;
+    },
   });
 
   const cancelMutation = useMutation({
@@ -478,8 +250,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
     },
   });
 
-  const handleSaveStructured = (e: React.FormEvent) => {
-    e.preventDefault();
+  const updateDraft = (updater: (prev: ExamSetupDraft) => ExamSetupDraft) => {
+    setDraft(updater);
+    setIsDirty(true);
+  };
+
+  const handleSaveSetup = () => {
     if (!selectedTermId) return;
     const issues = validateDraft(draft);
     if (issues.length > 0) {
@@ -501,6 +277,17 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
     } catch {
       setBanner({ kind: "error", text: "Advanced JSON is not valid JSON." });
     }
+  };
+
+  const activeJob = jobQuery.data;
+  const isJobActive = activeJob?.status === "queued" || activeJob?.status === "running";
+
+  const handleGenerateClick = () => {
+    if (!selectedTermId || generateLockRef.current || generateMutation.isPending || isJobActive) {
+      return;
+    }
+    generateLockRef.current = true;
+    generateMutation.mutate();
   };
 
   const handleExport = async (
@@ -547,11 +334,171 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
     }
   };
 
+  const handleSelectTopTab = (tab: PageTab) => {
+    setActiveTab(tab);
+    const nextParams = new URLSearchParams(searchParams);
+    if (tab === "schedule") {
+      nextParams.delete("tab");
+    } else if (tab === "import") {
+      nextParams.set("tab", importSubTab);
+    } else {
+      nextParams.set("tab", tab);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const handleSelectImportSubTab = (sub: ImportSubTab) => {
+    setImportSubTab(sub);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set("tab", sub);
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const handleTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      const next = TOP_TABS[(idx + 1) % TOP_TABS.length];
+      handleSelectTopTab(next.id);
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      const prev = TOP_TABS[(idx - 1 + TOP_TABS.length) % TOP_TABS.length];
+      handleSelectTopTab(prev.id);
+    }
+  };
+
   const terms = termsQuery.data ?? [];
-  const activeJob = jobQuery.data;
-  const isJobActive = activeJob?.status === "queued" || activeJob?.status === "running";
-  const validDays = draft.exam_days.map((d) => d.trim()).filter(Boolean);
-  const invigilatorNames = draft.invigilators.map((i) => i.name.trim()).filter(Boolean);
+  const versionList = versionsQuery.data ?? [];
+  const validDays = useMemo(() => draft.exam_days.map((d) => d.trim()).filter(Boolean), [draft.exam_days]);
+  const invigilatorNames = useMemo(
+    () => draft.invigilators.map((i) => i.name.trim()).filter(Boolean),
+    [draft.invigilators]
+  );
+
+  // Derived filter options & filtered exam rows (with original draft index preserved)
+  const { deptOptions, yearOptions, filteredExams } = useMemo(() => {
+    const depts = new Set<string>();
+    const years = new Set<string>();
+    const enriched = draft.exams.map((ex, index) => {
+      const meta = parseSectionMeta(ex.section_codes_text);
+      meta.departments.forEach((d) => depts.add(d));
+      meta.years.forEach((y) => years.add(y));
+      return { ex, index, meta };
+    });
+
+    const q = examSearch.trim().toLowerCase();
+    const filtered = enriched.filter(({ ex, meta }) => {
+      if (deptFilter && !meta.departments.includes(deptFilter)) return false;
+      if (yearFilter && !meta.years.includes(yearFilter)) return false;
+      if (shiftFilter) {
+        const matchesAllowed = ex.allowed_slots.includes(shiftFilter);
+        const matchesPinned = ex.fixed_slot_code === shiftFilter;
+        const allowsAny = ex.allowed_slots.length === 0 && !ex.fixed_slot_code;
+        if (!matchesAllowed && !matchesPinned && !(shiftFilter === "__any__" && allowsAny)) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
+        ex.course_code.toLowerCase().includes(q) ||
+        ex.course_name.toLowerCase().includes(q) ||
+        ex.section_codes_text.toLowerCase().includes(q) ||
+        ex.common_group.toLowerCase().includes(q) ||
+        ex.code.toLowerCase().includes(q)
+      );
+    });
+
+    return {
+      deptOptions: Array.from(depts).sort(),
+      yearOptions: Array.from(years).sort(),
+      filteredExams: filtered,
+    };
+  }, [draft.exams, examSearch, deptFilter, yearFilter, shiftFilter]);
+
+  const examTotalPages = Math.max(1, Math.ceil(filteredExams.length / EXAMS_PAGE_SIZE));
+  const safeExamPage = Math.min(examPage, examTotalPages - 1);
+  const visibleExams = filteredExams.slice(
+    safeExamPage * EXAMS_PAGE_SIZE,
+    (safeExamPage + 1) * EXAMS_PAGE_SIZE
+  );
+
+  // Filtered & paginated invigilators (with original draft index preserved)
+  const filteredInvigilators = useMemo(() => {
+    const q = invigSearch.trim().toLowerCase();
+    return draft.invigilators
+      .map((inv, index) => ({ inv, index }))
+      .filter(({ inv }) => !q || inv.name.toLowerCase().includes(q));
+  }, [draft.invigilators, invigSearch]);
+
+  const invigTotalPages = Math.max(1, Math.ceil(filteredInvigilators.length / INVIGILATORS_PAGE_SIZE));
+  const safeInvigPage = Math.min(invigPage, invigTotalPages - 1);
+  const visibleInvigilators = filteredInvigilators.slice(
+    safeInvigPage * INVIGILATORS_PAGE_SIZE,
+    (safeInvigPage + 1) * INVIGILATORS_PAGE_SIZE
+  );
+
+  const openAddExamModal = () => {
+    const nextNum = draft.exams.length + 1;
+    setEditingExamModal({
+      mode: "add",
+      index: null,
+      exam: {
+        code: `EX-${String(nextNum).padStart(2, "0")}`,
+        course_code: "",
+        course_name: "",
+        section_codes_text: "",
+        common_group: "",
+        invigilators: [],
+        min_capacity: 0,
+        allowed_slots: [],
+        fixed_day: "",
+        fixed_slot_code: "",
+      },
+    });
+  };
+
+  const openEditExamModal = (index: number) => {
+    setEditingExamModal({
+      mode: "edit",
+      index,
+      exam: draft.exams[index],
+    });
+  };
+
+  const handleApplyExamModal = (savedExam: ExamItemDraft) => {
+    if (!editingExamModal) return;
+    if (editingExamModal.mode === "add") {
+      updateDraft((d) => ({ ...d, exams: [...d.exams, savedExam] }));
+    } else if (editingExamModal.index !== null) {
+      const targetIdx = editingExamModal.index;
+      updateDraft((d) => ({
+        ...d,
+        exams: d.exams.map((x, i) => (i === targetIdx ? savedExam : x)),
+      }));
+    }
+    setEditingExamModal(null);
+  };
+
+  const applyMidExamPreset = () => {
+    updateDraft((d) => ({
+      ...d,
+      slots: MID_EXAM_PRESET_SLOTS.map((s) => ({ ...s })),
+    }));
+    setBanner({
+      kind: "success",
+      text: "Applied Mid-Exam preset (90 min: 2:30, 4:00, 8:00 EC). Click Save Changes to persist.",
+    });
+  };
+
+  const applyFinalExamPreset = () => {
+    updateDraft((d) => ({
+      ...d,
+      slots: FINAL_EXAM_PRESET_SLOTS.map((s) => ({ ...s })),
+    }));
+    setBanner({
+      kind: "success",
+      text: "Applied Final-Exam preset (180 min: 2:30, 8:00 EC). Click Save Changes to persist.",
+    });
+  };
 
   return (
     <div>
@@ -559,10 +506,36 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         <div>
           <h1 className="page-title">Exam Schedule</h1>
           <p className="page-subtitle">
-            Configure exam days, daily slots, invigilators, and exams on a term, generate a
-            clash-free schedule, and export official sheets
+            Generate clash-free exam schedules, manage courses and halls, and import or audit BDU exam sheets
           </p>
         </div>
+
+        {terms.length > 0 && (
+          <div className="field" style={{ minWidth: 220 }}>
+            <label htmlFor="exam-term">Academic Term</label>
+            <select
+              id="exam-term"
+              className="select"
+              value={selectedTermId ?? ""}
+              onChange={(e) => {
+                const id = Number(e.target.value);
+                setSelectedTermId(id);
+                setSavedTermId(id);
+                setActiveJobId(null);
+                setIsDirty(false);
+                setValidationIssues([]);
+                setExamPage(0);
+                setInvigPage(0);
+              }}
+            >
+              {terms.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       <div className="alert alert-info">
@@ -601,15 +574,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         </div>
       )}
 
-      {/* Term Selector & Generator Command Strip */}
-      <section className="card" aria-labelledby="exam-controls-heading">
-        <div className="card-header">
-          <h2 id="exam-controls-heading" className="card-title">
-            Exam Schedule Generator
-          </h2>
-        </div>
-
-        {terms.length === 0 ? (
+      {terms.length === 0 ? (
+        <section className="card">
           <EmptyState
             icon={<GraduationCap size={18} strokeWidth={1.5} />}
             title="No academic terms yet"
@@ -620,775 +586,68 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
               </Link>
             }
           />
-        ) : (
-          <div className="command-strip" style={{ gridTemplateColumns: "minmax(220px, 1.4fr) minmax(140px, 0.6fr) auto" }}>
-            <div className="field">
-              <label htmlFor="exam-term">Academic Term</label>
-              <select
-                id="exam-term"
-                className="select"
-                value={selectedTermId ?? ""}
-                onChange={(e) => {
-                  const id = Number(e.target.value);
-                  setSelectedTermId(id);
-                  setSavedTermId(id);
-                  setActiveJobId(null);
-                }}
-              >
-                {terms.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="exam-time-limit">Time Limit (seconds)</label>
-              <input
-                id="exam-time-limit"
-                type="number"
-                min={5}
-                max={600}
-                className="input mono"
-                value={timeLimit}
-                onChange={(e) => setTimeLimit(e.target.value)}
-              />
-            </div>
-
-            <div className="row" style={{ alignSelf: "end" }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={!selectedTermId || generateMutation.isPending || isJobActive}
-                onClick={() => generateMutation.mutate()}
-              >
-                <Play size={15} strokeWidth={1.5} aria-hidden="true" />
-                <span>Generate Exam Schedule</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {activeJobId && (
-          <div className="job-strip" data-testid="exam-job-panel" role="status" aria-live="polite">
-            <div className="row" style={{ justifyContent: "space-between" }}>
-              <div className="row">
-                <strong className="mono">Exam Job #{activeJobId}</strong>
-                <span className="badge badge-primary">{activeJob?.status ?? "starting"}</span>
-              </div>
-              <div className="row">
-                {isJobActive && (
+        </section>
+      ) : (
+        <>
+          {/* 4-Tab Navigation Bar */}
+          <div
+            className="row"
+            style={{ justifyContent: "space-between", marginBottom: 16, gap: 12 }}
+          >
+            <div
+              className="tabs"
+              role="tablist"
+              aria-label="Exam schedule sections"
+              style={{ flexWrap: "wrap" }}
+            >
+              {TOP_TABS.map((tab, idx) => {
+                const selected = activeTab === tab.id;
+                const displayLabel =
+                  tab.id === "exams" ? `Exams (${draft.exams.length})` : tab.label;
+                return (
                   <button
+                    key={tab.id}
+                    id={`exam-tab-${tab.id}`}
                     type="button"
-                    className="btn btn-danger btn-sm"
-                    onClick={() => cancelMutation.mutate(activeJobId)}
+                    role="tab"
+                    className="tab-btn"
+                    aria-selected={selected}
+                    aria-controls={`exam-panel-${tab.id}`}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => handleSelectTopTab(tab.id)}
+                    onKeyDown={(e) => handleTabKeyDown(e, idx)}
                   >
-                    <XCircle size={14} strokeWidth={1.5} aria-hidden="true" />
-                    <span>Cancel Job</span>
+                    {tab.id === "schedule" && <Play size={13} strokeWidth={1.75} aria-hidden="true" />}
+                    {tab.id === "exams" && <ListChecks size={14} strokeWidth={1.5} aria-hidden="true" />}
+                    {tab.id === "calendar" && <CalendarClock size={14} strokeWidth={1.5} aria-hidden="true" />}
+                    {tab.id === "import" && <Upload size={14} strokeWidth={1.5} aria-hidden="true" />}
+                    <span>{displayLabel}</span>
                   </button>
-                )}
-                {activeJob?.status === "done" && activeJob.version_id && (
-                  <Link
-                    to={`/staff/timetable/versions/${activeJob.version_id}`}
-                    className="btn btn-primary btn-sm"
-                  >
-                    Open Exam Version
-                  </Link>
-                )}
-              </div>
+                );
+              })}
             </div>
-            {activeJob?.error_message && (
-              <div className="alert alert-error" style={{ marginTop: 12, marginBottom: 0 }}>
-                <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
-                <div className="alert-body">{activeJob.error_message}</div>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
 
-      {/* Stage E3: Exam Import, Derive from Class Offerings & Validate BDU Sheet */}
-      {selectedTermId && (
-        <section className="card" aria-labelledby="exam-import-tools-heading" data-testid="exam-import-tools">
-          <div className="card-header">
-            <div>
-              <h2 id="exam-import-tools-heading" className="card-title">
-                Exam Import &amp; BDU Sheet Validator
-              </h2>
-              <p className="card-desc">
-                Import a 4-sheet exam workbook, derive an exam list from class offerings, or audit an existing BDU mid-exam Excel sheet for clashes and date typos
-              </p>
-            </div>
-            <div className="row" role="tablist" aria-label="Exam import tools">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={importTab === "workbook"}
-                className={`btn btn-sm ${importTab === "workbook" ? "btn-primary" : ""}`}
-                onClick={() => setImportTab("workbook")}
-              >
-                <FileSpreadsheet size={14} strokeWidth={1.5} aria-hidden="true" />
-                <span>Import Workbook</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={importTab === "offerings"}
-                className={`btn btn-sm ${importTab === "offerings" ? "btn-primary" : ""}`}
-                onClick={() => setImportTab("offerings")}
-              >
-                <Sparkles size={14} strokeWidth={1.5} aria-hidden="true" />
-                <span>From Class Offerings</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={importTab === "validate"}
-                className={`btn btn-sm ${importTab === "validate" ? "btn-primary" : ""}`}
-                onClick={() => setImportTab("validate")}
-              >
-                <FileCheck2 size={14} strokeWidth={1.5} aria-hidden="true" />
-                <span>Validate BDU Sheet</span>
-              </button>
-            </div>
-          </div>
-
-          {importTab === "workbook" && (
-            <div className="stack" style={{ gap: 16 }} data-testid="exam-workbook-panel">
-              <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
-                <span style={{ fontSize: "0.875rem", color: "var(--text-secondary)" }}>
-                  Upload a 4-sheet workbook (<code>ExamSettings</code>, <code>ExamSlots</code>,{" "}
-                  <code>ExamDays</code>, <code>Exams</code>). Re-imports update and add without deleting.
+            {isDirty && (
+              <div className="row" style={{ gap: 8 }}>
+                <span className="badge badge-warning" data-testid="exam-unsaved-indicator">
+                  Unsaved changes
                 </span>
                 <button
                   type="button"
-                  className="btn btn-sm"
-                  onClick={handleDownloadExamTemplate}
+                  className="btn btn-sm btn-primary"
+                  disabled={setupMutation.isPending}
+                  onClick={handleSaveSetup}
                 >
-                  <Download size={14} strokeWidth={1.5} aria-hidden="true" />
-                  <span>Download Exam Template (.xlsx)</span>
+                  <Save size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{setupMutation.isPending ? "Saving…" : "Save Changes"}</span>
                 </button>
               </div>
-
-              <FileDropzone
-                id="exam-workbook-file"
-                label="Exam Workbook (.xlsx)"
-                file={examFile}
-                onFileChange={(f) => setExamFile(f)}
-              />
-
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={!examFile || previewExamWorkbookMutation.isPending}
-                  onClick={() => {
-                    if (examFile && selectedTermId) {
-                      previewExamWorkbookMutation.mutate({ termId: selectedTermId, file: examFile });
-                    }
-                  }}
-                >
-                  <Upload size={15} strokeWidth={1.5} aria-hidden="true" />
-                  <span>
-                    {previewExamWorkbookMutation.isPending
-                      ? "Validating workbook…"
-                      : "Upload & Preview"}
-                  </span>
-                </button>
-              </div>
-
-              {examPreview && (
-                <div
-                  style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}
-                  data-testid="exam-workbook-preview"
-                >
-                  <div className="card-header">
-                    <h3 className="card-title">Exam Preview — Batch #{examPreview.batch_id}</h3>
-                    <span className={`badge ${examPreview.ok ? "badge-success" : "badge-danger"}`}>
-                      {examPreview.ok ? "Valid — Ready to Confirm" : "Blocked — Fix Errors"}
-                    </span>
-                  </div>
-                  <div className="stat-grid">
-                    <div className="stat-box">
-                      <div className="stat-label">Exam Days</div>
-                      <div className="stat-value">{examPreview.counts.days}</div>
-                    </div>
-                    <div className="stat-box">
-                      <div className="stat-label">Slots</div>
-                      <div className="stat-value">{examPreview.counts.slots}</div>
-                    </div>
-                    <div className="stat-box">
-                      <div className="stat-label">Exams</div>
-                      <div className="stat-value">{examPreview.counts.exams}</div>
-                    </div>
-                    <div className="stat-box">
-                      <div className="stat-label">Invigilators</div>
-                      <div className="stat-value">{examPreview.counts.invigilators}</div>
-                    </div>
-                    <div className="stat-box">
-                      <div className="stat-label">Errors</div>
-                      <div
-                        className="stat-value"
-                        style={{
-                          color: examPreview.counts.errors > 0 ? "var(--danger)" : "var(--success)",
-                        }}
-                      >
-                        {examPreview.counts.errors}
-                      </div>
-                    </div>
-                    <div className="stat-box">
-                      <div className="stat-label">Warnings</div>
-                      <div className="stat-value">{examPreview.counts.warnings}</div>
-                    </div>
-                  </div>
-
-                  {examPreview.errors.length > 0 && (
-                    <div className="alert alert-error" style={{ marginTop: 12 }}>
-                      <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
-                      <div className="alert-body">
-                        <strong>Errors ({examPreview.errors.length})</strong>
-                        <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                          {examPreview.errors.slice(0, 20).map((e, i) => (
-                            <li key={i}>
-                              <span className="mono">{e.sheet}</span> row {e.row}: {e.message}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    </div>
-                  )}
-
-                  {examPreview.warnings.length > 0 && (
-                    <div className="alert alert-warning" style={{ marginTop: 12 }}>
-                      <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
-                      <div className="alert-body">
-                        <strong>Warnings ({examPreview.warnings.length})</strong>
-                        <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                          {examPreview.warnings.slice(0, 20).map((w, i) => (
-                            <li key={i}>
-                              <span className="mono">{w.sheet}</span> row {w.row}: {w.message}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="row" style={{ marginTop: 14 }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={!examPreview.ok || confirmExamWorkbookMutation.isPending}
-                      onClick={() =>
-                        confirmExamWorkbookMutation.mutate({
-                          termId: examPreview.term_id,
-                          batchId: examPreview.batch_id,
-                        })
-                      }
-                    >
-                      <CheckCircle2 size={15} strokeWidth={1.5} aria-hidden="true" />
-                      <span>
-                        {confirmExamWorkbookMutation.isPending ? "Committing…" : "Confirm Import"}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={cancelExamWorkbookMutation.isPending}
-                      onClick={() =>
-                        cancelExamWorkbookMutation.mutate({
-                          termId: examPreview.term_id,
-                          batchId: examPreview.batch_id,
-                        })
-                      }
-                    >
-                      Cancel Preview
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {(examBatchesQuery.data?.length ?? 0) > 0 && (
-                <div style={{ borderTop: "1px solid var(--border)", paddingTop: 14 }}>
-                  <h3 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
-                    Recent Exam Import History
-                  </h3>
-                  <div className="table-wrap">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Batch</th>
-                          <th>File</th>
-                          <th>Status</th>
-                          <th>Exams</th>
-                          <th>Recorded</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(examBatchesQuery.data ?? []).slice(0, 6).map((b) => (
-                          <tr key={b.batch_id}>
-                            <td className="mono">#{b.batch_id}</td>
-                            <td>{b.filename}</td>
-                            <td>
-                              <span
-                                className={`badge ${
-                                  b.status === "committed"
-                                    ? "badge-success"
-                                    : b.status === "cancelled"
-                                      ? "badge-neutral"
-                                      : "badge-warning"
-                                }`}
-                              >
-                                {b.status}
-                              </span>
-                            </td>
-                            <td className="mono">{b.counts.exams ?? 0}</td>
-                            <td
-                              className="mono"
-                              style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}
-                            >
-                              {formatLocalDateTime(b.committed_at ?? b.created_at)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {importTab === "offerings" && (
-            <div className="stack" style={{ gap: 16 }} data-testid="exam-offerings-panel">
-              <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--text-secondary)" }}>
-                Build the exam list directly from this term&apos;s imported class lecture offerings.
-                Courses shared by two or more sections are automatically grouped into common exams so
-                they sit at the same date and shift.
-              </p>
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={previewOfferingsMutation.isPending}
-                  onClick={() => selectedTermId && previewOfferingsMutation.mutate(selectedTermId)}
-                >
-                  <Sparkles size={15} strokeWidth={1.5} aria-hidden="true" />
-                  <span>
-                    {previewOfferingsMutation.isPending
-                      ? "Scanning class offerings…"
-                      : "Preview Exam List from Offerings"}
-                  </span>
-                </button>
-                {offeringsPreview && offeringsPreview.exams.length > 0 && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={confirmOfferingsMutation.isPending}
-                    onClick={() => selectedTermId && confirmOfferingsMutation.mutate(selectedTermId)}
-                  >
-                    <CheckCircle2 size={15} strokeWidth={1.5} aria-hidden="true" />
-                    <span>
-                      {confirmOfferingsMutation.isPending
-                        ? "Saving exams…"
-                        : `Confirm & Save ${offeringsPreview.counts.exams} Exam(s)`}
-                    </span>
-                  </button>
-                )}
-              </div>
-
-              {offeringsPreview && (
-                <div data-testid="exam-offerings-preview">
-                  <div className="stat-grid">
-                    <div className="stat-box">
-                      <div className="stat-label">Exams Derived</div>
-                      <div className="stat-value">{offeringsPreview.counts.exams}</div>
-                    </div>
-                    <div className="stat-box">
-                      <div className="stat-label">Sections</div>
-                      <div className="stat-value">{offeringsPreview.counts.sections}</div>
-                    </div>
-                    <div className="stat-box">
-                      <div className="stat-label">Common Course Groups</div>
-                      <div className="stat-value">{offeringsPreview.counts.common_groups}</div>
-                    </div>
-                  </div>
-                  {offeringsPreview.exams.length === 0 ? (
-                    <EmptyState
-                      icon={<GraduationCap size={18} strokeWidth={1.5} />}
-                      title="No lecture offerings found"
-                      description="Import a class timetable workbook on this term first."
-                    />
-                  ) : (
-                    <div className="table-wrap" style={{ marginTop: 12, maxHeight: 320, overflowY: "auto" }}>
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th>Section</th>
-                            <th>Course</th>
-                            <th>Common Group</th>
-                            <th>Min Seats</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {offeringsPreview.exams.slice(0, 60).map((ex) => (
-                            <tr key={ex.code}>
-                              <td className="mono">{ex.section_codes.join(", ")}</td>
-                              <td>
-                                <strong className="mono">{ex.course_code}</strong> — {ex.course_name}
-                              </td>
-                              <td className="mono">{ex.common_group || "—"}</td>
-                              <td className="mono">{ex.min_capacity}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {importTab === "validate" && (
-            <div className="stack" style={{ gap: 16 }} data-testid="exam-validate-sheet-panel">
-              <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--text-secondary)" }}>
-                Upload an existing BDU flat mid-exam schedule (.xlsx with merged Department, Year,
-                Sem., and Sec cells) to find room double-bookings, overlapping start times, swapped
-                Excel dates, and date typos without modifying term data.
-              </p>
-
-              <FileDropzone
-                id="bdu-sheet-file"
-                label="Existing BDU Exam Schedule (.xlsx)"
-                file={bduFile}
-                onFileChange={(f) => setBduFile(f)}
-              />
-
-              <label className="check-chip" style={{ alignSelf: "flex-start" }}>
-                <input
-                  type="checkbox"
-                  checked={saveBduDraft}
-                  onChange={(e) => setSaveBduDraft(e.target.checked)}
-                />
-                <span>Also save as an unverified draft exam version (read-only snapshot)</span>
-              </label>
-
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={!bduFile || validateBduSheetMutation.isPending}
-                  onClick={() => {
-                    if (bduFile && selectedTermId) {
-                      validateBduSheetMutation.mutate({
-                        termId: selectedTermId,
-                        file: bduFile,
-                        saveDraft: saveBduDraft,
-                      });
-                    }
-                  }}
-                >
-                  <FileCheck2 size={15} strokeWidth={1.5} aria-hidden="true" />
-                  <span>
-                    {validateBduSheetMutation.isPending ? "Validating sheet…" : "Validate BDU Sheet"}
-                  </span>
-                </button>
-              </div>
-
-              {bduResult && (
-                <div
-                  style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}
-                  data-testid="bdu-validation-results"
-                >
-                  <div className="card-header">
-                    <h3 className="card-title">Validation Report — {bduResult.filename}</h3>
-                    <div className="row">
-                      <span className={`badge ${bduResult.ok ? "badge-success" : "badge-danger"}`}>
-                        {bduResult.ok ? "Clean" : `${bduResult.counts.violations} Clash(es) · ${bduResult.counts.errors} Error(s)`}
-                      </span>
-                      {bduResult.draft_version_id && (
-                        <Link
-                          to={`/staff/timetable/versions/${bduResult.draft_version_id}`}
-                          className="btn btn-sm btn-primary"
-                        >
-                          Open Draft Version
-                        </Link>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="stat-grid">
-                    <div className="stat-box">
-                      <div className="stat-label">Rows Parsed</div>
-                      <div className="stat-value">{bduResult.counts.rows_parsed}</div>
-                    </div>
-                    <div className="stat-box">
-                      <div className="stat-label">Schedule Clashes</div>
-                      <div
-                        className="stat-value"
-                        style={{
-                          color: bduResult.counts.violations > 0 ? "var(--danger)" : "var(--success)",
-                        }}
-                      >
-                        {bduResult.counts.violations}
-                      </div>
-                    </div>
-                    <div className="stat-box">
-                      <div className="stat-label">Format Errors</div>
-                      <div
-                        className="stat-value"
-                        style={{
-                          color: bduResult.counts.errors > 0 ? "var(--danger)" : "var(--success)",
-                        }}
-                      >
-                        {bduResult.counts.errors}
-                      </div>
-                    </div>
-                    <div className="stat-box">
-                      <div className="stat-label">Warnings</div>
-                      <div className="stat-value">{bduResult.counts.warnings}</div>
-                    </div>
-                  </div>
-
-                  <div
-                    className="alert alert-info"
-                    style={{ marginTop: 14, marginBottom: 0 }}
-                    data-testid="bdu-duration-note"
-                  >
-                    <Info size={16} strokeWidth={1.5} aria-hidden="true" />
-                    <div className="alert-body">
-                      Overlap detection assumes an exam duration of{" "}
-                      <strong>{bduResult.exam_duration_minutes ?? 180} minutes</strong>.{" "}
-                      <Link
-                        to="/staff/timetable/settings"
-                        style={{ fontWeight: 600, textDecoration: "underline" }}
-                      >
-                        Change exam duration in Solver Settings
-                      </Link>
-                      .
-                    </div>
-                  </div>
-
-                  {bduResult.violations.length > 0 && (
-                    <div style={{ marginTop: 14 }}>
-                      <h4 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
-                        Schedule Clashes &amp; Rule Violations ({bduResult.violations.length})
-                      </h4>
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead>
-                            <tr>
-                              <th style={{ width: 110 }}>Excel Rows</th>
-                              <th style={{ width: 190 }}>Rule</th>
-                              <th>Detail</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {bduResult.violations.map((v, idx) => (
-                              <tr key={idx}>
-                                <td className="mono">{v.rows.length > 0 ? v.rows.join(", ") : "—"}</td>
-                                <td>
-                                  <span className="badge badge-danger">{v.rule_label}</span>
-                                </td>
-                                <td>{v.message}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
-
-                  {(bduResult.unchecked_rows?.length ?? 0) > 0 && (
-                    <div style={{ marginTop: 14 }} data-testid="bdu-unchecked-rows">
-                      <h4
-                        style={{
-                          margin: "0 0 8px",
-                          fontSize: "0.875rem",
-                          fontWeight: 600,
-                          color: "var(--danger)",
-                        }}
-                      >
-                        Not checked for clashes ({bduResult.unchecked_rows!.length} row
-                        {bduResult.unchecked_rows!.length === 1 ? "" : "s"} with invalid dates or
-                        missing fields)
-                      </h4>
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead>
-                            <tr>
-                              <th style={{ width: 70 }}>Row</th>
-                              <th style={{ width: 150 }}>Section</th>
-                              <th style={{ width: 120 }}>Course</th>
-                              <th style={{ width: 110 }}>Date</th>
-                              <th>Reason</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {bduResult.unchecked_rows!.map((u) => (
-                              <tr key={`unchk-${u.row}`}>
-                                <td className="mono">{u.row}</td>
-                                <td>{u.section}</td>
-                                <td className="mono">{u.course_code}</td>
-                                <td className="mono">{u.raw_date || "—"}</td>
-                                <td>{u.reason}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
-
-                  {bduResult.issues.length > 0 && (() => {
-                    const errorIssues = bduResult.issues.filter((i) => i.severity === "error");
-                    const warnIssues = bduResult.issues.filter((i) => i.severity !== "error");
-                    const orderedIssues = [...errorIssues, ...warnIssues];
-                    return (
-                      <div style={{ marginTop: 14 }} data-testid="bdu-format-issues">
-                        <h4 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
-                          Date, Clock &amp; Format Checks ({errorIssues.length} error
-                          {errorIssues.length === 1 ? "" : "s"}, {warnIssues.length} warning
-                          {warnIssues.length === 1 ? "" : "s"})
-                        </h4>
-                        <div className="table-wrap" style={{ maxHeight: 300, overflowY: "auto" }}>
-                          <table className="data-table">
-                            <thead>
-                              <tr>
-                                <th style={{ width: 88 }}>Row(s)</th>
-                                <th style={{ width: 96 }}>Severity</th>
-                                <th style={{ width: 100 }}>Column</th>
-                                <th>Message</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {orderedIssues.map((iss, idx) => (
-                                <tr key={idx}>
-                                  <td className="mono">
-                                    {iss.rows && iss.rows.length > 1
-                                      ? `${iss.rows.length} rows`
-                                      : iss.row || "—"}
-                                  </td>
-                                  <td>
-                                    <span
-                                      className={`badge ${
-                                        iss.severity === "error" ? "badge-danger" : "badge-warning"
-                                      }`}
-                                    >
-                                      {iss.severity}
-                                    </span>
-                                  </td>
-                                  <td className="mono">{iss.column || "—"}</td>
-                                  <td>
-                                    <div>{iss.message}</div>
-                                    {iss.rows && iss.rows.length > 0 && (
-                                      <details style={{ marginTop: 4 }}>
-                                        <summary
-                                          style={{
-                                            cursor: "pointer",
-                                            fontSize: "0.8rem",
-                                            color: "var(--brand)",
-                                          }}
-                                        >
-                                          Show affected rows ({iss.rows.length})
-                                        </summary>
-                                        <div
-                                          className="mono"
-                                          style={{
-                                            marginTop: 4,
-                                            fontSize: "0.75rem",
-                                            color: "var(--text-secondary)",
-                                            wordBreak: "break-word",
-                                          }}
-                                        >
-                                          {iss.rows.join(", ")}
-                                        </div>
-                                      </details>
-                                    )}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  {(bduResult.suggested_sections.length > 0 ||
-                    bduResult.suggested_rooms.length > 0 ||
-                    bduResult.room_capacity_checked === false) && (
-                    <div
-                      className="alert alert-warning"
-                      style={{ marginTop: 14 }}
-                      data-testid="bdu-unmatched-notice"
-                    >
-                      <Info size={16} strokeWidth={1.5} aria-hidden="true" />
-                      <div className="alert-body">
-                        <strong>
-                          {bduResult.room_capacity_note ||
-                            "Room capacity was not checked because unmatched sections or rooms exist."}
-                        </strong>
-                        {bduResult.suggested_sections.length > 0 && (
-                          <div style={{ marginTop: 6 }}>
-                            Unmatched sections ({bduResult.suggested_sections.length}):{" "}
-                            {bduResult.suggested_sections
-                              .map((s) => s.label || s.code)
-                              .join(", ")}
-                          </div>
-                        )}
-                        {bduResult.suggested_rooms.length > 0 && (
-                          <div style={{ marginTop: 4 }}>
-                            Unmatched rooms ({bduResult.suggested_rooms.length}):{" "}
-                            <span className="mono">
-                              {bduResult.suggested_rooms.map((r) => r.code).join(", ")}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Structured Exam Setup Form */}
-      {selectedTermId && (
-        <section className="card" aria-labelledby="exam-setup-heading">
-          <div className="card-header">
-            <div>
-              <h2 id="exam-setup-heading" className="card-title">
-                Exam Configuration
-              </h2>
-              <p className="card-desc">
-                {validDays.length} exam day(s) · {draft.slots.length} slot(s) ·{" "}
-                {invigilatorNames.length} invigilator(s) · {draft.exams.length} exam(s)
-              </p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                if (!showAdvancedJson) {
-                  setAdvancedJson(JSON.stringify(draftToPayload(draft), null, 2));
-                }
-                setShowAdvancedJson((v) => !v);
-              }}
-            >
-              {showAdvancedJson ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              <Code2 size={14} />
-              Advanced: Edit as JSON
-            </button>
+            )}
           </div>
 
           {validationIssues.length > 0 && (
             <div className="alert alert-error" role="alert" data-testid="exam-validation-errors">
-              <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
               <div className="alert-body">
                 <strong>Please fix the following before saving:</strong>
                 <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
@@ -1400,715 +659,1137 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
             </div>
           )}
 
-          <form onSubmit={handleSaveStructured} className="stack" style={{ gap: 20 }}>
-            {/* 1. Exam Days */}
-            <div>
-              <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                <strong style={{ fontSize: "0.88rem" }}>1. Exam Days</strong>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() =>
-                    setDraft((d) => ({
-                      ...d,
-                      exam_days: [...d.exam_days, `Day ${d.exam_days.length + 1}`],
-                    }))
-                  }
+          {/* TAB 1: Schedule & Versions */}
+          {activeTab === "schedule" && (
+            <div
+              id="exam-panel-schedule"
+              role="tabpanel"
+              aria-labelledby="exam-tab-schedule"
+              className="stack"
+              style={{ gap: 20 }}
+            >
+              <section className="card" style={{ marginBottom: 0 }} aria-labelledby="exam-controls-heading">
+                <div className="stat-grid" style={{ marginBottom: 18 }}>
+                  <div className="stat-box">
+                    <div className="stat-label">Days</div>
+                    <div className="stat-value">{validDays.length}</div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Slots</div>
+                    <div className="stat-value">{draft.slots.length}</div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Exams</div>
+                    <div className="stat-value">{draft.exams.length}</div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Invigilators (optional)</div>
+                    <div className="stat-value">{invigilatorNames.length}</div>
+                  </div>
+                </div>
+
+                <div
+                  className="command-strip"
+                  style={{ gridTemplateColumns: "minmax(160px, 240px) auto 1fr" }}
                 >
-                  <Plus size={13} />
-                  Add Day
-                </button>
-              </div>
-              <div className="row">
-                {draft.exam_days.map((day, idx) => (
-                  <div key={idx} className="exam-day-chip">
+                  <div className="field">
+                    <label htmlFor="exam-time-limit">Time Limit (seconds)</label>
                     <input
-                      aria-label={`Exam day ${idx + 1}`}
-                      className="exam-day-input"
-                      value={day}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setDraft((d) => ({
-                          ...d,
-                          exam_days: d.exam_days.map((x, i) => (i === idx ? val : x)),
-                        }));
-                      }}
+                      id="exam-time-limit"
+                      type="number"
+                      min={5}
+                      max={600}
+                      className="input mono"
+                      value={timeLimit}
+                      onChange={(e) => setTimeLimit(e.target.value)}
                     />
+                  </div>
+
+                  <div className="row" style={{ alignSelf: "end" }}>
                     <button
                       type="button"
-                      className="btn-icon"
-                      style={{ width: 26, height: 26 }}
-                      aria-label={`Remove exam day ${idx + 1}`}
+                      className="btn btn-primary"
+                      disabled={!selectedTermId || generateMutation.isPending || isJobActive}
+                      onClick={handleGenerateClick}
+                    >
+                      <Play size={15} strokeWidth={1.5} aria-hidden="true" />
+                      <span>
+                        {generateMutation.isPending ? "Starting…" : "Generate Exam Schedule"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {draft.exams.length === 0 && (
+                    <div
+                      className="row"
+                      style={{ justifyContent: "flex-end", alignSelf: "end", gap: 8 }}
+                    >
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => handleSelectTopTab("import")}
+                      >
+                        Import or Derive Exams
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => handleSelectTopTab("calendar")}
+                      >
+                        Set Days &amp; Slots
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {activeJobId && (
+                  <div className="job-strip" data-testid="exam-job-panel" role="status" aria-live="polite">
+                    <div className="row" style={{ justifyContent: "space-between" }}>
+                      <div className="row">
+                        <strong className="mono">Exam Job #{activeJobId}</strong>
+                        <span className="badge badge-primary">{activeJob?.status ?? "starting"}</span>
+                      </div>
+                      <div className="row">
+                        {isJobActive && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => cancelMutation.mutate(activeJobId)}
+                          >
+                            <XCircle size={14} strokeWidth={1.5} aria-hidden="true" />
+                            <span>Cancel Job</span>
+                          </button>
+                        )}
+                        {activeJob?.status === "done" && activeJob.version_id && (
+                          <Link
+                            to={`/staff/timetable/versions/${activeJob.version_id}`}
+                            className="btn btn-primary btn-sm"
+                          >
+                            Open Exam Version
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+                    {activeJob?.error_message && (
+                      <div className="alert alert-error" style={{ marginTop: 12, marginBottom: 0 }}>
+                        <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                        <div className="alert-body">{activeJob.error_message}</div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              <section className="card" style={{ marginBottom: 0 }} aria-labelledby="exam-versions-heading">
+                <div className="card-header">
+                  <h2 id="exam-versions-heading" className="card-title">
+                    Exam Schedule Versions ({versionList.length} / 10 max)
+                  </h2>
+                </div>
+
+                {versionsQuery.isLoading && (
+                  <p style={{ color: "var(--text-muted)" }}>Loading exam versions…</p>
+                )}
+                {!versionsQuery.isLoading && versionList.length === 0 && (
+                  <EmptyState
+                    icon={<GraduationCap size={18} strokeWidth={1.5} />}
+                    title="No exam versions generated yet"
+                    description="Configure days, slots, and exams first, then click Generate Exam Schedule."
+                    action={
+                      <div className="row" style={{ justifyContent: "center" }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => handleSelectTopTab("exams")}
+                        >
+                          Manage Exams
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => handleSelectTopTab("calendar")}
+                        >
+                          Days, Slots &amp; Halls
+                        </button>
+                      </div>
+                    }
+                  />
+                )}
+
+                {versionList.length > 0 && (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Version</th>
+                          <th>Status</th>
+                          <th>Schedule Quality</th>
+                          <th>Rule Checks</th>
+                          <th>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {versionList.map((v) => {
+                          const vCount = v.violations_count ?? 0;
+                          const blocked = vCount > 0;
+                          const q = formatSolverQuality(v.solver_status);
+                          return (
+                            <tr key={v.id}>
+                              <td>
+                                <strong>v{v.version_number}</strong>
+                              </td>
+                              <td>
+                                <span
+                                  className={`badge ${
+                                    v.status === "published" ? "badge-success" : "badge-neutral"
+                                  }`}
+                                >
+                                  {v.status}
+                                </span>
+                              </td>
+                              <td>
+                                <span
+                                  title={q.tooltip || undefined}
+                                  style={{ cursor: q.tooltip ? "help" : undefined }}
+                                >
+                                  {q.label}
+                                </span>
+                              </td>
+                              <td>
+                                <span
+                                  className={`badge ${vCount === 0 ? "badge-success" : "badge-danger"}`}
+                                >
+                                  {vCount} {vCount === 1 ? "violation" : "violations"}
+                                </span>
+                              </td>
+                              <td>
+                                <div className="row">
+                                  <Link
+                                    to={`/staff/timetable/versions/${v.id}`}
+                                    className="btn btn-sm btn-primary"
+                                  >
+                                    Open
+                                  </Link>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={blocked}
+                                    title={
+                                      blocked
+                                        ? `Export disabled while ${vCount} violation(s) exist.`
+                                        : undefined
+                                    }
+                                    onClick={() =>
+                                      setExportModal({
+                                        versionId: v.id,
+                                        versionNumber: v.version_number,
+                                        isPublished: v.status === "published",
+                                        format: "pdf",
+                                      })
+                                    }
+                                  >
+                                    <Download size={13} strokeWidth={1.5} aria-hidden="true" />
+                                    Export PDF
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={blocked}
+                                    title={
+                                      blocked
+                                        ? `Export disabled while ${vCount} violation(s) exist.`
+                                        : undefined
+                                    }
+                                    onClick={() =>
+                                      setExportModal({
+                                        versionId: v.id,
+                                        versionNumber: v.version_number,
+                                        isPublished: v.status === "published",
+                                        format: "excel",
+                                      })
+                                    }
+                                  >
+                                    <FileSpreadsheet size={13} strokeWidth={1.5} aria-hidden="true" />
+                                    Export Excel
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {/* TAB 2: Exams (paginated 25/page, modal editor, zero inline checkbox walls) */}
+          {activeTab === "exams" && (
+            <div
+              id="exam-panel-exams"
+              role="tabpanel"
+              aria-labelledby="exam-tab-exams"
+              className="stack"
+              style={{ gap: 20 }}
+            >
+              <section className="card" style={{ marginBottom: 0 }} aria-labelledby="exams-table-heading">
+                <div className="card-header">
+                  <div>
+                    <h2 id="exams-table-heading" className="card-title">
+                      Exams ({draft.exams.length})
+                    </h2>
+                    <p className="card-desc">
+                      Click Edit on any exam to change sections, allowed shifts, pinned date/shift, or invigilators.
+                    </p>
+                  </div>
+                  <div className="row" style={{ gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={openAddExamModal}
+                    >
+                      <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
+                      <span>Add Exam</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={setupMutation.isPending}
+                      onClick={handleSaveSetup}
+                    >
+                      <Save size={14} strokeWidth={1.5} aria-hidden="true" />
+                      <span>{setupMutation.isPending ? "Saving…" : "Save Changes"}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Filters */}
+                <div
+                  className="form-grid"
+                  style={{
+                    gridTemplateColumns: "minmax(220px, 1.5fr) minmax(130px, 0.8fr) minmax(100px, 0.6fr) minmax(130px, 0.8fr)",
+                    marginBottom: 14,
+                  }}
+                >
+                  <div className="field">
+                    <label htmlFor="exams-search">Search Exams</label>
+                    <div style={{ position: "relative" }}>
+                      <Search
+                        size={14}
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                        style={{
+                          position: "absolute",
+                          left: 10,
+                          top: "50%",
+                          transform: "translateY(-50%)",
+                          color: "var(--text-muted)",
+                          pointerEvents: "none",
+                        }}
+                      />
+                      <input
+                        id="exams-search"
+                        type="search"
+                        className="input"
+                        style={{ paddingLeft: 32 }}
+                        placeholder="Course code, title, section, group…"
+                        value={examSearch}
+                        onChange={(e) => {
+                          setExamSearch(e.target.value);
+                          setExamPage(0);
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="exams-dept-filter">Department</label>
+                    <select
+                      id="exams-dept-filter"
+                      className="select"
+                      value={deptFilter}
+                      onChange={(e) => {
+                        setDeptFilter(e.target.value);
+                        setExamPage(0);
+                      }}
+                    >
+                      <option value="">All departments</option>
+                      {deptOptions.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="exams-year-filter">Year</label>
+                    <select
+                      id="exams-year-filter"
+                      className="select"
+                      value={yearFilter}
+                      onChange={(e) => {
+                        setYearFilter(e.target.value);
+                        setExamPage(0);
+                      }}
+                    >
+                      <option value="">All years</option>
+                      {yearOptions.map((y) => (
+                        <option key={y} value={y}>
+                          Year {y}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="exams-shift-filter">Shift</label>
+                    <select
+                      id="exams-shift-filter"
+                      className="select"
+                      value={shiftFilter}
+                      onChange={(e) => {
+                        setShiftFilter(e.target.value);
+                        setExamPage(0);
+                      }}
+                    >
+                      <option value="">All shifts</option>
+                      <option value="__any__">Any shift</option>
+                      {draft.slots
+                        .filter((s) => s.code.trim())
+                        .map((s) => (
+                          <option key={s.code} value={s.code.trim()}>
+                            {s.code.trim()}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </div>
+
+                {draft.exams.length === 0 ? (
+                  <EmptyState
+                    icon={<ListChecks size={18} strokeWidth={1.5} />}
+                    title="No exams added yet"
+                    description="Add exams manually, import a 4-sheet workbook, or derive exams from class offerings."
+                    action={
+                      <div className="row" style={{ justifyContent: "center" }}>
+                        <button type="button" className="btn btn-primary btn-sm" onClick={openAddExamModal}>
+                          <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
+                          Add Exam
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => handleSelectTopTab("import")}
+                        >
+                          Import &amp; Validate
+                        </button>
+                      </div>
+                    }
+                  />
+                ) : filteredExams.length === 0 ? (
+                  <EmptyState
+                    icon={<Search size={18} strokeWidth={1.5} />}
+                    title="No matching exams"
+                    description="Adjust your search query or filter dropdowns."
+                  />
+                ) : (
+                  <>
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Section</th>
+                            <th>Course</th>
+                            <th>Shift</th>
+                            <th>Common Group</th>
+                            <th>Pinned</th>
+                            <th>Invigilators</th>
+                            <th style={{ width: 100 }}>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {visibleExams.map(({ ex, index }) => {
+                            const hasPin = Boolean(ex.fixed_day.trim() || ex.fixed_slot_code.trim());
+                            return (
+                              <tr key={`${ex.code}-${index}`}>
+                                <td className="mono">{ex.section_codes_text || "—"}</td>
+                                <td>
+                                  <div style={{ fontWeight: 500 }}>
+                                    <span className="mono">{ex.course_code}</span> — {ex.course_name}
+                                  </div>
+                                  <div className="mono" style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                                    {ex.code}
+                                    {ex.min_capacity > 0 ? ` · ${ex.min_capacity} seats min` : ""}
+                                  </div>
+                                </td>
+                                <td className="mono">
+                                  {ex.allowed_slots.length > 0
+                                    ? ex.allowed_slots.join(", ")
+                                    : "Any"}
+                                </td>
+                                <td className="mono">
+                                  {ex.common_group ? (
+                                    <span className="badge badge-primary">{ex.common_group}</span>
+                                  ) : (
+                                    <span style={{ color: "var(--text-muted)" }}>—</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {hasPin ? (
+                                    <span className="badge badge-warning">
+                                      <Pin size={11} strokeWidth={2} aria-hidden="true" />
+                                      {[ex.fixed_day, ex.fixed_slot_code].filter(Boolean).join(" · ")}
+                                    </span>
+                                  ) : (
+                                    <span style={{ color: "var(--text-muted)" }}>—</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {ex.invigilators.length === 0 ? (
+                                    <span style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>
+                                      Optional
+                                    </span>
+                                  ) : (
+                                    <div className="row" style={{ gap: 4 }}>
+                                      {ex.invigilators.slice(0, 2).map((name) => (
+                                        <span key={name} className="badge badge-neutral">
+                                          {name}
+                                        </span>
+                                      ))}
+                                      {ex.invigilators.length > 2 && (
+                                        <span className="badge badge-neutral">
+                                          +{ex.invigilators.length - 2}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+                                <td>
+                                  <div className="row" style={{ gap: 4 }}>
+                                    <button
+                                      type="button"
+                                      className="btn-icon"
+                                      aria-label={`Edit exam ${ex.course_code || ex.code}`}
+                                      onClick={() => openEditExamModal(index)}
+                                    >
+                                      <Pencil size={14} strokeWidth={1.5} aria-hidden="true" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn-icon"
+                                      aria-label={`Delete exam ${ex.course_code || ex.code}`}
+                                      onClick={() =>
+                                        updateDraft((d) => ({
+                                          ...d,
+                                          exams: d.exams.filter((_, i) => i !== index),
+                                        }))
+                                      }
+                                    >
+                                      <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="row" style={{ justifyContent: "space-between", marginTop: 12 }}>
+                      <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+                        Showing {safeExamPage * EXAMS_PAGE_SIZE + 1}–
+                        {Math.min((safeExamPage + 1) * EXAMS_PAGE_SIZE, filteredExams.length)} of{" "}
+                        {filteredExams.length} exam{filteredExams.length === 1 ? "" : "s"}
+                      </span>
+                      <div className="row" style={{ gap: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={safeExamPage === 0}
+                          onClick={() => setExamPage((p) => Math.max(0, p - 1))}
+                        >
+                          Previous
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={safeExamPage >= examTotalPages - 1}
+                          onClick={() => setExamPage((p) => Math.min(examTotalPages - 1, p + 1))}
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* Collapsed-by-default Advanced JSON editor */}
+                <div style={{ marginTop: 18, borderTop: "1px solid var(--border)", paddingTop: 14 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    aria-expanded={showAdvancedJson}
+                    onClick={() => {
+                      if (!showAdvancedJson) {
+                        setAdvancedJson(JSON.stringify(draftToPayload(draft), null, 2));
+                      }
+                      setShowAdvancedJson((v) => !v);
+                    }}
+                  >
+                    {showAdvancedJson ? (
+                      <ChevronDown size={14} strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" />
+                    )}
+                    <Code2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                    <span>Advanced: Edit as JSON</span>
+                  </button>
+
+                  {showAdvancedJson && (
+                    <div style={{ marginTop: 10 }}>
+                      <div className="field">
+                        <label htmlFor="exam-setup-json">Advanced Exam Setup JSON</label>
+                        <textarea
+                          id="exam-setup-json"
+                          className="textarea mono"
+                          rows={10}
+                          style={{ fontSize: "0.8rem" }}
+                          value={advancedJson}
+                          onChange={(e) => setAdvancedJson(e.target.value)}
+                        />
+                      </div>
+                      <div className="row" style={{ marginTop: 10 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={setupMutation.isPending}
+                          onClick={handleSaveAdvancedJson}
+                        >
+                          Save JSON Directly
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 3: Days, Slots & Halls */}
+          {activeTab === "calendar" && (
+            <div
+              id="exam-panel-calendar"
+              role="tabpanel"
+              aria-labelledby="exam-tab-calendar"
+              className="stack"
+              style={{ gap: 20 }}
+            >
+              <section className="card" style={{ marginBottom: 0 }} aria-labelledby="calendar-config-heading">
+                <div className="card-header">
+                  <div>
+                    <h2 id="calendar-config-heading" className="card-title">
+                      Exam Days &amp; Daily Shifts
+                    </h2>
+                    <p className="card-desc">
+                      Use a quick preset for mid-exams (90 min) or final exams (180 min), or customize Ethiopian dates and shift times.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={setupMutation.isPending}
+                    onClick={handleSaveSetup}
+                  >
+                    <Save size={14} strokeWidth={1.5} aria-hidden="true" />
+                    <span>{setupMutation.isPending ? "Saving…" : "Save Changes"}</span>
+                  </button>
+                </div>
+
+                {/* Quick Shift Presets */}
+                <div
+                  className="row"
+                  style={{
+                    gap: 8,
+                    padding: 12,
+                    borderRadius: "var(--radius-md)",
+                    border: "1px solid var(--border)",
+                    background: "var(--bg-canvas)",
+                    marginBottom: 18,
+                  }}
+                >
+                  <span style={{ fontSize: "0.8125rem", fontWeight: 500, color: "var(--text-secondary)" }}>
+                    Quick Shift Presets:
+                  </span>
+                  <button type="button" className="btn btn-sm" onClick={applyMidExamPreset}>
+                    Mid-Exam Preset (90 min: 2:30, 4:00, 8:00)
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={applyFinalExamPreset}>
+                    Final-Exam Preset (180 min: 2:30, 8:00)
+                  </button>
+                </div>
+
+                {/* Exam Days */}
+                <div style={{ marginBottom: 20 }}>
+                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                    <strong style={{ fontSize: "0.875rem" }}>Exam Days ({validDays.length})</strong>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
                       onClick={() =>
-                        setDraft((d) => ({
+                        updateDraft((d) => ({
                           ...d,
-                          exam_days: d.exam_days.filter((_, i) => i !== idx),
+                          exam_days: [...d.exam_days, `Day ${d.exam_days.length + 1}`],
                         }))
                       }
                     >
-                      <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                      <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
+                      Add Day
                     </button>
                   </div>
-                ))}
-              </div>
-            </div>
 
-            {/* 2. Exam Slots */}
-            <div>
-              <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                <strong style={{ fontSize: "0.88rem" }}>2. Daily Exam Slots</strong>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() =>
-                    setDraft((d) => ({
-                      ...d,
-                      slots: [
-                        ...d.slots,
-                        {
-                          code: `S${d.slots.length + 1}`,
-                          label: "",
-                          sort_order: d.slots.length + 1,
-                          start_time: "",
-                          duration_minutes: "",
-                        },
-                      ],
-                    }))
-                  }
-                >
-                  <Plus size={13} />
-                  Add Slot
-                </button>
-              </div>
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 100 }}>Code</th>
-                      <th>Time Label</th>
-                      <th style={{ width: 110 }}>Start (EC)</th>
-                      <th style={{ width: 100 }}>Duration</th>
-                      <th style={{ width: 80 }}>Order</th>
-                      <th style={{ width: 50 }}>
-                        <span className="sr-only">Remove slot</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {draft.slots.map((slot, idx) => (
-                      <tr key={idx}>
-                        <td>
+                  {draft.exam_days.length === 0 ? (
+                    <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+                      No exam days configured. Click Add Day to enter dates (e.g. 7/3/2019).
+                    </p>
+                  ) : (
+                    <div className="row" style={{ gap: 8 }}>
+                      {draft.exam_days.map((day, idx) => (
+                        <div key={idx} className="exam-day-chip">
                           <input
-                            aria-label={`Slot ${idx + 1} code`}
-                            className="input mono"
-                            style={{ width: "100%" }}
-                            value={slot.code}
+                            aria-label={`Exam day ${idx + 1}`}
+                            className="exam-day-input mono"
+                            value={day}
                             onChange={(e) => {
                               const val = e.target.value;
-                              setDraft((d) => ({
+                              updateDraft((d) => ({
                                 ...d,
-                                slots: d.slots.map((s, i) => (i === idx ? { ...s, code: val } : s)),
+                                exam_days: d.exam_days.map((x, i) => (i === idx ? val : x)),
                               }));
                             }}
                           />
-                        </td>
-                        <td>
-                          <input
-                            aria-label={`Slot ${idx + 1} label`}
-                            className="input"
-                            style={{ width: "100%" }}
-                            placeholder="e.g. Morning (2:30-5:30 EC)"
-                            value={slot.label}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setDraft((d) => ({
-                                ...d,
-                                slots: d.slots.map((s, i) => (i === idx ? { ...s, label: val } : s)),
-                              }));
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            aria-label={`Slot ${idx + 1} start time`}
-                            className="input mono"
-                            style={{ width: "100%" }}
-                            placeholder="2:30"
-                            value={slot.start_time}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setDraft((d) => ({
-                                ...d,
-                                slots: d.slots.map((s, i) =>
-                                  i === idx ? { ...s, start_time: val } : s
-                                ),
-                              }));
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            aria-label={`Slot ${idx + 1} duration minutes`}
-                            type="number"
-                            min={15}
-                            max={480}
-                            className="input mono"
-                            style={{ width: "100%" }}
-                            placeholder="180"
-                            value={slot.duration_minutes}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setDraft((d) => ({
-                                ...d,
-                                slots: d.slots.map((s, i) =>
-                                  i === idx ? { ...s, duration_minutes: val } : s
-                                ),
-                              }));
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <input
-                            aria-label={`Slot ${idx + 1} order`}
-                            type="number"
-                            min={0}
-                            className="input mono"
-                            style={{ width: "100%" }}
-                            value={slot.sort_order}
-                            onChange={(e) => {
-                              const parsed = Number(e.target.value);
-                              const val = Number.isFinite(parsed) ? parsed : 0;
-                              setDraft((d) => ({
-                                ...d,
-                                slots: d.slots.map((s, i) =>
-                                  i === idx ? { ...s, sort_order: val } : s
-                                ),
-                              }));
-                            }}
-                          />
-                        </td>
-                        <td>
                           <button
                             type="button"
                             className="btn-icon"
-                            aria-label={`Remove slot ${idx + 1}`}
+                            style={{ width: 26, height: 26 }}
+                            aria-label={`Remove exam day ${idx + 1}`}
                             onClick={() =>
-                              setDraft((d) => ({
+                              updateDraft((d) => ({
                                 ...d,
-                                slots: d.slots.filter((_, i) => i !== idx),
+                                exam_days: d.exam_days.filter((_, i) => i !== idx),
                               }))
                             }
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
                           </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* 3. Invigilators */}
-            <div>
-              <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                <strong style={{ fontSize: "0.88rem" }}>3. Invigilators &amp; Availability</strong>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() =>
-                    setDraft((d) => ({
-                      ...d,
-                      invigilators: [
-                        ...d.invigilators,
-                        { name: `Invigilator ${d.invigilators.length + 1}`, available_days: [...validDays] },
-                      ],
-                    }))
-                  }
-                >
-                  <Plus size={13} />
-                  Add Invigilator
-                </button>
-              </div>
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 220 }}>Invigilator Name</th>
-                      <th>Available Days</th>
-                      <th style={{ width: 54 }}>
-                        <span className="sr-only">Remove invigilator</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {draft.invigilators.map((inv, idx) => (
-                      <tr key={idx}>
-                        <td>
-                          <input
-                            aria-label={`Invigilator ${idx + 1} name`}
-                            className="input"
-                            style={{ width: "100%" }}
-                            value={inv.name}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setDraft((d) => ({
-                                ...d,
-                                invigilators: d.invigilators.map((x, i) =>
-                                  i === idx ? { ...x, name: val } : x
-                                ),
-                              }));
-                            }}
-                          />
-                        </td>
-                        <td>
-                          <div className="row" style={{ gap: 6 }}>
-                            {validDays.map((day) => {
-                              const checked = inv.available_days.includes(day);
-                              return (
-                                <label key={day} className="check-chip">
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() => {
-                                      setDraft((d) => ({
-                                        ...d,
-                                        invigilators: d.invigilators.map((x, i) => {
-                                          if (i !== idx) return x;
-                                          const next = checked
-                                            ? x.available_days.filter((dd) => dd !== day)
-                                            : [...x.available_days, day];
-                                          return { ...x, available_days: next };
-                                        }),
-                                      }));
-                                    }}
-                                  />
-                                  <span>{day}</span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn-icon"
-                            aria-label={`Remove invigilator ${idx + 1}`}
-                            onClick={() =>
-                              setDraft((d) => ({
-                                ...d,
-                                invigilators: d.invigilators.filter((_, i) => i !== idx),
-                              }))
-                            }
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* 4. Exams */}
-            <div>
-              <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                <strong style={{ fontSize: "0.88rem" }}>4. Exams to Schedule</strong>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() =>
-                    setDraft((d) => ({
-                      ...d,
-                      exams: [
-                        ...d.exams,
-                        {
-                          code: `EX-0${d.exams.length + 1}`,
-                          course_code: "",
-                          course_name: "",
-                          section_codes_text: "",
-                          common_group: "",
-                          invigilators: invigilatorNames.slice(0, 1),
-                          min_capacity: 0,
-                          allowed_slots: [],
-                        },
-                      ],
-                    }))
-                  }
-                >
-                  <Plus size={13} />
-                  Add Exam
-                </button>
-              </div>
-
-              <div className="stack">
-                {draft.exams.map((ex, idx) => (
-                  <div key={idx} className="exam-row-card">
-                    <div className="exam-row-header">
-                      <span style={{ fontSize: "0.875rem", fontWeight: 600 }}>Exam #{idx + 1}</span>
-                      <button
-                        type="button"
-                        className="btn-icon"
-                        aria-label={`Remove exam ${idx + 1}`}
-                        onClick={() =>
-                          setDraft((d) => ({
-                            ...d,
-                            exams: d.exams.filter((_, i) => i !== idx),
-                          }))
-                        }
-                      >
-                        <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
-                      </button>
+                        </div>
+                      ))}
                     </div>
+                  )}
+                </div>
 
-                    <div className="form-grid">
-                      <div className="field">
-                        <label htmlFor={`ex-code-${idx}`}>Exam Code</label>
-                        <input
-                          id={`ex-code-${idx}`}
-                          className="input mono"
-                          value={ex.code}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setDraft((d) => ({
-                              ...d,
-                              exams: d.exams.map((x, i) => (i === idx ? { ...x, code: val } : x)),
-                            }));
-                          }}
-                        />
-                      </div>
-                      <div className="field">
-                        <label htmlFor={`ex-ccode-${idx}`}>Course Code</label>
-                        <input
-                          id={`ex-ccode-${idx}`}
-                          className="input mono"
-                          placeholder="e.g. COMP101"
-                          value={ex.course_code}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setDraft((d) => ({
-                              ...d,
-                              exams: d.exams.map((x, i) =>
-                                i === idx ? { ...x, course_code: val } : x
-                              ),
-                            }));
-                          }}
-                        />
-                      </div>
-                      <div className="field">
-                        <label htmlFor={`ex-cname-${idx}`}>Course Name</label>
-                        <input
-                          id={`ex-cname-${idx}`}
-                          className="input"
-                          placeholder="e.g. Data Structures"
-                          value={ex.course_name}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setDraft((d) => ({
-                              ...d,
-                              exams: d.exams.map((x, i) =>
-                                i === idx ? { ...x, course_name: val } : x
-                              ),
-                            }));
-                          }}
-                        />
-                      </div>
-                      <div className="field">
-                        <label htmlFor={`ex-secs-${idx}`}>Section Codes (comma-separated)</label>
-                        <input
-                          id={`ex-secs-${idx}`}
-                          className="input mono"
-                          placeholder="e.g. CS-2A, CS-2B"
-                          value={ex.section_codes_text}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setDraft((d) => ({
-                              ...d,
-                              exams: d.exams.map((x, i) =>
-                                i === idx ? { ...x, section_codes_text: val } : x
-                              ),
-                            }));
-                          }}
-                        />
-                      </div>
-                      <div className="field">
-                        <label htmlFor={`ex-cap-${idx}`}>Minimum Capacity (0 = auto)</label>
-                        <input
-                          id={`ex-cap-${idx}`}
-                          type="number"
-                          min={0}
-                          className="input mono"
-                          value={ex.min_capacity}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            setDraft((d) => ({
-                              ...d,
-                              exams: d.exams.map((x, i) =>
-                                i === idx ? { ...x, min_capacity: val } : x
-                              ),
-                            }));
-                          }}
-                        />
-                      </div>
-                      <div className="field">
-                        <label htmlFor={`ex-grp-${idx}`}>Common-Exam Group (optional)</label>
-                        <input
-                          id={`ex-grp-${idx}`}
-                          className="input"
-                          placeholder="Same group = same slot"
-                          value={ex.common_group}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setDraft((d) => ({
-                              ...d,
-                              exams: d.exams.map((x, i) =>
-                                i === idx ? { ...x, common_group: val } : x
-                              ),
-                            }));
-                          }}
-                        />
-                      </div>
-                    </div>
+                {/* Daily Exam Slots */}
+                <div>
+                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                    <strong style={{ fontSize: "0.875rem" }}>Daily Exam Slots ({draft.slots.length})</strong>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        updateDraft((d) => ({
+                          ...d,
+                          slots: [
+                            ...d.slots,
+                            {
+                              code: `S${d.slots.length + 1}`,
+                              label: "",
+                              sort_order: d.slots.length + 1,
+                              start_time: "",
+                              duration_minutes: "90",
+                            },
+                          ],
+                        }))
+                      }
+                    >
+                      <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
+                      Add Slot
+                    </button>
+                  </div>
 
-                    {draft.slots.length > 0 && (
-                      <div className="row" style={{ marginTop: 10, gap: 8 }}>
-                        <span style={{ fontSize: "0.8125rem", fontWeight: 500, color: "var(--text-secondary)" }}>
-                          Allowed shifts (blank = any):
-                        </span>
-                        {draft.slots
-                          .map((s) => s.code.trim())
-                          .filter(Boolean)
-                          .map((code) => {
-                            const checked = ex.allowed_slots.includes(code);
-                            return (
-                              <label key={code} className="check-pill">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() => {
-                                    setDraft((d) => ({
-                                      ...d,
-                                      exams: d.exams.map((x, i) => {
-                                        if (i !== idx) return x;
-                                        const next = checked
-                                          ? x.allowed_slots.filter((c) => c !== code)
-                                          : [...x.allowed_slots, code];
-                                        return { ...x, allowed_slots: next };
-                                      }),
-                                    }));
-                                  }}
-                                />
-                                <span className="mono">{code}</span>
-                              </label>
-                            );
-                          })}
-                      </div>
-                    )}
-
-                    {invigilatorNames.length > 0 && (
-                      <div className="row" style={{ marginTop: 12, gap: 8 }}>
-                        <span style={{ fontSize: "0.8125rem", fontWeight: 500, color: "var(--text-secondary)" }}>
-                          Invigilators:
-                        </span>
-                        {invigilatorNames.map((name) => {
-                          const checked = ex.invigilators.includes(name);
-                          return (
-                            <label key={name} className="check-chip">
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 100 }}>Code</th>
+                          <th>Label</th>
+                          <th style={{ width: 110 }}>Start (EC)</th>
+                          <th style={{ width: 110 }}>Duration (min)</th>
+                          <th style={{ width: 80 }}>Order</th>
+                          <th style={{ width: 52 }}>
+                            <span className="sr-only">Remove slot</span>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {draft.slots.map((slot, idx) => (
+                          <tr key={idx}>
+                            <td>
                               <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => {
-                                  setDraft((d) => ({
+                                aria-label={`Slot ${idx + 1} code`}
+                                className="input mono"
+                                value={slot.code}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  updateDraft((d) => ({
                                     ...d,
-                                    exams: d.exams.map((x, i) => {
-                                      if (i !== idx) return x;
-                                      const next = checked
-                                        ? x.invigilators.filter((n) => n !== name)
-                                        : [...x.invigilators, name];
-                                      return { ...x, invigilators: next };
-                                    }),
+                                    slots: d.slots.map((s, i) => (i === idx ? { ...s, code: val } : s)),
                                   }));
                                 }}
                               />
-                              <span>{name}</span>
-                            </label>
-                          );
-                        })}
+                            </td>
+                            <td>
+                              <input
+                                aria-label={`Slot ${idx + 1} label`}
+                                className="input"
+                                placeholder="e.g. Morning (2:30-4:00 EC)"
+                                value={slot.label}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  updateDraft((d) => ({
+                                    ...d,
+                                    slots: d.slots.map((s, i) => (i === idx ? { ...s, label: val } : s)),
+                                  }));
+                                }}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                aria-label={`Slot ${idx + 1} start time`}
+                                className="input mono"
+                                placeholder="2:30"
+                                value={slot.start_time}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  updateDraft((d) => ({
+                                    ...d,
+                                    slots: d.slots.map((s, i) =>
+                                      i === idx ? { ...s, start_time: val } : s
+                                    ),
+                                  }));
+                                }}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                aria-label={`Slot ${idx + 1} duration minutes`}
+                                type="number"
+                                min={15}
+                                max={480}
+                                className="input mono"
+                                placeholder="180"
+                                value={slot.duration_minutes}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  updateDraft((d) => ({
+                                    ...d,
+                                    slots: d.slots.map((s, i) =>
+                                      i === idx ? { ...s, duration_minutes: val } : s
+                                    ),
+                                  }));
+                                }}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                aria-label={`Slot ${idx + 1} order`}
+                                type="number"
+                                min={0}
+                                className="input mono"
+                                value={slot.sort_order}
+                                onChange={(e) => {
+                                  const parsed = Number(e.target.value);
+                                  const val = Number.isFinite(parsed) ? parsed : 0;
+                                  updateDraft((d) => ({
+                                    ...d,
+                                    slots: d.slots.map((s, i) =>
+                                      i === idx ? { ...s, sort_order: val } : s
+                                    ),
+                                  }));
+                                }}
+                              />
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="btn-icon"
+                                aria-label={`Remove slot ${idx + 1}`}
+                                onClick={() =>
+                                  updateDraft((d) => ({
+                                    ...d,
+                                    slots: d.slots.filter((_, i) => i !== idx),
+                                  }))
+                                }
+                              >
+                                <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </section>
+
+              {/* Exam Halls / Rooms Panel */}
+              {selectedTermId && <ExamHallsPanel termId={selectedTermId} />}
+
+              {/* Invigilators (Optional) — collapsed by default, searchable + paginated (20/page) */}
+              <section className="card" style={{ marginBottom: 0 }} aria-labelledby="exam-invig-heading">
+                <div className="row" style={{ justifyContent: "space-between", gap: 12 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ padding: "0 6px", fontWeight: 600, color: "var(--text)" }}
+                    aria-expanded={showInvigilators}
+                    onClick={() => setShowInvigilators((v) => !v)}
+                    data-testid="toggle-invigilators-btn"
+                  >
+                    {showInvigilators ? (
+                      <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
+                    )}
+                    <Users size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <span id="exam-invig-heading">
+                      Invigilators (Optional) — {draft.invigilators.length}
+                    </span>
+                  </button>
+
+                  {showInvigilators && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        updateDraft((d) => ({
+                          ...d,
+                          invigilators: [
+                            ...d.invigilators,
+                            {
+                              name: `Invigilator ${d.invigilators.length + 1}`,
+                              available_days: [...validDays],
+                            },
+                          ],
+                        }));
+                      }}
+                    >
+                      <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
+                      Add Invigilator
+                    </button>
+                  )}
+                </div>
+
+                {showInvigilators && (
+                  <div style={{ marginTop: 14 }}>
+                    <div className="field" style={{ maxWidth: 340, marginBottom: 12 }}>
+                      <label htmlFor="invig-search" className="sr-only">
+                        Search invigilators
+                      </label>
+                      <div style={{ position: "relative" }}>
+                        <Search
+                          size={14}
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                          style={{
+                            position: "absolute",
+                            left: 10,
+                            top: "50%",
+                            transform: "translateY(-50%)",
+                            color: "var(--text-muted)",
+                            pointerEvents: "none",
+                          }}
+                        />
+                        <input
+                          id="invig-search"
+                          type="search"
+                          className="input"
+                          style={{ paddingLeft: 32 }}
+                          placeholder="Search invigilators by name…"
+                          value={invigSearch}
+                          onChange={(e) => {
+                            setInvigSearch(e.target.value);
+                            setInvigPage(0);
+                          }}
+                        />
                       </div>
+                    </div>
+
+                    {filteredInvigilators.length === 0 ? (
+                      <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+                        {draft.invigilators.length === 0
+                          ? "No invigilators configured yet. You can leave this empty if invigilators are assigned separately."
+                          : "No invigilators match your search."}
+                      </p>
+                    ) : (
+                      <>
+                        <div className="table-wrap">
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th style={{ width: 220 }}>Name</th>
+                                <th>Available Days</th>
+                                <th style={{ width: 52 }}>
+                                  <span className="sr-only">Remove invigilator</span>
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {visibleInvigilators.map(({ inv, index }) => (
+                                <tr key={index}>
+                                  <td>
+                                    <input
+                                      aria-label={`Invigilator ${index + 1} name`}
+                                      className="input"
+                                      value={inv.name}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        updateDraft((d) => ({
+                                          ...d,
+                                          invigilators: d.invigilators.map((x, i) =>
+                                            i === index ? { ...x, name: val } : x
+                                          ),
+                                        }));
+                                      }}
+                                    />
+                                  </td>
+                                  <td>
+                                    <div className="row" style={{ gap: 6 }}>
+                                      {validDays.length === 0 ? (
+                                        <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                                          Add exam days above first
+                                        </span>
+                                      ) : (
+                                        validDays.map((day) => {
+                                          const checked = inv.available_days.includes(day);
+                                          return (
+                                            <label key={day} className="check-chip">
+                                              <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                onChange={() => {
+                                                  updateDraft((d) => ({
+                                                    ...d,
+                                                    invigilators: d.invigilators.map((x, i) => {
+                                                      if (i !== index) return x;
+                                                      const next = checked
+                                                        ? x.available_days.filter((dd) => dd !== day)
+                                                        : [...x.available_days, day];
+                                                      return { ...x, available_days: next };
+                                                    }),
+                                                  }));
+                                                }}
+                                              />
+                                              <span className="mono">{day}</span>
+                                            </label>
+                                          );
+                                        })
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <button
+                                      type="button"
+                                      className="btn-icon"
+                                      aria-label={`Remove invigilator ${index + 1}`}
+                                      onClick={() =>
+                                        updateDraft((d) => ({
+                                          ...d,
+                                          invigilators: d.invigilators.filter((_, i) => i !== index),
+                                        }))
+                                      }
+                                    >
+                                      <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {filteredInvigilators.length > INVIGILATORS_PAGE_SIZE && (
+                          <div className="row" style={{ justifyContent: "space-between", marginTop: 10 }}>
+                            <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+                              Showing {safeInvigPage * INVIGILATORS_PAGE_SIZE + 1}–
+                              {Math.min(
+                                (safeInvigPage + 1) * INVIGILATORS_PAGE_SIZE,
+                                filteredInvigilators.length
+                              )}{" "}
+                              of {filteredInvigilators.length}
+                            </span>
+                            <div className="row" style={{ gap: 8 }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={safeInvigPage === 0}
+                                onClick={() => setInvigPage((p) => Math.max(0, p - 1))}
+                              >
+                                Previous
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={safeInvigPage >= invigTotalPages - 1}
+                                onClick={() =>
+                                  setInvigPage((p) => Math.min(invigTotalPages - 1, p + 1))
+                                }
+                              >
+                                Next
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="row">
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={setupMutation.isPending}
-              >
-                <Save size={15} strokeWidth={1.5} aria-hidden="true" />
-                <span>{setupMutation.isPending ? "Saving…" : "Save Exam Setup"}</span>
-              </button>
-            </div>
-          </form>
-
-          {/* Optional Collapsible Advanced JSON Editor */}
-          {showAdvancedJson && (
-            <div style={{ marginTop: 18, borderTop: "1px solid var(--border)", paddingTop: 14 }}>
-              <div className="field">
-                <label htmlFor="exam-setup-json">Advanced Exam Setup JSON</label>
-                <textarea
-                  id="exam-setup-json"
-                  className="textarea mono"
-                  rows={10}
-                  style={{ fontSize: "0.8rem" }}
-                  value={advancedJson}
-                  onChange={(e) => setAdvancedJson(e.target.value)}
-                />
-              </div>
-              <div className="row" style={{ marginTop: 10 }}>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  disabled={setupMutation.isPending}
-                  onClick={handleSaveAdvancedJson}
-                >
-                  Save JSON Directly
-                </button>
-              </div>
+                )}
+              </section>
             </div>
           )}
-        </section>
+
+          {/* TAB 4: Import & Validate */}
+          {activeTab === "import" && selectedTermId && (
+            <div
+              id="exam-panel-import"
+              role="tabpanel"
+              aria-labelledby="exam-tab-import"
+            >
+              <ExamImportValidateTab
+                termId={selectedTermId}
+                subTab={importSubTab}
+                onSubTabChange={handleSelectImportSubTab}
+                onBanner={setBanner}
+                onWarnings={setSetupWarnings}
+              />
+            </div>
+          )}
+        </>
       )}
 
-      {/* Exam Versions Table */}
-      <section className="card" aria-labelledby="exam-versions-heading">
-        <div className="card-header">
-          <h2 id="exam-versions-heading" className="card-title">
-            Exam Schedule Versions ({versionList.length} / 10 max)
-          </h2>
-        </div>
-
-        {versionsQuery.isLoading && (
-          <p style={{ color: "var(--text-muted)" }}>Loading exam versions...</p>
-        )}
-        {!versionsQuery.isLoading && versionList.length === 0 && (
-          <EmptyState
-            icon={<GraduationCap size={18} />}
-            title="No exam versions generated yet"
-            description="Configure exam days, slots, invigilators, and exams above, then click Generate Exam Schedule."
-          />
-        )}
-
-        {versionList.length > 0 && (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Version</th>
-                  <th>Status</th>
-                  <th>Schedule Quality</th>
-                  <th>Rule Checks</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {versionList.map((v) => {
-                  const vCount = v.violations_count ?? 0;
-                  const blocked = vCount > 0;
-                  return (
-                    <tr key={v.id}>
-                      <td>
-                        <strong>v{v.version_number}</strong>
-                      </td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            v.status === "published" ? "badge-success" : "badge-neutral"
-                          }`}
-                        >
-                          {v.status}
-                        </span>
-                      </td>
-                      <td>
-                        {(() => {
-                          const q = formatSolverQuality(v.solver_status);
-                          return (
-                            <span title={q.tooltip || undefined} style={{ cursor: q.tooltip ? "help" : undefined }}>
-                              {q.label}
-                            </span>
-                          );
-                        })()}
-                      </td>
-                      <td>
-                        <span
-                          className={`badge ${vCount === 0 ? "badge-success" : "badge-danger"}`}
-                        >
-                          {vCount} {vCount === 1 ? "violation" : "violations"}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="row">
-                          <Link
-                            to={`/staff/timetable/versions/${v.id}`}
-                            className="btn btn-sm btn-primary"
-                          >
-                            Open
-                          </Link>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={blocked}
-                            title={
-                              blocked
-                                ? `Export disabled while ${vCount} violation(s) exist.`
-                                : undefined
-                            }
-                            onClick={() =>
-                              setExportModal({
-                                versionId: v.id,
-                                versionNumber: v.version_number,
-                                isPublished: v.status === "published",
-                                format: "pdf",
-                              })
-                            }
-                          >
-                            <Download size={13} />
-                            Export PDF
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={blocked}
-                            title={
-                              blocked
-                                ? `Export disabled while ${vCount} violation(s) exist.`
-                                : undefined
-                            }
-                            onClick={() =>
-                              setExportModal({
-                                versionId: v.id,
-                                versionNumber: v.version_number,
-                                isPublished: v.status === "published",
-                                format: "excel",
-                              })
-                            }
-                          >
-                            <FileSpreadsheet size={13} />
-                            Export Excel
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      {editingExamModal && (
+        <ExamEditModal
+          mode={editingExamModal.mode}
+          initialExam={editingExamModal.exam}
+          examDays={draft.exam_days}
+          slots={draft.slots}
+          invigilatorNames={invigilatorNames}
+          onClose={() => setEditingExamModal(null)}
+          onSave={handleApplyExamModal}
+        />
+      )}
 
       {exportModal && (
         <ExportExamModal

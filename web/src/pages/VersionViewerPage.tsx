@@ -14,9 +14,11 @@ import {
   Lock,
   Move,
   Redo2,
+  Search,
   Undo2,
   UserCheck,
   Users,
+  X,
 } from "lucide-react";
 import {
   api,
@@ -40,6 +42,7 @@ import {
   entryKey,
   formatReasonLine,
 } from "../components/BduGrid";
+import { ExamMoveModal } from "../components/ExamMoveModal";
 import { ExportExamModal } from "../components/ExportExamModal";
 import { ExportPdfModal, type PdfExportScope } from "../components/ExportPdfModal";
 import { MoveDestinationModal } from "../components/MoveDestinationModal";
@@ -205,6 +208,8 @@ export function VersionViewerPage() {
     text: string;
   } | null>(null);
   const [examExportFormat, setExamExportFormat] = useState<"pdf" | "excel" | null>(null);
+  const [examSearch, setExamSearch] = useState("");
+  const [movingExam, setMovingExam] = useState<ExamPlacement | null>(null);
 
   const versionQuery = useQuery({
     queryKey: ["timetable", "version", numericId],
@@ -271,6 +276,25 @@ export function VersionViewerPage() {
     () => (version && isExam ? (version.placements as ExamPlacement[]) : []),
     [version, isExam]
   );
+
+  const filteredExamPlacements = useMemo(() => {
+    const q = examSearch.trim().toLowerCase();
+    if (!q) return examPlacements;
+    return examPlacements.filter((p) => {
+      const haystack = [
+        p.exam_code,
+        p.course_code,
+        p.course_name,
+        p.section_codes?.join(" "),
+        p.room_code,
+        p.common_group,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [examPlacements, examSearch]);
 
   useEffect(() => {
     if (classPlacements.length > 0 && !selectedPlacementKey) {
@@ -1715,17 +1739,117 @@ export function VersionViewerPage() {
       ) : (
         /* Exam Schedule Grid */
         <section className="card" aria-labelledby="exam-grid-heading">
-          <div className="card-header">
+          <div className="card-header" style={{ flexWrap: "wrap", gap: 12 }}>
             <h2 id="exam-grid-heading" className="card-title">
               Exam Schedule Grid ({examPlacements.length} exams placed)
             </h2>
+            {examPlacements.length > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  flex: "1 1 260px",
+                  maxWidth: 420,
+                  marginLeft: "auto",
+                }}
+              >
+                <div style={{ position: "relative", flex: 1 }}>
+                  <label htmlFor="exam-grid-search" className="sr-only">
+                    Filter exams
+                  </label>
+                  <Search
+                    size={14}
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      left: 10,
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      color: "var(--text-muted)",
+                      pointerEvents: "none",
+                    }}
+                  />
+                  <input
+                    id="exam-grid-search"
+                    type="search"
+                    className="input"
+                    data-testid="exam-grid-search"
+                    placeholder="Filter by course, section, room, or common group…"
+                    value={examSearch}
+                    onChange={(e) => setExamSearch(e.target.value)}
+                    style={{ paddingLeft: 32, paddingRight: examSearch ? 30 : 10, height: 34 }}
+                  />
+                  {examSearch && (
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      aria-label="Clear exam filter"
+                      onClick={() => setExamSearch("")}
+                      style={{
+                        position: "absolute",
+                        right: 2,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        width: 26,
+                        height: 26,
+                      }}
+                    >
+                      <X size={13} strokeWidth={1.5} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+                {examSearch.trim() && (
+                  <span
+                    className="badge badge-neutral"
+                    data-testid="exam-filter-count"
+                    style={{ whiteSpace: "nowrap" }}
+                  >
+                    {filteredExamPlacements.length} of {examPlacements.length}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
+
+          {isPublished && examPlacements.length > 0 && (
+            <div className="alert alert-info" role="status" data-testid="exam-published-lock-banner">
+              <Lock size={16} strokeWidth={1.5} aria-hidden="true" />
+              <div className="alert-body">
+                <strong>Published exam schedule is locked.</strong> Click <strong>Unpublish</strong>{" "}
+                above before moving or swapping exams.
+              </div>
+            </div>
+          )}
 
           {examPlacements.length === 0 ? (
             <EmptyState
               title="No exam placements"
               description="This exam version does not contain any placed exams."
             />
+          ) : filteredExamPlacements.length === 0 ? (
+            <div
+              style={{
+                padding: "24px 16px",
+                textAlign: "center",
+                color: "var(--text-muted)",
+                background: "var(--bg-subtle)",
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--border)",
+              }}
+            >
+              <p style={{ margin: "0 0 10px" }}>
+                No exams match &ldquo;{examSearch}&rdquo;.
+              </p>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setExamSearch("")}
+              >
+                Clear filter
+              </button>
+            </div>
           ) : (
             <div className="bdu-grid-wrap">
               <table className="bdu-grid" aria-label="Exam Schedule Grid">
@@ -1766,7 +1890,7 @@ export function VersionViewerPage() {
                         )}
                       </td>
                       {examDays.map((day) => {
-                        const cellExams = examPlacements.filter(
+                        const cellExams = filteredExamPlacements.filter(
                           (p) => p.day === day && p.slot_code === slot.code
                         );
                         return (
@@ -1790,11 +1914,35 @@ export function VersionViewerPage() {
                                     {ex.section_codes.join(", ")}
                                   </span>
                                 )}
+                                {ex.common_group && (
+                                  <div className="cell-tags">
+                                    <span className="cell-tag">{ex.common_group}</span>
+                                  </div>
+                                )}
                                 <span className="cell-room">{ex.room_code}</span>
                                 {ex.invigilators && ex.invigilators.length > 0 && (
                                   <span className="cell-teacher">
                                     {ex.invigilators.join(", ")}
                                   </span>
+                                )}
+                                {!isPublished && (
+                                  <div style={{ marginTop: 4 }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      aria-label={`Move / Swap ${ex.course_code || ex.exam_code}`}
+                                      onClick={() => setMovingExam(ex)}
+                                      style={{
+                                        height: 24,
+                                        padding: "0 8px",
+                                        fontSize: "0.72rem",
+                                        gap: 4,
+                                      }}
+                                    >
+                                      <ArrowLeftRight size={11} strokeWidth={1.5} aria-hidden="true" />
+                                      <span>Move / Swap</span>
+                                    </button>
+                                  </div>
                                 )}
                               </div>
                             ))}
@@ -1849,6 +1997,26 @@ export function VersionViewerPage() {
           onClose={() => setExamExportFormat(null)}
           onConfirmPdf={(layout) => void handleExport("pdf", "full", layout, "bdu")}
           onConfirmExcel={(layout) => void handleExport("excel", "full", "bdu", layout)}
+        />
+      )}
+      {/* Exam Manual Move / Swap Modal */}
+      {movingExam && isExam && !isPublished && (
+        <ExamMoveModal
+          versionId={version.id}
+          termId={version.term_id}
+          exam={movingExam}
+          allPlacements={examPlacements}
+          examDays={examDays}
+          examSlots={examSlots}
+          onClose={() => setMovingExam(null)}
+          onSuccess={(message) => {
+            setMovingExam(null);
+            setActionBanner({
+              kind: "success",
+              text: message || "Exam placement updated (0 violations).",
+            });
+            refreshAllVersionData();
+          }}
         />
       )}
     </div>

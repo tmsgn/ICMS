@@ -245,9 +245,24 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     expect(screen.getByText(/Cafeteria Gate Check-In/i)).toBeInTheDocument();
   });
 
-  it("exam schedule structured form validates inline and submits structured payload without JSON editing", async () => {
+  it("exam schedule 4-tab UI opens ExamEditModal with searchable invigilator picker, pinned date/shift, and zero inline checkbox wall", async () => {
     setToken("officer-token");
     let savedPayload: Record<string, unknown> | null = null;
+    const manyInvigilators = Array.from({ length: 136 }, (_, i) => ({
+      name: `Instructor ${String(i + 1).padStart(3, "0")}`,
+      available_days: ["7/3/2019", "8/3/2019"],
+    }));
+    const manyExams = Array.from({ length: 30 }, (_, i) => ({
+      code: `EX-${String(i + 1).padStart(2, "0")}`,
+      course_code: `CS${200 + i}`,
+      course_name: `Course ${i + 1}`,
+      section_codes: [`CS-${(i % 4) + 1}A`],
+      common_group: "",
+      invigilators: [],
+      min_capacity: 0,
+      allowed_slots: [],
+    }));
+
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/auth/me")) {
@@ -264,9 +279,22 @@ describe("W5: Public Timetable & Exam Schedule", () => {
       if (url.includes("/timetable/terms/3/versions?schedule_type=exam")) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
+      if (url.endsWith("/timetable/terms/3/exams/setup") && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            term_id: 3,
+            has_setup: true,
+            exam_days: ["7/3/2019", "8/3/2019"],
+            slots: [{ code: "S1", label: "Morning 1 (2:30-4:00 EC)", sort_order: 1, start_time: "2:30", duration_minutes: 90 }],
+            invigilators: manyInvigilators,
+            exams: manyExams,
+          }),
+          { status: 200 }
+        );
+      }
       if (url.endsWith("/timetable/terms/3/exams/setup") && init?.method === "POST") {
         savedPayload = JSON.parse(String(init.body));
-        return new Response(JSON.stringify({ term_id: 3, exams: 2, slots: 2 }), { status: 200 });
+        return new Response(JSON.stringify({ term_id: 3, exams: 31, slots: 1 }), { status: 200 });
       }
       return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
     });
@@ -274,29 +302,63 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     const user = userEvent.setup();
     wrap(<ExamSchedulePage pollIntervalMs={30} />);
 
-    // Structured form visible by default, Advanced JSON collapsed
-    expect(await screen.findByText(/1\. Exam Days/i)).toBeInTheDocument();
+    // Default tab is Schedule & Versions; wait for setup KPI count
+    expect(await screen.findByRole("tab", { name: /Exams \(30\)/i })).toBeInTheDocument();
+
+    // Switch to Exams tab -> paginated to 25 rows, ZERO inline checkboxes for 136 invigilators!
+    await user.click(screen.getByRole("tab", { name: /Exams \(30\)/i }));
+    const examPanel = await screen.findByRole("tabpanel", { name: /Exams \(30\)/i });
+    expect(examPanel.querySelectorAll("tbody tr")).toHaveLength(25);
+    expect(examPanel.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
     expect(screen.queryByLabelText(/Advanced Exam Setup JSON/i)).not.toBeInTheDocument();
 
-    // Add a second exam with empty required fields -> inline validation blocks submit
+    // Edit first exam -> opens ExamEditModal with searchable invigilator picker & Pinned Date/Shift
+    await user.click(screen.getByRole("button", { name: /Edit exam CS200/i }));
+    const modal = await screen.findByTestId("exam-edit-modal");
+    expect(modal).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/Pinned Date/i), "8/3/2019");
+    await user.selectOptions(screen.getByLabelText(/Pinned Shift/i), "S1");
+
+    const invInput = screen.getByLabelText(/Invigilators \(optional\)/i);
+    await user.click(invInput);
+    const listbox = await screen.findByRole("listbox", { name: /Matching invigilators/i });
+    // Shows at most 10 suggestions instead of rendering 136 checkboxes
+    expect(listbox.querySelectorAll('[role="option"]').length).toBeLessThanOrEqual(10);
+
+    await user.type(invInput, "135");
+    await user.click(await screen.findByRole("option", { name: /Instructor 135/i }));
+    expect(modal).toHaveTextContent("Instructor 135");
+
+    await user.click(screen.getByRole("button", { name: /Apply Changes/i }));
+    expect(screen.queryByTestId("exam-edit-modal")).not.toBeInTheDocument();
+    expect(await screen.findByTestId("exam-unsaved-indicator")).toBeInTheDocument();
+
+    // Add a new exam with inline validation inside modal
     await user.click(screen.getByRole("button", { name: /Add Exam/i }));
-    await user.click(screen.getByRole("button", { name: /Save Exam Setup/i }));
-    expect(await screen.findByTestId("exam-validation-errors")).toHaveTextContent(
-      /Exam #2 needs both a course code and course name/i
-    );
+    await user.click(screen.getByRole("button", { name: /Add to Draft/i }));
+    expect(await screen.findByTestId("exam-modal-errors")).toHaveTextContent(/Course code is required/i);
 
-    // Fill Exam #2 fields and submit
-    await user.type(screen.getByLabelText("Course Code", { selector: "#ex-ccode-1" }), "CS202");
-    await user.type(screen.getByLabelText("Course Name", { selector: "#ex-cname-1" }), "Algorithms");
-    await user.type(screen.getByLabelText(/Section Codes/i, { selector: "#ex-secs-1" }), "CS-2B");
-    await user.click(screen.getByRole("button", { name: /Save Exam Setup/i }));
+    await user.type(screen.getByLabelText(/Course Code/i), "CS999");
+    await user.type(screen.getByLabelText(/Course Name/i), "Algorithms");
+    await user.type(screen.getByLabelText(/Section Codes/i), "CS-2B");
+    await user.click(screen.getByRole("button", { name: /Add to Draft/i }));
 
-    expect(await screen.findByText(/Saved exam setup: 2 exam\(s\)/i)).toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: /Save Changes/i })[0]);
+    expect(await screen.findByText(/Saved exam setup: 31 exam\(s\)/i)).toBeInTheDocument();
     expect(savedPayload).not.toBeNull();
-  });
+    const examsSaved = (savedPayload as unknown as { exams: Array<Record<string, unknown>> }).exams;
+    expect(examsSaved[0].fixed_day).toBe("8/3/2019");
+    expect(examsSaved[0].fixed_slot_code).toBe("S1");
+    expect(examsSaved[0].invigilators).toEqual(["Instructor 135"]);
+  }, 15000);
 
-  it("loads saved exam setup from GET /exams/setup and displays referenced-item warnings", async () => {
+  it("loads saved exam setup, applies Mid/Final presets, manages Exam Halls (including 409 error), and guards Generate against double-submit", async () => {
     setToken("officer-token");
+    let generateCalls = 0;
+    const rooms = [
+      { id: 10, code: "HALL-1A", building: "B1", capacity: 120, room_type: "lecture_hall", display_name: "Hall 1A" },
+    ];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/auth/me")) {
@@ -319,7 +381,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
             term_id: 4,
             has_setup: true,
             exam_days: ["7/3/2019", "8/3/2019"],
-            slots: [{ code: "AM", label: "Morning (2:30 EC)", sort_order: 0 }],
+            slots: [{ code: "AM", label: "Morning (2:30 EC)", sort_order: 0, start_time: "2:30", duration_minutes: 180 }],
             invigilators: [{ name: "Inv Alpha", available_days: ["7/3/2019"] }],
             exams: [
               {
@@ -341,29 +403,80 @@ describe("W5: Public Timetable & Exam Schedule", () => {
           JSON.stringify({
             term_id: 4,
             exams: 1,
-            slots: 1,
+            slots: 3,
             warnings: ["Exam 'EX-OLD' was kept because an existing exam version references it."],
           }),
           { status: 200 }
         );
       }
+      if (url.endsWith("/timetable/terms/4/exams/generate") && init?.method === "POST") {
+        generateCalls += 1;
+        await new Promise((r) => setTimeout(r, 80));
+        return new Response(JSON.stringify({ job_id: 501, status: "queued", seed: 1 }), { status: 202 });
+      }
+      if (url.endsWith("/timetable/jobs/501")) {
+        return new Response(
+          JSON.stringify({ job_id: 501, term_id: 4, schedule_type: "exam", status: "queued", seed: 1, version_id: null, diagnostics: [], error_message: null, started_at: null, finished_at: null }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms/4/rooms") && (!init?.method || init.method === "GET")) {
+        return new Response(JSON.stringify(rooms), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/4/rooms") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        const added = { id: 11, code: body.code, building: body.building || "", capacity: body.capacity, room_type: body.room_type || "lecture_hall", display_name: body.code };
+        rooms.push(added);
+        return new Response(JSON.stringify(added), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/4/rooms/10") && init?.method === "DELETE") {
+        return new Response(JSON.stringify({ detail: "Room HALL-1A is used by an existing exam placement." }), { status: 409 });
+      }
       return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
     });
 
     const user = userEvent.setup();
-    wrap(<ExamSchedulePage pollIntervalMs={30} />);
+    wrap(<ExamSchedulePage pollIntervalMs={500} />);
 
+    // Rapid double-click on Generate Exam Schedule fires only ONCE
+    const genBtn = await screen.findByRole("button", { name: /Generate Exam Schedule/i });
+    await user.dblClick(genBtn);
+    await screen.findByTestId("exam-job-panel");
+    expect(generateCalls).toBe(1);
+
+    // Switch to Days, Slots & Halls tab
+    await user.click(screen.getByRole("tab", { name: /Days, Slots & Halls/i }));
     expect(await screen.findByDisplayValue("7/3/2019")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("Analysis of Algorithms")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Save Exam Setup/i }));
+    // Invigilators collapsed by default
+    expect(screen.getByTestId("toggle-invigilators-btn")).toHaveAttribute("aria-expanded", "false");
+
+    // Apply Mid-Exam Preset (90 min: 2:30, 4:00, 8:00) -> 3 slots, then Final-Exam Preset -> 2 slots, then back to Mid
+    await user.click(screen.getByRole("button", { name: /Mid-Exam Preset/i }));
+    expect(screen.getByDisplayValue("4:00")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Final-Exam Preset/i }));
+    expect(screen.queryByDisplayValue("4:00")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Mid-Exam Preset/i }));
+
+    // Add a new exam hall
+    await user.type(screen.getByLabelText(/Hall Code/i), "HALL-2B");
+    await user.click(screen.getByRole("button", { name: /Add Hall/i }));
+    expect(await screen.findByText(/Saved hall HALL-2B/i)).toBeInTheDocument();
+
+    // Attempt to delete HALL-1A -> shows 409 error cleanly
+    await user.click(screen.getByRole("button", { name: /Delete hall HALL-1A/i }));
+    expect(await screen.findByTestId("exam-halls-feedback")).toHaveTextContent(/used by an existing exam placement/i);
+
+    // Save setup -> displays referenced-item warning
+    await user.click(screen.getAllByRole("button", { name: /Save Changes/i })[0]);
     expect(await screen.findByTestId("exam-setup-warnings")).toHaveTextContent(
       /Exam 'EX-OLD' was kept/i
     );
   });
 
-  it("supports Stage E3 exam workbook preview/confirm, derive from offerings, and BDU flat-sheet validation", async () => {
+  it("supports Stage E3 exam workbook preview/confirm, derive from offerings with exclude & same_title badge, and BDU flat-sheet validation", async () => {
     setToken("officer-token");
+    let confirmOfferingsBody: Record<string, unknown> | null = null;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/auth/me")) {
@@ -421,27 +534,43 @@ describe("W5: Public Timetable & Exam Schedule", () => {
         return new Response(
           JSON.stringify({
             term_id: 5,
-            counts: { exams: 2, sections: 2, common_groups: 1 },
+            counts: { exams: 3, sections: 2, common_groups: 1 },
             exams: [
               {
-                code: "EX-CS-2A-CS201",
+                code: "EX-CS-2A-ECON",
                 department: "CS",
                 year: 2,
                 section_codes: ["CS-2A"],
-                course_code: "CS201",
-                course_name: "Data Structures",
-                common_group: "CMN-CS201",
+                course_code: "Econ2021",
+                course_name: "Economics",
+                common_group: "CMN-TITLE-ECONOMICS",
+                grouping_reason: "same_title",
+                suggested_exclude: false,
                 min_capacity: 50,
               },
               {
-                code: "EX-CS-2B-CS201",
-                department: "CS",
+                code: "EX-SE-2A-ECON",
+                department: "SE",
                 year: 2,
-                section_codes: ["CS-2B"],
-                course_code: "CS201",
-                course_name: "Data Structures",
-                common_group: "CMN-CS201",
+                section_codes: ["SE-2A"],
+                course_code: "Econ2013",
+                course_name: "Economics",
+                common_group: "CMN-TITLE-ECONOMICS",
+                grouping_reason: "same_title",
+                suggested_exclude: false,
                 min_capacity: 45,
+              },
+              {
+                code: "EX-CS-4A-SEM",
+                department: "CS",
+                year: 4,
+                section_codes: ["CS-4A"],
+                course_code: "CS499",
+                course_name: "Senior Seminar",
+                common_group: "",
+                grouping_reason: null,
+                suggested_exclude: true,
+                min_capacity: 40,
               },
             ],
           }),
@@ -449,6 +578,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
         );
       }
       if (url.endsWith("/timetable/terms/5/exams/from-offerings/confirm") && init?.method === "POST") {
+        confirmOfferingsBody = JSON.parse(String(init.body));
         return new Response(
           JSON.stringify({ term_id: 5, counts: { exams: 2, common_groups: 1 }, warnings: [] }),
           { status: 200 }
@@ -501,6 +631,9 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     const user = userEvent.setup();
     wrap(<ExamSchedulePage pollIntervalMs={30} />);
 
+    // Open Import & Validate tab
+    await user.click(await screen.findByRole("tab", { name: /Import & Validate/i }));
+
     // 1. Exam Workbook Import preview & confirm
     const wbInput = (await screen.findByLabelText(/Exam Workbook \(.xlsx\)/i)) as HTMLInputElement;
     const wbFile = new File(["dummy"], "exam_list.xlsx", {
@@ -512,12 +645,16 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     await user.click(screen.getByRole("button", { name: /Confirm Import/i }));
     expect(await screen.findByText(/Imported exam workbook: 4 exam\(s\)/i)).toBeInTheDocument();
 
-    // 2. Derive from Class Offerings
-    await user.click(screen.getByRole("tab", { name: /From Class Offerings/i }));
+    // 2. Derive from Offerings -> same_title badge + Uncheck Seminars & Projects + excluded_codes
+    await user.click(screen.getByRole("tab", { name: /Derive from Offerings/i }));
     await user.click(screen.getByRole("button", { name: /Preview Exam List from Offerings/i }));
-    expect(await screen.findByTestId("exam-offerings-preview")).toHaveTextContent(/CMN-CS201/i);
+    const preview = await screen.findByTestId("exam-offerings-preview");
+    expect(preview).toHaveTextContent(/Matched by title/i);
+    expect(preview).toHaveTextContent(/Seminar \/ Project/i);
+    await user.click(screen.getByRole("button", { name: /Uncheck Seminars & Projects/i }));
     await user.click(screen.getByRole("button", { name: /Confirm & Save 2 Exam\(s\)/i }));
     expect(await screen.findByText(/Saved 2 exam\(s\) derived from class offerings/i)).toBeInTheDocument();
+    expect(confirmOfferingsBody).toMatchObject({ excluded_codes: ["EX-CS-4A-SEM"] });
 
     // 3. Validate Existing BDU Sheet
     await user.click(screen.getByRole("tab", { name: /Validate BDU Sheet/i }));

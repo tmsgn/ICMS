@@ -95,7 +95,8 @@ describe("Part A: Exam validator polish, flat-sheet hint & local UTC timestamps"
     expect(hint).toHaveTextContent(/Validate BDU Sheet/i);
   });
 
-  it("opens Validate tab via ?tab=validate and displays duration link, unchecked rows, collapsed datetime warning, errors first, and capacity-not-checked notice", async () => {
+  it("opens Validate tab via ?tab=validate, sends duration_minutes=90 override, and displays validator polish details", async () => {
+    const validateUrls: string[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/auth/me")) {
@@ -110,6 +111,7 @@ describe("Part A: Exam validator polish, flat-sheet hint & local UTC timestamps"
         );
       }
       if (url.includes("/timetable/terms/2/exams/validate-sheet") && init?.method === "POST") {
+        validateUrls.push(url);
         return new Response(
           JSON.stringify({
             term_id: 2,
@@ -117,7 +119,7 @@ describe("Part A: Exam validator polish, flat-sheet hint & local UTC timestamps"
             ok: false,
             rows_parsed: 10,
             schedule_year: 2019,
-            exam_duration_minutes: 150,
+            exam_duration_minutes: 90,
             counts: {
               rows_parsed: 10,
               violations: 1,
@@ -198,11 +200,13 @@ describe("Part A: Exam validator polish, flat-sheet hint & local UTC timestamps"
         type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       })
     );
+    await user.selectOptions(screen.getByLabelText(/Exam Duration for Overlap Check/i), "90");
     await user.click(screen.getByRole("button", { name: /Validate BDU Sheet/i }));
 
-    // 1. Duration note above clash list with link to Solver Settings
+    // 1. Duration note above clash list with link to Solver Settings + query param verified
     const durNote = await screen.findByTestId("bdu-duration-note");
-    expect(durNote).toHaveTextContent(/150 minutes/i);
+    expect(validateUrls[0]).toContain("duration_minutes=90");
+    expect(durNote).toHaveTextContent(/90 minutes/i);
     expect(durNote.querySelector("a")?.getAttribute("href")).toBe("/staff/timetable/settings");
 
     // 2. Unchecked rows listed clearly
