@@ -241,6 +241,13 @@ def load_term_exam_data(
         exam_days=days,
         solver_time_limit_seconds=int(cfg.get("exam_solver_time_limit_seconds", 60)),
         random_seed=int(cfg["random_seed"]) if cfg.get("random_seed") is not None else None,
+        exam_duration_minutes=int(cfg.get("exam_duration_minutes", 180)),
+        w_exam_room_stability=int(cfg.get("w_exam_room_stability", 30)),
+        min_rest_days=int(cfg.get("min_rest_days", 0)),
+        min_rest_days_hard=bool(cfg.get("min_rest_days_hard", False)),
+        seating_ratio=float(cfg.get("seating_ratio", 1.0)),
+        allow_shared_room=bool(cfg.get("allow_shared_room", False)),
+        use_ethiopian_clock=bool(cfg.get("use_ethiopian_clock", True)),
     )
 
     slot_rows = list(
@@ -251,7 +258,14 @@ def load_term_exam_data(
         )
     )
     slots = tuple(
-        ExamSlot(code=s.code, label=s.label, order=s.sort_order, row=idx)
+        ExamSlot(
+            code=s.code,
+            label=s.label,
+            order=s.sort_order,
+            row=idx,
+            start_minute=s.start_minute,
+            duration_minutes=s.duration_minutes,
+        )
         for idx, s in enumerate(slot_rows, start=2)
     )
 
@@ -302,6 +316,7 @@ def load_term_exam_data(
             invigilators=tuple(i.name for i in e.invigilators),
             min_capacity=e.min_capacity,
             row=idx,
+            allowed_slot_codes=tuple(str(c) for c in (e.allowed_slot_codes or ())),
         )
         for idx, e in enumerate(exam_rows, start=2)
     )
@@ -324,9 +339,23 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
             "exam_days": list(data.settings.exam_days),
             "solver_time_limit_seconds": data.settings.solver_time_limit_seconds,
             "random_seed": data.settings.random_seed,
+            "exam_duration_minutes": data.settings.exam_duration_minutes,
+            "w_exam_room_stability": data.settings.w_exam_room_stability,
+            "min_rest_days": data.settings.min_rest_days,
+            "min_rest_days_hard": data.settings.min_rest_days_hard,
+            "seating_ratio": data.settings.seating_ratio,
+            "allow_shared_room": data.settings.allow_shared_room,
+            "use_ethiopian_clock": data.settings.use_ethiopian_clock,
         },
         "slots": [
-            {"code": s.code, "label": s.label, "order": s.order, "row": s.row}
+            {
+                "code": s.code,
+                "label": s.label,
+                "order": s.order,
+                "row": s.row,
+                "start_minute": s.start_minute,
+                "duration_minutes": s.duration_minutes,
+            }
             for s in data.slots
         ],
         "rooms": [
@@ -357,6 +386,7 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
                 "common_group": e.common_group,
                 "invigilators": list(e.invigilators),
                 "min_capacity": e.min_capacity,
+                "allowed_slot_codes": list(e.allowed_slot_codes),
                 "row": e.row,
             }
             for e in data.exams
@@ -376,6 +406,13 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             if raw_settings.get("random_seed") is not None
             else None
         ),
+        exam_duration_minutes=int(raw_settings.get("exam_duration_minutes", 180)),
+        w_exam_room_stability=int(raw_settings.get("w_exam_room_stability", 30)),
+        min_rest_days=int(raw_settings.get("min_rest_days", 0)),
+        min_rest_days_hard=bool(raw_settings.get("min_rest_days_hard", False)),
+        seating_ratio=float(raw_settings.get("seating_ratio", 1.0)),
+        allow_shared_room=bool(raw_settings.get("allow_shared_room", False)),
+        use_ethiopian_clock=bool(raw_settings.get("use_ethiopian_clock", True)),
     )
     slots = tuple(
         ExamSlot(
@@ -383,6 +420,12 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             label=str(s["label"]),
             order=int(s.get("order", idx)),
             row=int(s.get("row", idx + 2)),
+            start_minute=(
+                int(s["start_minute"]) if s.get("start_minute") is not None else None
+            ),
+            duration_minutes=(
+                int(s["duration_minutes"]) if s.get("duration_minutes") is not None else None
+            ),
         )
         for idx, s in enumerate(snapshot.get("slots") or ())
     )
@@ -424,6 +467,7 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             invigilators=tuple(str(n) for n in (e.get("invigilators") or ())),
             min_capacity=int(e.get("min_capacity", 1)),
             row=int(e.get("row", idx + 2)),
+            allowed_slot_codes=tuple(str(c) for c in (e.get("allowed_slot_codes") or ())),
         )
         for idx, e in enumerate(snapshot.get("exams") or ())
     )

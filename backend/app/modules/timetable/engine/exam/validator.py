@@ -1,4 +1,4 @@
-"""Independent 11-kind validator for exam placements. Never reads solver variables."""
+"""Independent exam placement validator (17 rule kinds). Never reads solver variables."""
 
 from __future__ import annotations
 
@@ -6,7 +6,14 @@ from collections import defaultdict
 
 from ..keys import normalize_key
 from ..validator import ValidationReport, Violation
-from .models import ExamImportData, ExamItem, ExamPlacement
+from .models import (
+    ExamImportData,
+    ExamItem,
+    ExamPlacement,
+    effective_exam_capacity,
+    exam_day_positions,
+    slots_overlap,
+)
 
 EXAM_VALIDATOR_KINDS = (
     "unknown_exam",
@@ -15,12 +22,16 @@ EXAM_VALIDATOR_KINDS = (
     "occurrence",
     "day",
     "slot",
+    "allowed_slot",
     "room",
     "room_capacity",
     "room_clash",
+    "room_time_overlap",
     "section_daily_limit",
+    "min_rest_days",
     "common_course_sync",
     "invigilator_clash",
+    "invigilator_time_overlap",
     "invigilator_availability",
 )
 
@@ -35,8 +46,9 @@ def validate_exams(
         violations.append(Violation(kind, message))
 
     exams_by_code = {normalize_key(e.code): e for e in data.exams}
-    valid_days = {normalize_key(d): d for d in data.settings.exam_days}
+    valid_days = {normalize_key(d): idx for idx, d in enumerate(data.settings.exam_days)}
     valid_slots = {normalize_key(s.code): s for s in data.slots}
+    default_dur = int(data.settings.exam_duration_minutes)
 
     by_exam: dict[str, list[ExamPlacement]] = defaultdict(list)
     valid_rows: list[tuple[ExamPlacement, ExamItem]] = []
@@ -56,30 +68,46 @@ def validate_exams(
                 f"Exam '{exam.code}' appears {len(rows)} time(s); expected exactly 1.",
             )
 
-    room_usage: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    room_usage: dict[tuple[str, str, str], list[tuple[str, int]]] = defaultdict(list)
+    room_day_entries: dict[tuple[str, str], list[tuple[str, str, int]]] = defaultdict(list)
     section_day: dict[tuple[str, str], list[str]] = defaultdict(list)
+    section_day_indices: dict[str, list[tuple[int, str, str]]] = defaultdict(list)
     invig_usage: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    invig_day_entries: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
     common_slots: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
 
     for p, exam in valid_rows:
         dk = normalize_key(p.day)
         sk = normalize_key(p.slot_code)
         rk = normalize_key(p.room_code)
+        req_cap = effective_exam_capacity(exam, data)
+
         if dk not in valid_days:
             add("day", f"Exam '{exam.code}' is on unknown exam day '{p.day}'.")
         if sk not in valid_slots:
             add("slot", f"Exam '{exam.code}' uses unknown slot '{p.slot_code}'.")
+        elif exam.allowed_slot_codes:
+            allowed_keys = {normalize_key(c) for c in exam.allowed_slot_codes}
+            if sk not in allowed_keys:
+                add(
+                    "allowed_slot",
+                    f"Exam '{exam.code}' is placed in slot '{p.slot_code}', outside allowed shift(s) "
+                    f"({', '.join(exam.allowed_slot_codes)}).",
+                )
+
         room = data.rooms.get(rk)
         if room is None:
             add("room", f"Exam '{exam.code}' uses unknown room '{p.room_code}'.")
-        else:
-            if room.capacity < exam.min_capacity:
-                add(
-                    "room_capacity",
-                    f"Exam '{exam.code}' uses room '{room.code}' (capacity {room.capacity}) "
-                    f"below required {exam.min_capacity}.",
-                )
-        room_usage[(rk, dk, sk)].append(exam.code)
+        elif room.capacity < req_cap:
+            add(
+                "room_capacity",
+                f"Exam '{exam.code}' uses room '{room.code}' (capacity {room.capacity}) "
+                f"below required {req_cap}.",
+            )
+
+        room_usage[(rk, dk, sk)].append((exam.code, req_cap))
+        room_day_entries[(rk, dk)].append((exam.code, sk, req_cap))
+
         for sec in exam.section_codes:
             sk_sec = normalize_key(sec)
             if sk_sec not in data.sections:
@@ -88,6 +116,9 @@ def validate_exams(
                     f"Exam '{exam.code}' references unknown section '{sec}'.",
                 )
             section_day[(sk_sec, dk)].append(exam.code)
+            if dk in valid_days:
+                section_day_indices[sk_sec].append((valid_days[dk], p.day, exam.code))
+
         for inv_name in exam.invigilators:
             ik = normalize_key(inv_name)
             inv = data.invigilators.get(ik)
@@ -104,15 +135,62 @@ def validate_exams(
                         f"unavailable day '{p.day}'.",
                     )
             invig_usage[(ik, dk, sk)].append(exam.code)
+            invig_day_entries[(ik, dk)].append((exam.code, sk))
+
         if exam.common_group.strip():
             common_slots[normalize_key(exam.common_group)].append((exam.code, dk, sk))
 
-    for (rk, dk, sk), codes in room_usage.items():
-        if len(codes) > 1:
-            add(
-                "room_clash",
-                f"Room '{rk}' is double-booked on {dk} ({sk}): {', '.join(codes)}.",
-            )
+    # Room clashes & room time overlaps
+    for (rk, dk, sk), items in room_usage.items():
+        if len(items) > 1:
+            codes = [c for c, _cap in items]
+            if not data.settings.allow_shared_room:
+                add(
+                    "room_clash",
+                    f"Room '{rk}' is double-booked on {dk} ({sk}): {', '.join(codes)}.",
+                )
+            else:
+                room = data.rooms.get(rk)
+                combined = sum(cap for _c, cap in items)
+                if room is not None and combined > room.capacity:
+                    add(
+                        "room_capacity",
+                        f"Shared room '{room.code}' (capacity {room.capacity}) holds combined "
+                        f"demand {combined} on {dk} ({sk}): {', '.join(codes)}.",
+                    )
+
+    for (rk, dk), entries in room_day_entries.items():
+        if len(entries) < 2:
+            continue
+        for i in range(len(entries)):
+            code_a, sk_a, cap_a = entries[i]
+            slot_a = valid_slots.get(sk_a)
+            if slot_a is None:
+                continue
+            for j in range(i + 1, len(entries)):
+                code_b, sk_b, cap_b = entries[j]
+                if sk_a == sk_b:
+                    continue
+                slot_b = valid_slots.get(sk_b)
+                if slot_b is None:
+                    continue
+                if slots_overlap(slot_a, slot_b, default_dur):
+                    if not data.settings.allow_shared_room:
+                        add(
+                            "room_time_overlap",
+                            f"Room '{rk}' has overlapping exams on {dk}: "
+                            f"{code_a} ({slot_a.label or slot_a.code}) and "
+                            f"{code_b} ({slot_b.label or slot_b.code}).",
+                        )
+                    else:
+                        room = data.rooms.get(rk)
+                        if room is not None and (cap_a + cap_b) > room.capacity:
+                            add(
+                                "room_capacity",
+                                f"Shared room '{room.code}' (capacity {room.capacity}) exceeds "
+                                f"capacity ({cap_a + cap_b}) during overlap on {dk}: {code_a}, {code_b}.",
+                            )
+
     for (sec_k, dk), codes in section_day.items():
         if len(codes) > 1:
             add(
@@ -120,12 +198,55 @@ def validate_exams(
                 f"Section '{sec_k}' has {len(codes)} exams on {dk} ({', '.join(codes)}); "
                 "at most one exam per section per day is allowed.",
             )
+
+    if data.settings.min_rest_days > 0 and data.settings.min_rest_days_hard:
+        positions = exam_day_positions(data.settings.exam_days)
+        for sec_k, entries in section_day_indices.items():
+            ordered = sorted(entries, key=lambda item: positions[item[0]])
+            for idx in range(len(ordered) - 1):
+                d1, lbl1, code1 = ordered[idx]
+                d2, lbl2, code2 = ordered[idx + 1]
+                if d1 == d2:
+                    continue
+                rest = abs(positions[d2] - positions[d1]) - 1
+                if rest < data.settings.min_rest_days:
+                    add(
+                        "min_rest_days",
+                        f"Section '{sec_k}' has only {rest} rest day(s) between "
+                        f"{code1} ({lbl1}) and {code2} ({lbl2}); minimum required is "
+                        f"{data.settings.min_rest_days}.",
+                    )
+
     for (ik, dk, sk), codes in invig_usage.items():
         if len(codes) > 1:
             add(
                 "invigilator_clash",
                 f"Invigilator '{ik}' is double-booked on {dk} ({sk}): {', '.join(codes)}.",
             )
+
+    for (ik, dk), entries in invig_day_entries.items():
+        if len(entries) < 2:
+            continue
+        for i in range(len(entries)):
+            code_a, sk_a = entries[i]
+            slot_a = valid_slots.get(sk_a)
+            if slot_a is None:
+                continue
+            for j in range(i + 1, len(entries)):
+                code_b, sk_b = entries[j]
+                if sk_a == sk_b:
+                    continue
+                slot_b = valid_slots.get(sk_b)
+                if slot_b is None:
+                    continue
+                if slots_overlap(slot_a, slot_b, default_dur):
+                    add(
+                        "invigilator_time_overlap",
+                        f"Invigilator '{ik}' has overlapping exams on {dk}: "
+                        f"{code_a} ({slot_a.label or slot_a.code}) and "
+                        f"{code_b} ({slot_b.label or slot_b.code}).",
+                    )
+
     for group_k, entries in common_slots.items():
         distinct = {(dk, sk) for _code, dk, sk in entries}
         if len(distinct) > 1:

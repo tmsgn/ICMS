@@ -43,6 +43,14 @@ from .display import (
     rule_label,
 )
 from .engine.adjust import find_pair_partner_index, move_lab_pair, move_session, swap_sessions
+from .engine.ethiopian import (
+    format_ethiopian_clock,
+    format_ethiopian_date,
+    parse_ethiopian_clock,
+    parse_ethiopian_date,
+    parse_western_clock,
+    try_parse_ethiopian_date,
+)
 from .engine.exam import solve_exams, validate_exams
 from .engine.feasibility import compute_feasible_moves, resolve_pair_window
 from .engine.keys import normalize_key
@@ -163,6 +171,14 @@ DEFAULT_TERM_SETTINGS: dict[str, Any] = {
     "band_mode": False,
     "one_lab_per_half_day": True,
     "random_seed": None,
+    # Exam scheduling settings (Stage E2)
+    "exam_duration_minutes": 180,
+    "w_exam_room_stability": 30,
+    "min_rest_days": 0,
+    "min_rest_days_hard": False,
+    "seating_ratio": 1.0,
+    "allow_shared_room": False,
+    "use_ethiopian_clock": True,
 }
 
 
@@ -198,6 +214,13 @@ class TermSettingsPayload(BaseModel):
     band_mode: bool = False
     one_lab_per_half_day: bool = True
     random_seed: int | None = Field(default=None, ge=0, le=2_147_483_646)
+    exam_duration_minutes: int = Field(default=180, ge=30, le=360)
+    w_exam_room_stability: int = Field(default=30, ge=0, le=1000)
+    min_rest_days: int = Field(default=0, ge=0, le=7)
+    min_rest_days_hard: bool = False
+    seating_ratio: float = Field(default=1.0, ge=0.25, le=2.0)
+    allow_shared_room: bool = False
+    use_ethiopian_clock: bool = True
 
 
 class TermSettingsUpdateRequest(BaseModel):
@@ -212,6 +235,13 @@ class TermSettingsUpdateRequest(BaseModel):
     band_mode: bool | None = None
     one_lab_per_half_day: bool | None = None
     random_seed: int | None = Field(default=None, ge=0, le=2_147_483_646)
+    exam_duration_minutes: int | None = Field(default=None, ge=30, le=360)
+    w_exam_room_stability: int | None = Field(default=None, ge=0, le=1000)
+    min_rest_days: int | None = Field(default=None, ge=0, le=7)
+    min_rest_days_hard: bool | None = None
+    seating_ratio: float | None = Field(default=None, ge=0.25, le=2.0)
+    allow_shared_room: bool | None = None
+    use_ethiopian_clock: bool | None = None
 
 
 class TermSettingsResponse(BaseModel):
@@ -247,6 +277,9 @@ class ExamSlotIn(BaseModel):
     code: str
     label: str
     sort_order: int | None = None
+    start_time: str | None = None
+    start_minute: int | None = Field(default=None, ge=0, le=1439)
+    duration_minutes: int | None = Field(default=None, ge=15, le=480)
 
 
 class ExamInvigilatorIn(BaseModel):
@@ -261,7 +294,8 @@ class ExamItemIn(BaseModel):
     section_codes: list[str]
     common_group: str = ""
     invigilators: list[str] = Field(default_factory=list)
-    min_capacity: int = 1
+    min_capacity: int = Field(default=0, ge=0)
+    allowed_slots: list[str] = Field(default_factory=list)
 
 
 class ExamSetupRequest(BaseModel):
@@ -2319,7 +2353,16 @@ def get_term_exams_setup(
         "has_setup": has_setup,
         "exam_days": list(saved_days) if saved_days is not None else [],
         "slots": [
-            {"code": s.code, "label": s.label, "sort_order": s.sort_order}
+            {
+                "code": s.code,
+                "label": s.label,
+                "sort_order": s.sort_order,
+                "start_minute": s.start_minute,
+                "start_time": format_ethiopian_clock(s.start_minute)
+                if s.start_minute is not None
+                else None,
+                "duration_minutes": s.duration_minutes,
+            }
             for s in slots
         ],
         "invigilators": [
@@ -2335,6 +2378,7 @@ def get_term_exams_setup(
                 "common_group": e.common_group or "",
                 "invigilators": [i.name for i in e.invigilators],
                 "min_capacity": e.min_capacity,
+                "allowed_slots": list(e.allowed_slot_codes or []),
             }
             for e in exams
         ],
@@ -2352,7 +2396,20 @@ def setup_term_exams(
     if term is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
 
+    # Validate Ethiopian calendar date strings (keeping legacy 'Day N' labels backward-compatible)
+    for raw_day in payload.exam_days:
+        txt = raw_day.strip()
+        if any(ch in txt for ch in ("/", "-")) and any(ch.isdigit() for ch in txt):
+            try:
+                parse_ethiopian_date(txt)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=str(exc),
+                ) from exc
+
     term.default_settings = {**(term.default_settings or {}), "exam_days": list(payload.exam_days)}
+    use_eth_clock = bool((term.default_settings or {}).get("use_ethiopian_clock", True))
 
     warnings: list[str] = []
 
@@ -2365,16 +2422,36 @@ def setup_term_exams(
         k = normalize_key(slot.code)
         submitted_slot_keys.add(k)
         order_val = slot.sort_order if slot.sort_order is not None else idx
+        start_min = slot.start_minute
+        if start_min is None and slot.start_time and slot.start_time.strip():
+            try:
+                start_min = (
+                    parse_ethiopian_clock(slot.start_time)
+                    if use_eth_clock
+                    else parse_western_clock(slot.start_time)
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=f"Slot '{slot.code}': {exc}",
+                ) from exc
         obj = existing_slots.get(k)
         if obj is None:
             obj = TTExamSlot(
-                term_id=term_id, code=slot.code, label=slot.label, sort_order=order_val
+                term_id=term_id,
+                code=slot.code,
+                label=slot.label,
+                sort_order=order_val,
+                start_minute=start_min,
+                duration_minutes=slot.duration_minutes,
             )
             db.add(obj)
             existing_slots[k] = obj
         else:
             obj.label = slot.label
             obj.sort_order = order_val
+            obj.start_minute = start_min
+            obj.duration_minutes = slot.duration_minutes
 
     existing_invigs = {
         normalize_key(i.name): i
@@ -2421,6 +2498,13 @@ def setup_term_exams(
                     status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unknown invigilator '{iname}'."
                 )
             inv_objs.append(inv)
+        allowed_codes = [c.strip() for c in item.allowed_slots if c.strip()]
+        for ac in allowed_codes:
+            if normalize_key(ac) not in existing_slots:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Unknown allowed slot '{ac}' on exam '{item.code}'.",
+                )
         k = normalize_key(item.code)
         submitted_exam_keys.add(k)
         obj = existing_exams.get(k)
@@ -2432,6 +2516,7 @@ def setup_term_exams(
                 course_name=item.course_name,
                 common_group=item.common_group,
                 min_capacity=item.min_capacity,
+                allowed_slot_codes=allowed_codes or None,
             )
             obj.sections = sec_objs
             obj.invigilators = inv_objs
@@ -2441,6 +2526,7 @@ def setup_term_exams(
             obj.course_name = item.course_name
             obj.common_group = item.common_group
             obj.min_capacity = item.min_capacity
+            obj.allowed_slot_codes = allowed_codes or None
             obj.sections = sec_objs
             obj.invigilators = inv_objs
     db.flush()
