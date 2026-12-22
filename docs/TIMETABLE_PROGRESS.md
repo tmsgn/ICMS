@@ -314,5 +314,22 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Visual check: Light & Dark PNGs of the live 60-row BDU sheet validation results inspected — clean layout, exact row citations, legible badges and contrast in both themes, zero overflow.
   - **Not verified:** 6 PostgreSQL-only tests (Docker Desktop not running), Docker Compose, Render/Vercel deploy.
 
+### Exam Module Stage E4 — BDU Exam Export, Public Exam View & Final E2E (`feat/exam-bdu-export`, branched from `5fe89d3`)
+- **BDU-Style Exam Exports (`engine/exam/models.py`, `repository.py`, `exam_export.py`, `router.py`)**:
+  - Added optional `semester` on `ExamSettings` and `department` on `ExamSection` (populated in `load_term_exam_data` and snapshot ser/deser; no migration needed).
+  - Added `layout` query param on `GET /timetable/versions/{id}/export/exam-pdf` (`full|bdu|master|sections`, invalid -> `422`) and `GET /timetable/versions/{id}/export/exam-excel` (`master|bdu`, invalid -> `422`).
+  - **BDU Excel (`layout=bdu`)**: 9 official columns (`Department`, `Year`, `Sem.`, `Sec`, `Course Code`, `Course Title`, `Date`, `Time`, `Room`), grouped with merged cells for `Department`/`Year`/`Sem.`/`Sec`, Ethiopian `Date` & `Time` written explicitly as text (`data_type="s"`, `number_format="@"`), and dual Ethiopian/Gregorian generation footer.
+  - **BDU PDF (`layout=bdu`)**: same 9 columns grouped with ReportLab row spans, department bookmarks, `DRAFT` stamp only when unpublished, and **dual Ethiopian + Gregorian generation date footer** across all exam PDF layouts.
+- **Public Read-Only Exam View (`public_router.py`, `test_route_matrix.py`, `web/`)**:
+  - Added unauthenticated `GET /public/timetable/exams/departments` and `GET /public/timetable/exams/departments/{department_code}/sections/{section_code}` (published exam versions only; `404` when draft/none; strictly omits invigilators, teachers, violations, seeds, settings, and officer IDs). Explicitly registered in `EXPLICIT_PUBLIC_ROUTES` in `test_route_matrix.py`.
+  - Built mobile-friendly, print-friendly `PublicExamPage.tsx` at `/exams`, linked from `PublicLayout.tsx` nav/footer and `LandingPage.tsx`; built `ExportExamModal.tsx` wired into `ExamSchedulePage.tsx` and `VersionViewerPage.tsx`.
+- **Verification**:
+  - Backend `pytest`: **304 passed, 6 skipped (PostgreSQL-only), 0 failed** (`619.64s`), including `test_exam_e4_export_and_public.py` (full E2E derive -> generate -> 0 violations -> publish -> BDU Excel/PDF -> public exam API) and `test_route_matrix.py`.
+  - Web Vitest (`npm test`): **35 passed (7 files), 0 failed**; `npm run build`: **passed**.
+  - Playwright E2E smoke (`web/e2e/smoke_timetable.py`): **2/2 scenarios passed** (Class E2E + Exam E2E: derive from offerings -> generate -> 0 violations -> publish -> unauthenticated public `/exams`).
+  - `axe-core` audit (`web/e2e/a11y_audit.py`): **16/16 states, 0 violations** (added `/exams (Public Desktop)`, `/exams (Public Phone)`, and `/staff/timetable/versions/3 (Exam Export Modal)`).
+  - Visual check: Light & Dark PNGs of `/exams` (desktop & 390px phone) and `ExportExamModal` inspected — fixed a minor `"Sem. Semester I"` label duplication spotted during visual review; zero overflow and strong contrast in both themes.
+  - **Not verified:** 6 PostgreSQL-only tests and PG16 migration verification for `0005`/`0006` (Docker Desktop not running), Docker Compose, live Render/Vercel deploy, physical mobile devices.
+
 ## Exact Next Step
-Proceed to Stage E4 (`feat/exam-bdu-export`).
+All four Exam Module stages (E1–E4) are complete and merged into `main`. Confirm the 6 `TODO(rule)` items in `docs/rules/timetable.md` with the BDU exam office, and run `alembic upgrade head -> downgrade -> upgrade head` + the 6 PostgreSQL-only tests against PostgreSQL 16 when Docker Desktop is running.

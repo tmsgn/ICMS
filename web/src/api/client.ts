@@ -649,6 +649,30 @@ export interface BduExamSheetValidationResponse {
   draft_version_id: number | null;
 }
 
+export type ExamPdfLayout = "full" | "bdu" | "master" | "sections";
+export type ExamExcelLayout = "master" | "bdu";
+
+export interface PublicExamRow {
+  date: string;
+  date_display: string;
+  weekday: string;
+  time: string;
+  slot_label: string;
+  course_code: string;
+  course_title: string;
+  room: string;
+}
+
+export interface PublicSectionExams {
+  term_name: string;
+  academic_year: string;
+  semester: string;
+  department: { code: string; name: string };
+  section: { code: string; display_name: string; program: string; year: number };
+  exams: PublicExamRow[];
+  published_at: string | null;
+}
+
 export interface PublicDepartment {
   id: number;
   code: string;
@@ -993,15 +1017,17 @@ export const api = {
       }
     ),
 
-  exportExamPdf: (versionId: number) =>
-    apiRequest<Blob>(`/timetable/versions/${versionId}/export/exam-pdf`, {
-      responseType: "blob",
-    }),
+  exportExamPdf: (versionId: number, layout: ExamPdfLayout = "full") =>
+    apiRequest<Blob>(
+      `/timetable/versions/${versionId}/export/exam-pdf?layout=${encodeURIComponent(layout)}`,
+      { responseType: "blob" }
+    ),
 
-  exportExamExcel: (versionId: number) =>
-    apiRequest<Blob>(`/timetable/versions/${versionId}/export/exam-excel`, {
-      responseType: "blob",
-    }),
+  exportExamExcel: (versionId: number, layout: ExamExcelLayout = "master") =>
+    apiRequest<Blob>(
+      `/timetable/versions/${versionId}/export/exam-excel?layout=${encodeURIComponent(layout)}`,
+      { responseType: "blob" }
+    ),
 
   // Public unauthenticated endpoints
   listPublicDepartments: (termId?: number) =>
@@ -1013,6 +1039,18 @@ export const api = {
   getPublicSectionTimetable: (departmentCode: string, sectionCode: string, termId?: number) =>
     apiRequest<PublicSectionTimetable>(
       `/public/timetable/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${termId ? `?term_id=${termId}` : ""}`,
+      { auth: false }
+    ),
+
+  listPublicExamDepartments: (termId?: number) =>
+    apiRequest<PublicDepartment[]>(
+      `/public/timetable/exams/departments${termId ? `?term_id=${termId}` : ""}`,
+      { auth: false }
+    ),
+
+  getPublicSectionExams: (departmentCode: string, sectionCode: string, termId?: number) =>
+    apiRequest<PublicSectionExams>(
+      `/public/timetable/exams/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${termId ? `?term_id=${termId}` : ""}`,
       { auth: false }
     ),
 };

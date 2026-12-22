@@ -24,10 +24,13 @@ import {
   api,
   ApiError,
   BduExamSheetValidationResponse,
+  ExamExcelLayout,
   ExamFromOfferingsPreviewResponse,
+  ExamPdfLayout,
   ExamSetupResponse,
   ExamWorkbookPreviewResponse,
 } from "../api/client";
+import { ExportExamModal } from "../components/ExportExamModal";
 import { EmptyState, FileDropzone, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
@@ -201,6 +204,15 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   const [bduFile, setBduFile] = useState<File | null>(null);
   const [saveBduDraft, setSaveBduDraft] = useState(false);
   const [bduResult, setBduResult] = useState<BduExamSheetValidationResponse | null>(null);
+
+  // Stage E4: Exam Export Layout Picker Modal
+  const [exportModal, setExportModal] = useState<{
+    versionId: number;
+    versionNumber: number;
+    isPublished: boolean;
+    format: "pdf" | "excel";
+  } | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
 
   const termsQuery = useQuery({
     queryKey: ["timetable", "terms"],
@@ -481,18 +493,30 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   const handleExport = async (
     versionId: number,
     versionNumber: number,
-    format: "pdf" | "excel"
+    format: "pdf" | "excel",
+    pdfLayout: ExamPdfLayout = "bdu",
+    excelLayout: ExamExcelLayout = "bdu"
   ) => {
     setBanner(null);
+    setExportBusy(true);
     try {
       const blob =
         format === "pdf"
-          ? await api.exportExamPdf(versionId)
-          : await api.exportExamExcel(versionId);
+          ? await api.exportExamPdf(versionId, pdfLayout)
+          : await api.exportExamExcel(versionId, excelLayout);
+      const suffix =
+        format === "pdf"
+          ? pdfLayout === "full"
+            ? ""
+            : `_${pdfLayout}`
+          : excelLayout === "master"
+            ? ""
+            : `_${excelLayout}`;
       triggerBlobDownload(
         blob,
-        `exam_timetable_v${versionNumber}.${format === "pdf" ? "pdf" : "xlsx"}`
+        `exam_timetable_v${versionNumber}${suffix}.${format === "pdf" ? "pdf" : "xlsx"}`
       );
+      setExportModal(null);
       setBanner({
         kind: "success",
         text: `Exam ${format === "pdf" ? "PDF" : "Excel"} downloaded.`,
@@ -505,6 +529,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
             ? err.message
             : `Failed to export exam ${format === "pdf" ? "PDF" : "Excel"}.`,
       });
+    } finally {
+      setExportBusy(false);
     }
   };
 
@@ -1906,7 +1932,14 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                 ? `Export disabled while ${vCount} violation(s) exist.`
                                 : undefined
                             }
-                            onClick={() => handleExport(v.id, v.version_number, "pdf")}
+                            onClick={() =>
+                              setExportModal({
+                                versionId: v.id,
+                                versionNumber: v.version_number,
+                                isPublished: v.status === "published",
+                                format: "pdf",
+                              })
+                            }
                           >
                             <Download size={13} />
                             Export PDF
@@ -1920,7 +1953,14 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                 ? `Export disabled while ${vCount} violation(s) exist.`
                                 : undefined
                             }
-                            onClick={() => handleExport(v.id, v.version_number, "excel")}
+                            onClick={() =>
+                              setExportModal({
+                                versionId: v.id,
+                                versionNumber: v.version_number,
+                                isPublished: v.status === "published",
+                                format: "excel",
+                              })
+                            }
                           >
                             <FileSpreadsheet size={13} />
                             Export Excel
@@ -1935,6 +1975,34 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
           </div>
         )}
       </section>
+
+      {exportModal && (
+        <ExportExamModal
+          format={exportModal.format}
+          versionNumber={exportModal.versionNumber}
+          isPublished={exportModal.isPublished}
+          busy={exportBusy}
+          onClose={() => setExportModal(null)}
+          onConfirmPdf={(layout) =>
+            void handleExport(
+              exportModal.versionId,
+              exportModal.versionNumber,
+              "pdf",
+              layout,
+              "bdu"
+            )
+          }
+          onConfirmExcel={(layout) =>
+            void handleExport(
+              exportModal.versionId,
+              exportModal.versionNumber,
+              "excel",
+              "bdu",
+              layout
+            )
+          }
+        />
+      )}
     </div>
   );
 }

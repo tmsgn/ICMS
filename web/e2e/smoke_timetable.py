@@ -150,12 +150,39 @@ def main() -> None:
                 public_page.emulate_media(media="print")
                 assert not public_page.locator("header.site-header").is_visible(), "Header should be hidden in print media"
                 assert public_page.locator("table.bdu-grid").is_visible(), "BDU grid should remain visible in print media"
+                public_ctx.close()
+
+                # 8. Scenario #2 (Exam E2E): derive exam list from class offerings -> generate -> 0 violations -> publish -> public /exams
+                page.goto(f"{web_url}/staff/timetable/exams", wait_until="domcontentloaded")
+                page.get_by_test_id("exam-import-tools").wait_for(timeout=10_000)
+                page.get_by_role("tab", name="From Class Offerings").click()
+                page.get_by_role("button", name="Preview Exam List from Offerings").click()
+                page.get_by_test_id("exam-offerings-preview").wait_for(timeout=15_000)
+                page.get_by_role("button", name="Confirm & Save").click()
+                page.get_by_text("derived from class offerings").wait_for(timeout=15_000)
+
+                page.get_by_label("Time Limit (seconds)").fill("20")
+                page.get_by_role("button", name="Generate Exam Schedule").click()
+                page.get_by_test_id("exam-job-panel").get_by_text("done", exact=True).wait_for(timeout=60_000)
+                page.get_by_role("link", name="Open Exam Version").click()
+                page.get_by_test_id("violation-panel").get_by_text("0 violations").first.wait_for(timeout=10_000)
+                page.get_by_role("button", name="Publish", exact=True).click()
+                page.get_by_text("Version published").wait_for(timeout=10_000)
+
+                # Fresh unauthenticated context opens public /exams and verifies section exams without invigilators
+                pub_exam_ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+                pub_exam_page = pub_exam_ctx.new_page()
+                pub_exam_page.goto(f"{web_url}/exams", wait_until="domcontentloaded")
+                pub_exam_page.get_by_test_id("public-exam-card").wait_for(timeout=10_000)
+                card_text = pub_exam_page.get_by_test_id("public-exam-card").inner_text()
+                assert "Hidar 2019" in card_text, f"Expected Ethiopian date in public exam card: {card_text[:200]}"
+                assert "invigilator" not in card_text.lower(), "Public exam page must never show invigilators"
+                pub_exam_ctx.close()
 
                 assert not console_errors, f"Uncaught page errors: {console_errors}"
-                public_ctx.close()
                 context.close()
                 browser.close()
-                print("PLAYWRIGHT_SMOKE_PASS: 1/1 passed (expired-session redirect, login, term, import, generate, 0 violations, publish, public /timetable grid)")
+                print("PLAYWRIGHT_SMOKE_PASS: 2/2 scenarios passed (Class E2E: expired-session, login, term, import, generate, 0 violations, publish, public /timetable; Exam E2E: derive from offerings, generate, 0 violations, publish, public /exams)")
         finally:
             api_proc.terminate()
             web_proc.terminate()

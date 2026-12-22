@@ -1,6 +1,6 @@
 import React from "react";
 import { Link, NavLink } from "react-router-dom";
-import { Calendar, Moon, Sun, LayoutDashboard } from "lucide-react";
+import { Calendar, GraduationCap, Moon, Sun, LayoutDashboard } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { BrandMark } from "./ui";
 
@@ -46,6 +46,13 @@ export function PublicLayout({
               <Calendar size={15} strokeWidth={1.5} aria-hidden="true" />
               <span>Class Timetable</span>
             </NavLink>
+            <NavLink
+              to="/exams"
+              className={({ isActive }) => `site-nav-link${isActive ? " active" : ""}`}
+            >
+              <GraduationCap size={15} strokeWidth={1.5} aria-hidden="true" />
+              <span>Exam Schedule</span>
+            </NavLink>
             {headerActions}
             <span className="site-nav-divider" aria-hidden="true" />
             <button
@@ -88,7 +95,8 @@ export function PublicLayout({
             — Integrated Campus Management System
           </div>
           <div className="row" style={{ gap: 16 }}>
-            <Link to="/timetable">Published Timetables</Link>
+            <Link to="/timetable">Class Timetables</Link>
+            <Link to="/exams">Exam Schedules</Link>
             <Link to="/login">Staff Portal</Link>
           </div>
         </div>

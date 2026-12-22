@@ -18,19 +18,33 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.db import get_db
 
+from .engine.ethiopian import (
+    ethiopian_weekday,
+    format_ethiopian_clock,
+    format_ethiopian_date,
+    format_ethiopian_short,
+    try_parse_ethiopian_date,
+)
 from .engine.keys import normalize_key
 from .export import section_cell_lines
 from .layout import block_label, build_day_grid, section_display
 from .models import TTDepartment, TTSection, TTTerm, TTVersion
-from .repository import load_term_import_data, load_version_placements
+from .repository import (
+    load_exam_version_data,
+    load_exam_version_placements,
+    load_term_import_data,
+    load_version_placements,
+)
 
 public_router = APIRouter(prefix="/public/timetable", tags=["public-timetable"])
 
 
-def _latest_published_version(db: Session, term_id: int | None) -> TTVersion | None:
+def _latest_published_version(
+    db: Session, term_id: int | None, *, schedule_type: str = "class"
+) -> TTVersion | None:
     stmt = (
         select(TTVersion)
-        .where(TTVersion.schedule_type == "class", TTVersion.status == "published")
+        .where(TTVersion.schedule_type == schedule_type, TTVersion.status == "published")
         .order_by(TTVersion.published_at.desc(), TTVersion.id.desc())
     )
     if term_id is not None:
@@ -176,5 +190,165 @@ def get_public_section_timetable(
         },
         "days": days,
         "rows": rows,
+        "published_at": version.published_at.isoformat() if version.published_at else None,
+    }
+
+
+# ------------------------------------------------------------------ public published exam endpoints
+
+
+@public_router.get("/exams/departments")
+def list_public_exam_departments(
+    term_id: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """List departments & sections that have exams in a published exam schedule (no auth)."""
+    version = _latest_published_version(db, term_id, schedule_type="exam")
+    if version is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No published exam schedule is available.",
+        )
+
+    exam_data = load_exam_version_data(db, version)
+    placements = load_exam_version_placements(db, version.id)
+    exams_by_code = {normalize_key(e.code): e for e in exam_data.exams}
+    scheduled_section_keys: set[str] = set()
+    for p in placements:
+        ex = exams_by_code.get(normalize_key(p.exam_code))
+        if ex is not None:
+            for sc in ex.section_codes:
+                scheduled_section_keys.add(normalize_key(sc))
+
+    sections = list(
+        db.scalars(
+            select(TTSection)
+            .options(selectinload(TTSection.department))
+            .where(TTSection.term_id == version.term_id)
+            .order_by(TTSection.code)
+        )
+    )
+    by_dept: dict[int, dict[str, Any]] = {}
+    for sec in sections:
+        if scheduled_section_keys and normalize_key(sec.code) not in scheduled_section_keys:
+            continue
+        dept = sec.department
+        if dept is None:
+            continue
+        entry = by_dept.setdefault(
+            dept.id,
+            {
+                "id": dept.id,
+                "code": dept.code,
+                "name": dept.name,
+                "sections": [],
+            },
+        )
+        entry["sections"].append(
+            {
+                "code": sec.code,
+                "display_name": sec.display_name or sec.code,
+                "program": sec.program,
+                "year": sec.year,
+            }
+        )
+    return sorted(by_dept.values(), key=lambda item: item["name"])
+
+
+@public_router.get("/exams/departments/{department_code}/sections/{section_code}")
+def get_public_section_exams(
+    department_code: str,
+    section_code: str,
+    term_id: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return the published read-only exam list for one section (strictly NO invigilators/teachers/internal fields)."""
+    version = _latest_published_version(db, term_id, schedule_type="exam")
+    if version is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No published exam schedule is available.",
+        )
+
+    dept = db.scalar(
+        select(TTDepartment).where(TTDepartment.code == department_code.strip().upper())
+    )
+    if dept is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found.")
+
+    sec_row = db.scalar(
+        select(TTSection).where(
+            TTSection.term_id == version.term_id,
+            TTSection.department_id == dept.id,
+            TTSection.code == section_code.strip(),
+        )
+    )
+    if sec_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found.")
+
+    term = db.get(TTTerm, version.term_id)
+    exam_data = load_exam_version_data(db, version)
+    placements = load_exam_version_placements(db, version.id)
+    exams_by_code = {normalize_key(e.code): e for e in exam_data.exams}
+    slots_by_code = {normalize_key(s.code): s for s in exam_data.slots}
+    day_order = {normalize_key(d): i for i, d in enumerate(exam_data.settings.exam_days)}
+    slot_order = {normalize_key(s.code): (s.order, s.code) for s in exam_data.slots}
+    use_eth = bool(exam_data.settings.use_ethiopian_clock)
+    sec_key = normalize_key(sec_row.code)
+
+    sec_placements = [
+        p
+        for p in placements
+        if (ex := exams_by_code.get(normalize_key(p.exam_code))) is not None
+        and sec_key in {normalize_key(c) for c in ex.section_codes}
+    ]
+    sec_placements.sort(
+        key=lambda p: (
+            day_order.get(normalize_key(p.day), len(day_order)),
+            slot_order.get(normalize_key(p.slot_code), (999999, p.slot_code)),
+            p.exam_code,
+        )
+    )
+
+    exam_rows: list[dict[str, Any]] = []
+    for p in sec_placements:
+        ex = exams_by_code[normalize_key(p.exam_code)]
+        sl = slots_by_code.get(normalize_key(p.slot_code))
+        ed = try_parse_ethiopian_date(p.day)
+        if sl is not None and sl.start_minute is not None:
+            if use_eth:
+                time_str = f"{format_ethiopian_clock(sl.start_minute)} EC"
+            else:
+                h, m = divmod(sl.start_minute, 60)
+                time_str = f"{h:02d}:{m:02d}"
+        else:
+            time_str = sl.label if sl else p.slot_code
+
+        exam_rows.append(
+            {
+                "date": format_ethiopian_short(ed) if ed is not None else p.day,
+                "date_display": format_ethiopian_date(ed) if ed is not None else p.day,
+                "weekday": ethiopian_weekday(ed) if ed is not None else "",
+                "time": time_str,
+                "slot_label": sl.label if sl else p.slot_code,
+                "course_code": ex.course_code,
+                "course_title": ex.course_name,
+                "room": p.room_code,
+            }
+        )
+
+    # Strictly public payload: NO invigilators, teachers, drafts, violations, seeds, settings, or user ids.
+    return {
+        "term_name": term.name if term else "",
+        "academic_year": term.academic_year if term else "",
+        "semester": term.semester if term else "",
+        "department": {"code": dept.code, "name": dept.name},
+        "section": {
+            "code": sec_row.code,
+            "display_name": sec_row.display_name or sec_row.code,
+            "program": sec_row.program,
+            "year": sec_row.year,
+        },
+        "exams": exam_rows,
         "published_at": version.published_at.isoformat() if version.published_at else None,
     }

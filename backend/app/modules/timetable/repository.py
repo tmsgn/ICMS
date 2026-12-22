@@ -248,6 +248,7 @@ def load_term_exam_data(
         seating_ratio=float(cfg.get("seating_ratio", 1.0)),
         allow_shared_room=bool(cfg.get("allow_shared_room", False)),
         use_ethiopian_clock=bool(cfg.get("use_ethiopian_clock", True)),
+        semester=term.semester or "",
     )
 
     slot_rows = list(
@@ -275,7 +276,13 @@ def load_term_exam_data(
         for idx, r in enumerate(room_rows, start=2)
     }
 
-    section_rows = list(db.scalars(select(TTSection).where(TTSection.term_id == term_id)))
+    section_rows = list(
+        db.scalars(
+            select(TTSection)
+            .options(selectinload(TTSection.department))
+            .where(TTSection.term_id == term_id)
+        )
+    )
     sections = {
         normalize_key(s.code): ExamSection(
             code=s.code,
@@ -284,6 +291,7 @@ def load_term_exam_data(
             enrollment=s.enrollment,
             display_name=s.display_name or s.code,
             row=idx,
+            department=(s.department.name if s.department else s.program),
         )
         for idx, s in enumerate(section_rows, start=2)
     }
@@ -346,6 +354,7 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
             "seating_ratio": data.settings.seating_ratio,
             "allow_shared_room": data.settings.allow_shared_room,
             "use_ethiopian_clock": data.settings.use_ethiopian_clock,
+            "semester": data.settings.semester,
         },
         "slots": [
             {
@@ -370,6 +379,7 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
                 "enrollment": s.enrollment,
                 "display_name": s.display_name,
                 "row": s.row,
+                "department": s.department,
             }
             for s in sorted(data.sections.values(), key=lambda x: x.code)
         ],
@@ -413,6 +423,7 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
         seating_ratio=float(raw_settings.get("seating_ratio", 1.0)),
         allow_shared_room=bool(raw_settings.get("allow_shared_room", False)),
         use_ethiopian_clock=bool(raw_settings.get("use_ethiopian_clock", True)),
+        semester=str(raw_settings.get("semester") or ""),
     )
     slots = tuple(
         ExamSlot(
@@ -446,6 +457,7 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             enrollment=int(s.get("enrollment", 0)),
             display_name=str(s.get("display_name") or s["code"]),
             row=int(s.get("row", idx + 2)),
+            department=str(s.get("department") or ""),
         )
         for idx, s in enumerate(snapshot.get("sections") or ())
     }

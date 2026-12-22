@@ -23,6 +23,7 @@ class ExamSettings:
     seating_ratio: float = 1.0
     allow_shared_room: bool = False
     use_ethiopian_clock: bool = True
+    semester: str = ""
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,7 @@ class ExamSection:
     enrollment: int
     display_name: str
     row: int
+    department: str = ""
 
 
 @dataclass(frozen=True)
