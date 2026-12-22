@@ -60,12 +60,22 @@ def _seed_published_template(db_url: str) -> None:
     from app.core.db import SessionLocal
     from app.modules.timetable.importer import read_workbook
     from app.modules.timetable.importers import upsert_import_data_into_term
-    from app.modules.timetable.models import TTTerm
+    from app.modules.timetable.models import (
+        TTExam,
+        TTExamInvigilator,
+        TTExamSlot,
+        TTSection,
+        TTTerm,
+    )
     from app.modules.timetable.repository import (
+        load_term_exam_data,
         load_term_import_data,
         publish_version,
+        save_exam_version,
         save_solver_version,
+        serialize_exam_import_data,
     )
+    from app.modules.timetable.engine.exam import solve_exams, validate_exams
     from app.modules.timetable.engine.solver import SolveOptions, solve
     from app.modules.timetable.engine.validator import validate
     from app.modules.timetable.engine.versions import version_metrics
@@ -102,6 +112,49 @@ def _seed_published_template(db_url: str) -> None:
             seed=43,
             metrics=version_metrics(data, result.placements),
         )
+        # Seed a small exam setup + draft exam version (v3) for exam viewer & setup audits
+        from sqlalchemy import select
+
+        term.default_settings = {**(term.default_settings or {}), "exam_days": ["Day 1", "Day 2", "Day 3"]}
+        s_am = TTExamSlot(term_id=term.id, code="AM", label="Morning (2:30-5:30 EC)", sort_order=0)
+        s_pm = TTExamSlot(term_id=term.id, code="PM", label="Afternoon (8:00-11:00 EC)", sort_order=1)
+        inv = TTExamInvigilator(term_id=term.id, name="Invigilator 1", available_days=[])
+        db.add_all([s_am, s_pm, inv])
+        db.flush()
+        sec_se = db.scalar(select(TTSection).where(TTSection.term_id == term.id, TTSection.code == "SE-3A"))
+        sec_cs = db.scalar(select(TTSection).where(TTSection.term_id == term.id, TTSection.code == "CS-3A"))
+        if sec_se and sec_cs:
+            ex1 = TTExam(
+                term_id=term.id,
+                code="EX-SE301",
+                course_code="SE301",
+                course_name="Database Systems",
+                common_group="CMN-DB",
+                min_capacity=40,
+            )
+            ex1.sections = [sec_se]
+            ex1.invigilators = [inv]
+            ex2 = TTExam(
+                term_id=term.id,
+                code="EX-SE302",
+                course_code="SE302",
+                course_name="Operating Systems",
+                common_group="",
+                min_capacity=30,
+            )
+            ex2.sections = [sec_cs]
+            db.add_all([ex1, ex2])
+            db.flush()
+            ex_data = load_term_exam_data(db, term.id)
+            ex_res = solve_exams(ex_data, time_limit_seconds=5, random_seed=1)
+            ex_rep = validate_exams(ex_data, ex_res.placements)
+            save_exam_version(
+                db,
+                term.id,
+                ex_res,
+                ex_rep,
+                exam_snapshot=serialize_exam_import_data(ex_data),
+            )
         db.commit()
     finally:
         db.close()
@@ -260,10 +313,17 @@ def main() -> None:
                 page.mouse.up()
                 page.get_by_role("button", name="Light").click()
 
-                # 7. Exam Schedule
+                # 7. Exam Schedule (with saved setup loaded)
                 page.goto(f"{web_url}/staff/timetable/exams", wait_until="domcontentloaded")
                 page.get_by_role("heading", name="Exam Configuration").wait_for(timeout=10_000)
+                page.wait_for_timeout(300)
                 reports.append(_run_axe(page, "/staff/timetable/exams"))
+
+                # 7b. Exam Version Viewer (enriched grid with unused day/slot)
+                page.goto(f"{web_url}/staff/timetable/versions/3", wait_until="domcontentloaded")
+                page.get_by_role("heading", name="Exam Schedule Grid").wait_for(timeout=10_000)
+                page.wait_for_timeout(200)
+                reports.append(_run_axe(page, "/staff/timetable/versions/3 (Exam Viewer)"))
 
                 # 8. Solver Settings Panel
                 page.goto(f"{web_url}/staff/timetable/settings", wait_until="domcontentloaded")

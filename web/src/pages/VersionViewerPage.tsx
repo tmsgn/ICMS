@@ -755,8 +755,19 @@ export function VersionViewerPage() {
     ? `Blocked: ${violations.length} violation(s) must be resolved first.`
     : undefined;
 
-  const examDays = Array.from(new Set(examPlacements.map((p) => p.day)));
-  const examSlots = Array.from(new Set(examPlacements.map((p) => p.slot_code)));
+  const examDays =
+    version?.exam_days && version.exam_days.length > 0
+      ? version.exam_days
+      : Array.from(new Set(examPlacements.map((p) => p.day)));
+  const examSlots =
+    version?.exam_slots && version.exam_slots.length > 0
+      ? version.exam_slots
+      : Array.from(new Set(examPlacements.map((p) => p.slot_code))).map((code, idx) => ({
+          code,
+          label:
+            examPlacements.find((p) => p.slot_code === code)?.slot_label || code,
+          order: idx,
+        }));
   const allTermRoomOptions =
     rooms.length > 0
       ? rooms.map((r) => ({
@@ -1700,7 +1711,12 @@ export function VersionViewerPage() {
               <table className="bdu-grid" aria-label="Exam Schedule Grid">
                 <thead>
                   <tr>
-                    <th className="bdu-time-col">Slot</th>
+                    <th
+                      className="bdu-time-col"
+                      style={{ width: 175, minWidth: 155, whiteSpace: "normal", textAlign: "left" }}
+                    >
+                      Slot
+                    </th>
                     {examDays.map((day) => (
                       <th key={day}>{day}</th>
                     ))}
@@ -1708,18 +1724,58 @@ export function VersionViewerPage() {
                 </thead>
                 <tbody>
                   {examSlots.map((slot) => (
-                    <tr key={slot}>
-                      <td className="bdu-time-col">{slot}</td>
+                    <tr key={slot.code}>
+                      <td
+                        className="bdu-time-col"
+                        style={{
+                          width: 175,
+                          minWidth: 155,
+                          whiteSpace: "normal",
+                          textAlign: "left",
+                          verticalAlign: "top",
+                        }}
+                      >
+                        <div style={{ fontWeight: 600 }}>{slot.label}</div>
+                        {slot.label !== slot.code && (
+                          <div
+                            className="mono"
+                            style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}
+                          >
+                            {slot.code}
+                          </div>
+                        )}
+                      </td>
                       {examDays.map((day) => {
                         const cellExams = examPlacements.filter(
-                          (p) => p.day === day && p.slot_code === slot
+                          (p) => p.day === day && p.slot_code === slot.code
                         );
                         return (
-                          <td key={`${day}:${slot}`} className="bdu-cell-session bdu-cell-lec">
+                          <td
+                            key={`${day}:${slot.code}`}
+                            className={
+                              cellExams.length > 0
+                                ? "bdu-cell-session bdu-cell-lec"
+                                : "bdu-cell-empty"
+                            }
+                          >
                             {cellExams.map((ex) => (
                               <div key={ex.exam_code} className="cell-entry">
-                                <span className="cell-course">{ex.exam_code}</span>
+                                <span className="cell-course">
+                                  {ex.course_code && ex.course_name
+                                    ? `${ex.course_code} — ${ex.course_name}`
+                                    : ex.course_name || ex.exam_code}
+                                </span>
+                                {ex.section_codes && ex.section_codes.length > 0 && (
+                                  <span className="cell-meta">
+                                    {ex.section_codes.join(", ")}
+                                  </span>
+                                )}
                                 <span className="cell-room">{ex.room_code}</span>
+                                {ex.invigilators && ex.invigilators.length > 0 && (
+                                  <span className="cell-teacher">
+                                    {ex.invigilators.join(", ")}
+                                  </span>
+                                )}
                               </div>
                             ))}
                           </td>

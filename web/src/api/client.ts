@@ -471,11 +471,40 @@ export interface ClassPlacement {
   display_label?: string;
 }
 
+export interface ExamSlotSummary {
+  code: string;
+  label: string;
+  order: number;
+}
+
 export interface ExamPlacement {
   exam_code: string;
+  course_code?: string;
+  course_name?: string;
+  section_codes?: string[];
+  common_group?: string;
+  invigilators?: string[];
   day: string;
   slot_code: string;
+  slot_label?: string;
   room_code: string;
+}
+
+export interface ExamSetupResponse {
+  term_id: number;
+  has_setup: boolean;
+  exam_days: string[];
+  slots: Array<{ code: string; label: string; sort_order: number }>;
+  invigilators: Array<{ name: string; available_days: string[] }>;
+  exams: Array<{
+    code: string;
+    course_code: string;
+    course_name: string;
+    section_codes: string[];
+    common_group: string;
+    invigilators: string[];
+    min_capacity: number;
+  }>;
 }
 
 export interface ViolationItem {
@@ -510,6 +539,8 @@ export interface VersionDetail extends VersionSummary {
   };
   placements: ClassPlacement[] | ExamPlacement[];
   violations: ViolationItem[];
+  exam_days?: string[];
+  exam_slots?: ExamSlotSummary[];
 }
 
 export interface PublicDepartment {
@@ -757,6 +788,9 @@ export const api = {
   exportClassExcel: (versionId: number) =>
     apiRequest<Blob>(`/timetable/versions/${versionId}/export/excel`, { responseType: "blob" }),
 
+  getExamSetup: (termId: number) =>
+    apiRequest<ExamSetupResponse>(`/timetable/terms/${termId}/exams/setup`),
+
   setupExams: (
     termId: number,
     payload: {
@@ -774,7 +808,7 @@ export const api = {
       }>;
     }
   ) =>
-    apiRequest<{ term_id: number; exams: number; slots: number }>(
+    apiRequest<{ term_id: number; exams: number; slots: number; warnings?: string[] }>(
       `/timetable/terms/${termId}/exams/setup`,
       { method: "POST", body: payload }
     ),

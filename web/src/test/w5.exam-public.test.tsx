@@ -293,4 +293,71 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     expect(await screen.findByText(/Saved exam setup: 2 exam\(s\)/i)).toBeInTheDocument();
     expect(savedPayload).not.toBeNull();
   });
+
+  it("loads saved exam setup from GET /exams/setup and displays referenced-item warnings", async () => {
+    setToken("officer-token");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(JSON.stringify({ id: 1, username: "tt", role: "timetable_officer" }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([{ id: 4, name: "2019 Sem I", academic_year: "2019", semester: "I", working_days: [1, 2, 3, 4, 5] }]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/4/versions?schedule_type=exam")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/4/exams/setup") && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            term_id: 4,
+            has_setup: true,
+            exam_days: ["7/3/2019", "8/3/2019"],
+            slots: [{ code: "AM", label: "Morning (2:30 EC)", sort_order: 0 }],
+            invigilators: [{ name: "Inv Alpha", available_days: ["7/3/2019"] }],
+            exams: [
+              {
+                code: "EX-SAVED",
+                course_code: "CoSc3021",
+                course_name: "Analysis of Algorithms",
+                section_codes: ["CS-3A"],
+                common_group: "",
+                invigilators: ["Inv Alpha"],
+                min_capacity: 50,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms/4/exams/setup") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            term_id: 4,
+            exams: 1,
+            slots: 1,
+            warnings: ["Exam 'EX-OLD' was kept because an existing exam version references it."],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    wrap(<ExamSchedulePage pollIntervalMs={30} />);
+
+    expect(await screen.findByDisplayValue("7/3/2019")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Analysis of Algorithms")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Save Exam Setup/i }));
+    expect(await screen.findByTestId("exam-setup-warnings")).toHaveTextContent(
+      /Exam 'EX-OLD' was kept/i
+    );
+  });
 });
