@@ -713,15 +713,80 @@ def load_exam_version_placements(db: Session, version_id: int) -> tuple[ExamPlac
             .order_by(TTExamPlacement.id)
         )
     )
-    return tuple(
-        ExamPlacement(
-            exam_code=row.exam.code,
-            day=row.day_label,
-            slot_code=row.slot.code,
-            room_code=row.room.code,
+    if rows:
+        return tuple(
+            ExamPlacement(
+                exam_code=row.exam.code,
+                day=row.day_label,
+                slot_code=row.slot.code,
+                room_code=row.room.code,
+            )
+            for row in rows
         )
-        for row in rows
+    version = db.get(TTVersion, version_id)
+    if version is not None and isinstance((version.metrics_json or {}).get("imported_placements"), list):
+        return tuple(
+            ExamPlacement(
+                exam_code=str(item["exam_code"]),
+                day=str(item["day"]),
+                slot_code=str(item["slot_code"]),
+                room_code=str(item["room_code"]),
+            )
+            for item in version.metrics_json["imported_placements"]
+        )
+    return ()
+
+
+def save_imported_exam_draft_version(
+    db: Session,
+    term_id: int,
+    exam_data: ExamImportData,
+    placements: tuple[ExamPlacement, ...],
+    violations: list[dict[str, Any]],
+    *,
+    settings_snapshot: dict[str, Any] | None = None,
+    created_by: int | None = None,
+) -> tuple[TTVersion, int | None]:
+    """Persist an imported BDU flat-sheet exam schedule as a draft version without mutating term master data."""
+    next_num = _next_version_number(db, term_id, "exam")
+    version = TTVersion(
+        term_id=term_id,
+        schedule_type="exam",
+        version_number=next_num,
+        status="draft",
+        seed=None,
+        settings_json=dict(settings_snapshot or {}),
+        solver_status="IMPORTED",
+        objective_value=None,
+        runtime_ms=0,
+        metrics_json={
+            "imported_placements": [
+                {
+                    "exam_code": p.exam_code,
+                    "day": p.day,
+                    "slot_code": p.slot_code,
+                    "room_code": p.room_code,
+                }
+                for p in placements
+            ]
+        },
+        exam_snapshot_json=serialize_exam_import_data(exam_data),
+        manually_edited=False,
+        created_by=created_by,
     )
+    db.add(version)
+    db.flush()
+    for v in violations:
+        db.add(
+            TTViolation(
+                version_id=version.id,
+                kind=str(v["kind"]),
+                message=str(v["message"]),
+            )
+        )
+    dropped_id = _enforce_version_cap(db, term_id, "exam", protected_version_id=version.id)
+    db.flush()
+    return version, dropped_id
 
 
 def replace_version_placements(

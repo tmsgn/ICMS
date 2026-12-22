@@ -558,6 +558,97 @@ export interface VersionDetail extends VersionSummary {
   exam_slots?: ExamSlotSummary[];
 }
 
+export interface ExamImportBatchSummary {
+  batch_id: number;
+  term_id: number;
+  kind: string;
+  filename: string;
+  uploaded_by: number | null;
+  status: string;
+  counts: Record<string, number>;
+  created_at: string | null;
+  committed_at: string | null;
+}
+
+export interface ExamWorkbookPreviewResponse {
+  batch_id: number;
+  term_id: number;
+  status: string;
+  ok: boolean;
+  counts: {
+    errors: number;
+    warnings: number;
+    days: number;
+    slots: number;
+    exams: number;
+    invigilators: number;
+  };
+  errors: ImportIssue[];
+  warnings: ImportIssue[];
+  exam_days: string[];
+}
+
+export interface ExamFromOfferingsPreviewResponse {
+  term_id: number;
+  counts: {
+    exams: number;
+    sections: number;
+    common_groups: number;
+  };
+  exams: Array<{
+    code: string;
+    department: string;
+    year: number;
+    section_codes: string[];
+    course_code: string;
+    course_name: string;
+    common_group: string;
+    min_capacity: number;
+  }>;
+}
+
+export interface BduExamSheetValidationResponse {
+  term_id: number;
+  filename: string;
+  ok: boolean;
+  rows_parsed: number;
+  counts: {
+    rows_parsed: number;
+    violations: number;
+    errors: number;
+    warnings: number;
+    suggested_sections: number;
+    suggested_rooms: number;
+  };
+  violations: Array<{
+    kind: string;
+    rule_label: string;
+    message: string;
+    rows: number[];
+  }>;
+  issues: Array<{
+    severity: "error" | "warning";
+    row: number;
+    column: string;
+    kind: string;
+    rule_label: string;
+    message: string;
+  }>;
+  suggested_sections: Array<{
+    code: string;
+    department: string;
+    year: number | null;
+    section: string;
+    first_row: number;
+  }>;
+  suggested_rooms: Array<{
+    code: string;
+    normalized_code: string;
+    first_row: number;
+  }>;
+  draft_version_id: number | null;
+}
+
 export interface PublicDepartment {
   id: number;
   code: string;
@@ -802,6 +893,64 @@ export const api = {
 
   exportClassExcel: (versionId: number) =>
     apiRequest<Blob>(`/timetable/versions/${versionId}/export/excel`, { responseType: "blob" }),
+
+  downloadExamTemplate: () =>
+    apiRequest<Blob>("/timetable/exams/template", { responseType: "blob" }),
+
+  listExamImportBatches: (termId: number) =>
+    apiRequest<ExamImportBatchSummary[]>(`/timetable/terms/${termId}/exams/import/batches`),
+
+  previewExamWorkbook: (termId: number, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiRequest<ExamWorkbookPreviewResponse>(
+      `/timetable/terms/${termId}/exams/import/preview`,
+      { method: "POST", formData: fd }
+    );
+  },
+
+  confirmExamWorkbook: (termId: number, batchId: number, allowDelete = false) =>
+    apiRequest<{
+      batch_id: number;
+      term_id: number;
+      status: string;
+      counts: Record<string, number>;
+      warnings: string[];
+    }>(
+      `/timetable/terms/${termId}/exams/import/${batchId}/confirm${allowDelete ? "?allow_delete=true" : ""}`,
+      { method: "POST" }
+    ),
+
+  cancelExamWorkbook: (termId: number, batchId: number) =>
+    apiRequest<{ batch_id: number; term_id: number; status: string }>(
+      `/timetable/terms/${termId}/exams/import/${batchId}/cancel`,
+      { method: "POST" }
+    ),
+
+  previewExamsFromOfferings: (termId: number) =>
+    apiRequest<ExamFromOfferingsPreviewResponse>(
+      `/timetable/terms/${termId}/exams/from-offerings/preview`,
+      { method: "POST" }
+    ),
+
+  confirmExamsFromOfferings: (termId: number, allowDelete = false) =>
+    apiRequest<{
+      term_id: number;
+      counts: Record<string, number>;
+      warnings: string[];
+    }>(
+      `/timetable/terms/${termId}/exams/from-offerings/confirm${allowDelete ? "?allow_delete=true" : ""}`,
+      { method: "POST" }
+    ),
+
+  validateBduExamSheet: (termId: number, file: File, saveAsDraft = false) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiRequest<BduExamSheetValidationResponse>(
+      `/timetable/terms/${termId}/exams/validate-sheet${saveAsDraft ? "?save_as_draft=true" : ""}`,
+      { method: "POST", formData: fd }
+    );
+  },
 
   getExamSetup: (termId: number) =>
     apiRequest<ExamSetupResponse>(`/timetable/terms/${termId}/exams/setup`),

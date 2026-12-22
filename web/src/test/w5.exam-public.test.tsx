@@ -360,4 +360,175 @@ describe("W5: Public Timetable & Exam Schedule", () => {
       /Exam 'EX-OLD' was kept/i
     );
   });
+
+  it("supports Stage E3 exam workbook preview/confirm, derive from offerings, and BDU flat-sheet validation", async () => {
+    setToken("officer-token");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(JSON.stringify({ id: 1, username: "tt", role: "timetable_officer" }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([{ id: 5, name: "2019 Sem I", academic_year: "2019", semester: "I", working_days: [1, 2, 3, 4, 5] }]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/5/versions?schedule_type=exam")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/5/exams/import/batches")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/5/exams/setup") && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({ term_id: 5, has_setup: false, exam_days: [], slots: [], invigilators: [], exams: [] }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms/5/exams/import/preview") && init?.method === "POST") {
+        expect(init.body).toBeInstanceOf(FormData);
+        return new Response(
+          JSON.stringify({
+            batch_id: 88,
+            term_id: 5,
+            status: "preview",
+            ok: true,
+            counts: { errors: 0, warnings: 0, days: 5, slots: 2, exams: 4, invigilators: 2 },
+            errors: [],
+            warnings: [],
+            exam_days: ["7/3/2019"],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms/5/exams/import/88/confirm") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            batch_id: 88,
+            term_id: 5,
+            status: "committed",
+            counts: { days: 5, slots: 2, exams: 4 },
+            warnings: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms/5/exams/from-offerings/preview") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            term_id: 5,
+            counts: { exams: 2, sections: 2, common_groups: 1 },
+            exams: [
+              {
+                code: "EX-CS-2A-CS201",
+                department: "CS",
+                year: 2,
+                section_codes: ["CS-2A"],
+                course_code: "CS201",
+                course_name: "Data Structures",
+                common_group: "CMN-CS201",
+                min_capacity: 50,
+              },
+              {
+                code: "EX-CS-2B-CS201",
+                department: "CS",
+                year: 2,
+                section_codes: ["CS-2B"],
+                course_code: "CS201",
+                course_name: "Data Structures",
+                common_group: "CMN-CS201",
+                min_capacity: 45,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms/5/exams/from-offerings/confirm") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({ term_id: 5, counts: { exams: 2, common_groups: 1 }, warnings: [] }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/5/exams/validate-sheet") && init?.method === "POST") {
+        expect(init.body).toBeInstanceOf(FormData);
+        return new Response(
+          JSON.stringify({
+            term_id: 5,
+            filename: "mid_exam.xlsx",
+            ok: false,
+            rows_parsed: 60,
+            counts: {
+              rows_parsed: 60,
+              violations: 1,
+              errors: 1,
+              warnings: 1,
+              suggested_sections: 1,
+              suggested_rooms: 1,
+            },
+            violations: [
+              {
+                kind: "room_time_overlap",
+                rule_label: "Room time overlap",
+                message: "Room HALL-2B has overlapping exams on 9/3/2019",
+                rows: [4, 22],
+              },
+            ],
+            issues: [
+              {
+                severity: "error",
+                row: 12,
+                column: "Date",
+                kind: "invalid_ethiopian_date",
+                rule_label: "Invalid ethiopian date",
+                message: "Row 12: Invalid year 209",
+              },
+            ],
+            suggested_sections: [{ code: "Cyber S-Y3-G-1", department: "Cyber S", year: 3, section: "G-1", first_row: 32 }],
+            suggested_rooms: [{ code: "EXT-HALL-9", normalized_code: "EXT-HALL-9", first_row: 31 }],
+            draft_version_id: null,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    wrap(<ExamSchedulePage pollIntervalMs={30} />);
+
+    // 1. Exam Workbook Import preview & confirm
+    const wbInput = (await screen.findByLabelText(/Exam Workbook \(.xlsx\)/i)) as HTMLInputElement;
+    const wbFile = new File(["dummy"], "exam_list.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    await user.upload(wbInput, wbFile);
+    await user.click(screen.getByRole("button", { name: /Upload & Preview/i }));
+    expect(await screen.findByTestId("exam-workbook-preview")).toHaveTextContent(/Batch #88/i);
+    await user.click(screen.getByRole("button", { name: /Confirm Import/i }));
+    expect(await screen.findByText(/Imported exam workbook: 4 exam\(s\)/i)).toBeInTheDocument();
+
+    // 2. Derive from Class Offerings
+    await user.click(screen.getByRole("tab", { name: /From Class Offerings/i }));
+    await user.click(screen.getByRole("button", { name: /Preview Exam List from Offerings/i }));
+    expect(await screen.findByTestId("exam-offerings-preview")).toHaveTextContent(/CMN-CS201/i);
+    await user.click(screen.getByRole("button", { name: /Confirm & Save 2 Exam\(s\)/i }));
+    expect(await screen.findByText(/Saved 2 exam\(s\) derived from class offerings/i)).toBeInTheDocument();
+
+    // 3. Validate Existing BDU Sheet
+    await user.click(screen.getByRole("tab", { name: /Validate BDU Sheet/i }));
+    const bduInput = screen.getByLabelText(/Existing BDU Exam Schedule \(.xlsx\)/i) as HTMLInputElement;
+    const bduFile = new File(["dummy"], "mid_exam.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    await user.upload(bduInput, bduFile);
+    await user.click(screen.getByRole("button", { name: /Validate BDU Sheet/i }));
+    const results = await screen.findByTestId("bdu-validation-results");
+    expect(results).toHaveTextContent(/Room time overlap/i);
+    expect(results).toHaveTextContent(/4, 22/);
+    expect(results).toHaveTextContent(/EXT-HALL-9/);
+  });
 });

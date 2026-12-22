@@ -313,11 +313,16 @@ def main() -> None:
                 page.mouse.up()
                 page.get_by_role("button", name="Light").click()
 
-                # 7. Exam Schedule (with saved setup loaded)
+                # 7. Exam Schedule (with saved setup + E3 import/validate tabs)
                 page.goto(f"{web_url}/staff/timetable/exams", wait_until="domcontentloaded")
                 page.get_by_role("heading", name="Exam Configuration").wait_for(timeout=10_000)
                 page.wait_for_timeout(300)
                 reports.append(_run_axe(page, "/staff/timetable/exams"))
+
+                # 7a. Exam Schedule - Validate BDU Sheet tab
+                page.get_by_role("tab", name="Validate BDU Sheet").click()
+                page.get_by_test_id("exam-validate-sheet-panel").wait_for(timeout=10_000)
+                reports.append(_run_axe(page, "/staff/timetable/exams (Validate BDU Sheet)"))
 
                 # 7b. Exam Version Viewer (enriched grid with unused day/slot)
                 page.goto(f"{web_url}/staff/timetable/versions/3", wait_until="domcontentloaded")

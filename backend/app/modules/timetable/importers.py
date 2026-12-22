@@ -739,11 +739,61 @@ class TimetableRoomsImporter:
         return {"created": created, "updated": updated, "deleted": deleted}
 
 
+class TimetableExamWorkbookImporter:
+    """Core-registered exam workbook importer (allowed roles: timetable_officer, admin)."""
+
+    kind = "timetable_exam_workbook"
+    allowed_roles = TIMETABLE_IMPORT_ROLES
+
+    def parse(self, file_bytes: bytes, filename: str) -> list[dict[str, Any]]:
+        del filename
+        return [{"_row": 2, "workbook_hex": file_bytes.hex()}]
+
+    def validate(self, row: dict[str, Any]) -> list[ImportIssue]:
+        if not row.get("workbook_hex"):
+            return [ImportIssue(row=1, column="file", message="Empty workbook payload.")]
+        return []
+
+    def row_key(self, row: dict[str, Any]) -> str | None:
+        del row
+        return "exam_workbook"
+
+    def apply(
+        self,
+        db: Session,
+        rows: list[dict[str, Any]],
+        batch: ImportBatch,
+        *,
+        allow_delete: bool = False,
+    ) -> dict[str, int]:
+        from .exam_importer import read_exam_workbook, upsert_exam_workbook_into_term
+
+        if not rows:
+            return {"days": 0, "slots": 0, "exams": 0, "invigilators": 0, "deleted": 0}
+        raw = bytes.fromhex(rows[0]["workbook_hex"])
+        term = _ensure_term(db, "Default Term")
+        term_sections = list(db.scalars(select(TTSection).where(TTSection.term_id == term.id)))
+        term_rooms = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term.id)))
+        parsed = read_exam_workbook(
+            raw,
+            term_sections=term_sections,
+            term_rooms=term_rooms,
+            term_settings=term.default_settings,
+        )
+        if not parsed.ok:
+            raise ValueError("Exam workbook failed validation during commit.")
+        res = upsert_exam_workbook_into_term(
+            db, term, parsed, import_batch_id=batch.id, allow_delete=allow_delete
+        )
+        return {k: int(v) for k, v in res.items() if isinstance(v, int)}
+
+
 def register_timetable_importers() -> None:
     register_importer(TimetableWorkbookImporter())
     register_importer(TimetableCoursesImporter())
     register_importer(TimetableTeachersImporter())
     register_importer(TimetableRoomsImporter())
+    register_importer(TimetableExamWorkbookImporter())
 
 
 register_timetable_importers()

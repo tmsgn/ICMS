@@ -61,6 +61,14 @@ from .engine.solver import SolveOptions, solve
 from .engine.validator import validate
 from .engine.versions import version_metrics
 from .exam_export import export_exam_excel, export_exam_pdf
+from .exam_importer import (
+    ParsedExamWorkbook,
+    analyze_bdu_flat_exam_sheet,
+    derive_exams_from_offerings,
+    exam_template_bytes,
+    read_exam_workbook,
+    upsert_exam_workbook_into_term,
+)
 from .export import (
     ExportOptions,
     ExportRefused,
@@ -83,6 +91,7 @@ from .models import (
     TTExamPlacement,
     TTExamSlot,
     TTGenerationJob,
+    TTRoom,
     TTSection,
     TTTerm,
     TTVersion,
@@ -103,6 +112,7 @@ from .repository import (
     record_manual_edit_row,
     replace_version_placements,
     save_exam_version,
+    save_imported_exam_draft_version,
     save_solver_version,
     serialize_exam_import_data,
     serialize_version_history,
@@ -448,7 +458,7 @@ def _batch_term_id(db: Session, batch: ImportBatch) -> int | None:
     audit_row = db.scalar(
         select(AuditLog)
         .where(
-            AuditLog.entity_type == "timetable_term_workbook",
+            AuditLog.entity_type.in_(("timetable_term_workbook", "timetable_exam_workbook")),
             AuditLog.entity_id == batch.id,
         )
         .order_by(AuditLog.id.desc())
@@ -2308,6 +2318,435 @@ def export_version_excel(
 
 
 # ------------------------------------------------------------------ exam schedule endpoints
+
+
+@router.get("/exams/template")
+def download_exam_template(
+    _user: CurrentUser = Depends(_officer),
+) -> Response:
+    """Download a blank 4-sheet Exam Excel template (.xlsx)."""
+    return Response(
+        content=exam_template_bytes(),
+        media_type=XLSX_MIME,
+        headers={"Content-Disposition": 'attachment; filename="bdu_exam_template.xlsx"'},
+    )
+
+
+@router.get("/terms/{term_id}/exams/import/batches")
+def list_term_exam_import_batches(
+    term_id: int,
+    _user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """List per-term exam workbook import batches."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    cleanup_expired_previews(db)
+    batches = list(
+        db.scalars(
+            select(ImportBatch)
+            .where(ImportBatch.kind == "timetable_exam_workbook")
+            .order_by(ImportBatch.id.desc())
+        )
+    )
+    out: list[dict[str, Any]] = []
+    for batch in batches:
+        if _batch_term_id(db, batch) != term_id:
+            continue
+        out.append(
+            {
+                "batch_id": batch.id,
+                "term_id": term_id,
+                "kind": batch.kind,
+                "filename": batch.filename,
+                "uploaded_by": batch.uploaded_by,
+                "status": batch.status,
+                "counts": _public_batch_counts(batch.counts),
+                "created_at": batch.created_at.isoformat() if batch.created_at else None,
+                "committed_at": batch.committed_at.isoformat() if batch.committed_at else None,
+            }
+        )
+    return out
+
+
+@router.post("/terms/{term_id}/exams/import/preview")
+async def preview_exam_workbook(
+    term_id: int,
+    file: UploadFile = File(...),
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Upload and preview a 4-sheet Exam Excel workbook before committing."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    raw = await file.read()
+    filename = file.filename or ""
+    try:
+        validate_upload(raw, filename)
+    except UploadLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    from datetime import timedelta
+    from sqlalchemy.orm import selectinload
+
+    cleanup_expired_previews(db)
+    term_sections = list(
+        db.scalars(
+            select(TTSection)
+            .options(selectinload(TTSection.department))
+            .where(TTSection.term_id == term_id)
+        )
+    )
+    term_rooms = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term_id)))
+    parsed = read_exam_workbook(
+        raw,
+        term_sections=term_sections,
+        term_rooms=term_rooms,
+        term_settings=term.default_settings or {},
+    )
+    errors = [issue.as_dict() for issue in parsed.errors]
+    warnings = [issue.as_dict() for issue in parsed.warnings]
+
+    batch = ImportBatch(
+        kind="timetable_exam_workbook",
+        filename=filename,
+        uploaded_by=user.id,
+        status="preview",
+        counts={**parsed.counts, "term_id": term_id},
+        preview_payload={"term_id": term_id, "ok": parsed.ok, "workbook_hex": raw.hex()},
+        expires_at=_utcnow() + timedelta(minutes=core_settings.IMPORT_PREVIEW_TTL_MINUTES),
+    )
+    db.add(batch)
+    db.commit()
+    db.refresh(batch)
+    return {
+        "batch_id": batch.id,
+        "term_id": term_id,
+        "status": batch.status,
+        "ok": parsed.ok,
+        "counts": parsed.counts,
+        "errors": errors,
+        "warnings": warnings,
+        "exam_days": parsed.exam_days,
+        "slots": parsed.slots,
+        "exams": parsed.exams,
+    }
+
+
+@router.post("/terms/{term_id}/exams/import/{batch_id}/confirm")
+def confirm_exam_workbook(
+    term_id: int,
+    batch_id: int,
+    allow_delete: bool = Query(default=False),
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Commit a previously previewed exam workbook into the term."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    batch = db.get(ImportBatch, batch_id)
+    if batch is None or batch.kind != "timetable_exam_workbook":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
+    if _batch_term_id(db, batch) != term_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
+    cleanup_expired_previews(db)
+    db.refresh(batch)
+    if batch.status != "preview":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Import batch cannot be confirmed (status: {batch.status}).",
+        )
+    payload = batch.preview_payload or {}
+    if not payload.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot commit an exam workbook that has validation errors.",
+        )
+
+    from sqlalchemy.orm import selectinload
+
+    raw = bytes.fromhex(payload["workbook_hex"])
+    term_sections = list(
+        db.scalars(
+            select(TTSection)
+            .options(selectinload(TTSection.department))
+            .where(TTSection.term_id == term_id)
+        )
+    )
+    term_rooms = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term_id)))
+    parsed = read_exam_workbook(
+        raw,
+        term_sections=term_sections,
+        term_rooms=term_rooms,
+        term_settings=term.default_settings or {},
+    )
+    if not parsed.ok:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Exam workbook is invalid.")
+
+    applied = upsert_exam_workbook_into_term(
+        db,
+        term,
+        parsed,
+        import_batch_id=batch.id,
+        allow_delete=allow_delete,
+    )
+    warnings = list(applied.pop("warnings", []))
+    merged_counts = {**_public_batch_counts(batch.counts), **applied}
+    batch.status = "committed"
+    batch.committed_at = _utcnow()
+    batch.counts = {**merged_counts, "term_id": term_id}
+    batch.preview_payload = None
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="exam_import_commit",
+        entity_type="timetable_exam_workbook",
+        entity_id=batch.id,
+        details={"term_id": term_id, "filename": batch.filename, "counts": merged_counts},
+    )
+    db.commit()
+    return {
+        "batch_id": batch.id,
+        "term_id": term_id,
+        "status": batch.status,
+        "counts": merged_counts,
+        "warnings": warnings,
+    }
+
+
+@router.post("/terms/{term_id}/exams/import/{batch_id}/cancel")
+def cancel_exam_workbook(
+    term_id: int,
+    batch_id: int,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Cancel a pending exam workbook preview server-side."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    batch = db.get(ImportBatch, batch_id)
+    if batch is None or batch.kind != "timetable_exam_workbook":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
+    if _batch_term_id(db, batch) != term_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
+    cleanup_expired_previews(db)
+    db.refresh(batch)
+    if batch.status != "preview":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Import batch cannot be cancelled (status: {batch.status}).",
+        )
+    batch.status = "cancelled"
+    batch.preview_payload = None
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="exam_import_cancel",
+        entity_type="timetable_exam_workbook",
+        entity_id=batch.id,
+        details={"term_id": term_id, "filename": batch.filename},
+    )
+    db.commit()
+    return {
+        "batch_id": batch.id,
+        "term_id": term_id,
+        "status": batch.status,
+    }
+
+
+@router.post("/terms/{term_id}/exams/from-offerings/preview")
+def preview_exams_from_offerings(
+    term_id: int,
+    _user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Preview an exam list derived from the term's class lecture offerings (does not save)."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    return derive_exams_from_offerings(db, term)
+
+
+@router.post("/terms/{term_id}/exams/from-offerings/confirm")
+def confirm_exams_from_offerings(
+    term_id: int,
+    allow_delete: bool = Query(default=False),
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Commit the exam list derived from class lecture offerings into the term."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    derived = derive_exams_from_offerings(db, term)
+    if not derived["exams"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No class lecture offerings found on this term to derive exams from.",
+        )
+
+    cfg = term.default_settings or {}
+    existing_days = list(cfg.get("exam_days") or [])
+    if not existing_days:
+        existing_days = ["7/3/2019", "8/3/2019", "9/3/2019", "10/3/2019", "11/3/2019", "14/3/2019", "15/3/2019"]
+    existing_slots = list(
+        db.scalars(
+            select(TTExamSlot)
+            .where(TTExamSlot.term_id == term_id)
+            .order_by(TTExamSlot.sort_order, TTExamSlot.id)
+        )
+    )
+    slots_payload = (
+        [
+            {
+                "code": s.code,
+                "label": s.label,
+                "sort_order": s.sort_order,
+                "start_minute": s.start_minute,
+                "duration_minutes": s.duration_minutes,
+            }
+            for s in existing_slots
+        ]
+        if existing_slots
+        else [
+            {
+                "code": "AM",
+                "label": "Morning (2:30-5:30 EC)",
+                "sort_order": 0,
+                "start_minute": 510,
+                "duration_minutes": 180,
+            },
+            {
+                "code": "PM",
+                "label": "Afternoon (8:00-11:00 EC)",
+                "sort_order": 1,
+                "start_minute": 840,
+                "duration_minutes": 180,
+            },
+        ]
+    )
+    parsed = ParsedExamWorkbook(
+        ok=True,
+        errors=[],
+        warnings=[],
+        settings_updates={},
+        exam_days=existing_days,
+        slots=slots_payload,
+        invigilators=[],
+        exams=derived["exams"],
+        counts=derived["counts"],
+    )
+    applied = upsert_exam_workbook_into_term(db, term, parsed, allow_delete=allow_delete)
+    warnings = list(applied.pop("warnings", []))
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="exam_from_offerings_commit",
+        entity_type="timetable_term",
+        entity_id=term_id,
+        details={"counts": applied, "common_groups": derived["counts"]["common_groups"]},
+    )
+    db.commit()
+    return {
+        "term_id": term_id,
+        "counts": {**applied, "common_groups": derived["counts"]["common_groups"]},
+        "warnings": warnings,
+    }
+
+
+@router.post("/terms/{term_id}/exams/validate-sheet")
+async def validate_bdu_exam_sheet(
+    term_id: int,
+    file: UploadFile = File(...),
+    save_as_draft: bool = Query(default=False),
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Validate a BDU flat mid-exam Excel sheet (read-only by default; optionally saves as a draft version)."""
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    raw = await file.read()
+    filename = file.filename or ""
+    try:
+        validate_upload(raw, filename)
+    except UploadLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    from sqlalchemy.orm import selectinload
+
+    term_sections = list(
+        db.scalars(
+            select(TTSection)
+            .options(selectinload(TTSection.department))
+            .where(TTSection.term_id == term_id)
+        )
+    )
+    term_rooms = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term_id)))
+    cfg = term.default_settings or {}
+    result = analyze_bdu_flat_exam_sheet(
+        raw,
+        term_sections=term_sections,
+        term_rooms=term_rooms,
+        default_duration=int(cfg.get("exam_duration_minutes", 180)),
+        use_ethiopian_clock=bool(cfg.get("use_ethiopian_clock", True)),
+    )
+
+    draft_version_id: int | None = None
+    if save_as_draft and result["exam_data"] is not None and result["placements"]:
+        ver, _dropped = save_imported_exam_draft_version(
+            db,
+            term_id,
+            result["exam_data"],
+            result["placements"],
+            result["violations"],
+            settings_snapshot=cfg,
+            created_by=user.id,
+        )
+        draft_version_id = ver.id
+        log_audit(
+            db,
+            actor_id=user.id,
+            action="exam_validate_sheet_draft",
+            entity_type="timetable_version",
+            entity_id=ver.id,
+            details={
+                "term_id": term_id,
+                "filename": filename,
+                "rows_parsed": result["rows_parsed"],
+                "violations": len(result["violations"]),
+                "issues": len(result["issues"]),
+            },
+        )
+        db.commit()
+
+    return {
+        "term_id": term_id,
+        "filename": filename,
+        "ok": result["ok"],
+        "rows_parsed": result["rows_parsed"],
+        "counts": {
+            "rows_parsed": result["rows_parsed"],
+            "violations": len(result["violations"]),
+            "errors": sum(1 for i in result["issues"] if i["severity"] == "error"),
+            "warnings": sum(1 for i in result["issues"] if i["severity"] == "warning"),
+            "suggested_sections": len(result["suggested_sections"]),
+            "suggested_rooms": len(result["suggested_rooms"]),
+        },
+        "violations": result["violations"],
+        "issues": result["issues"],
+        "suggested_sections": result["suggested_sections"],
+        "suggested_rooms": result["suggested_rooms"],
+        "draft_version_id": draft_version_id,
+    }
 
 
 @router.get("/terms/{term_id}/exams/setup")

@@ -295,5 +295,24 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Visual check: Light & Dark PNGs of `TimetableSettingsPage` Exam Scheduling Settings card inspected — aligned baselines, strong contrast, zero overflow.
   - **Not verified:** 6 PostgreSQL-only tests and PG16 migration up/down/up (Docker Desktop not running), Docker Compose, Render/Vercel deploy.
 
+### Exam Module Stage E3 — Exam Import, Offerings Derivation & BDU Flat-Sheet Validator (`feat/exam-import`, branched from `27f6f98`)
+- **Backend (`exam_importer.py`, `importers.py`, `repository.py`, `router.py`)**:
+  - Added 4-sheet Exam Excel template download (`GET /timetable/exams/template`, sheets `ExamSettings`, `ExamSlots`, `ExamDays`, `Exams`, with text `@` formatting on Ethiopian date cells).
+  - Added preview-then-commit exam workbook import (`POST /exams/import/preview`, `/confirm`, `/cancel`, `GET /exams/import/batches`), registered `timetable_exam_workbook` in `importers.py` (`allowed_roles=(timetable_officer, admin)`), enforced 10 MB / `.xlsx` upload limits, non-destructive re-import (`allow_delete=false` default), version-referenced item protection, and audit logging (`exam_import_commit`, `exam_import_cancel`).
+  - Added derive-from-class-offerings (`POST /exams/from-offerings/preview`, `/confirm`) creating one exam per `(section, course)` lecture/`lec_tut` offering, auto-detecting shared courses into `CMN-<course_code>`, computing enrollment × `seating_ratio` seats, and auditing `exam_from_offerings_commit`.
+  - Added BDU flat-sheet validator (`POST /exams/validate-sheet`, optional `save_as_draft=true` saving an immutable `IMPORTED` draft snapshot without mutating term sections/rooms): unmerges & forward-fills `Department/Year/Sem./Sec`, trims stray spaces, normalizes `Sem. 1->I`, supports `G-1`/`G-2`/blank sections, case-insensitive room matching, text-first Ethiopian date reading, Excel swapped-datetime warning, typo & off-month date detection, Ethiopian clock parsing, and runs `validate_exams` returning plain-language rule labels with exact Excel row numbers.
+- **Synthetic Fixture (`docs/sample_data/sample_exam_bdu_synthetic.xlsx`)**:
+  - 60-row 100% synthetic BDU mid-exam sheet reproducing every BDU quirk (merged blocks, stray spaces, `IT Bed`/`Cyber S`/`G-1`/`G-2`/blank section, `Sem.=1`, `Hall-1A`/`HALL-1A`, unknown room `EXT-HALL-9`, swapped datetime, typos `11/3/209`, `15/13/2019`, `2109-11-03`, off-month `10/7/2019`, room clash, `2:30` vs `4:00` time overlap, section daily limit).
+- **Web (`client.ts`, `ExamSchedulePage.tsx`, `w5.exam-public.test.tsx`, `a11y_audit.py`)**:
+  - Added tabbed **Exam Import & BDU Sheet Validator** card (`Import Workbook`, `From Class Offerings`, `Validate BDU Sheet`) matching the design system.
+  - Live browser visual QA caught a real `FormData` upload bug (`body: fd` serialized as JSON instead of `formData: fd` in `client.ts`); fixed and added `FormData` assertion in Vitest.
+- **Verification**:
+  - Backend `pytest`: **303 passed, 6 skipped (PostgreSQL-only), 0 failed** (`534.26s`), including `test_exam_e3_import.py` (5 tests) and auto-discovered `test_route_matrix.py` across all 5 roles.
+  - Web Vitest (`npm test`): **33 passed (7 files), 0 failed**; `npm run build`: **passed**.
+  - Playwright smoke (`web/e2e/smoke_timetable.py`): **1/1 passed**.
+  - `axe-core` audit (`web/e2e/a11y_audit.py`): **13/13 states, 0 violations** (added `/staff/timetable/exams (Validate BDU Sheet)`).
+  - Visual check: Light & Dark PNGs of the live 60-row BDU sheet validation results inspected — clean layout, exact row citations, legible badges and contrast in both themes, zero overflow.
+  - **Not verified:** 6 PostgreSQL-only tests (Docker Desktop not running), Docker Compose, Render/Vercel deploy.
+
 ## Exact Next Step
-Proceed to Stage E3 (`feat/exam-import`).
+Proceed to Stage E4 (`feat/exam-bdu-export`).
