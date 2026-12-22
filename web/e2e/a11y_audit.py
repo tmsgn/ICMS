@@ -325,24 +325,47 @@ def main() -> None:
                 page.mouse.up()
                 page.get_by_role("button", name="Light").click()
 
-                # 7. Exam Schedule (with saved setup + E3 import/validate tabs)
+                # 7. Exam Schedule (4-tab redesign: Schedule & Versions, Exams, Days/Slots/Halls, Import & Validate)
                 page.goto(f"{web_url}/staff/timetable/exams", wait_until="domcontentloaded")
-                page.get_by_role("heading", name="Exam Configuration").wait_for(timeout=10_000)
+                page.get_by_role("heading", name="Exam Schedule", exact=True).wait_for(timeout=10_000)
                 page.wait_for_timeout(300)
-                reports.append(_run_axe(page, "/staff/timetable/exams"))
+                reports.append(_run_axe(page, "/staff/timetable/exams (Schedule & Versions)"))
 
-                # 7a. Exam Schedule - Validate BDU Sheet tab
+                # 7a. Exam Schedule - Exams tab (+ Edit modal)
+                page.get_by_role("tab", name="Exams (").click()
+                page.get_by_role("heading", name="Exams (").wait_for(timeout=10_000)
+                page.wait_for_timeout(200)
+                reports.append(_run_axe(page, "/staff/timetable/exams (Exams Tab)"))
+                edit_btn = page.locator("button[aria-label^='Edit exam ']").first
+                if edit_btn.count() > 0:
+                    edit_btn.click()
+                    page.get_by_test_id("exam-edit-modal").wait_for(timeout=10_000)
+                    page.wait_for_timeout(200)
+                    reports.append(_run_axe(page, "/staff/timetable/exams (Exam Edit Modal)"))
+                    page.keyboard.press("Escape")
+                    page.get_by_test_id("exam-edit-modal").wait_for(state="detached", timeout=5_000)
+
+                # 7b. Exam Schedule - Days, Slots & Halls tab
+                page.get_by_role("tab", name="Days, Slots & Halls").click()
+                page.get_by_role("heading", name="Exam Days & Daily Shifts").wait_for(timeout=10_000)
+                page.get_by_test_id("exam-halls-panel").wait_for(timeout=10_000)
+                page.wait_for_timeout(200)
+                reports.append(_run_axe(page, "/staff/timetable/exams (Days, Slots & Halls)"))
+
+                # 7c. Exam Schedule - Import & Validate tab (Derive + Validate BDU Sheet)
+                page.get_by_role("tab", name="Import & Validate").click()
+                page.get_by_test_id("exam-import-tools").wait_for(timeout=10_000)
                 page.get_by_role("tab", name="Validate BDU Sheet").click()
                 page.get_by_test_id("exam-validate-sheet-panel").wait_for(timeout=10_000)
                 reports.append(_run_axe(page, "/staff/timetable/exams (Validate BDU Sheet)"))
 
-                # 7b. Exam Version Viewer (enriched grid with unused day/slot)
+                # 7d. Exam Version Viewer (enriched grid with unused day/slot)
                 page.goto(f"{web_url}/staff/timetable/versions/3", wait_until="domcontentloaded")
                 page.get_by_role("heading", name="Exam Schedule Grid").wait_for(timeout=10_000)
                 page.wait_for_timeout(200)
                 reports.append(_run_axe(page, "/staff/timetable/versions/3 (Exam Viewer)"))
 
-                # 7c. Exam Export Layout Picker Modal
+                # 7e. Exam Export Layout Picker Modal
                 page.get_by_role("button", name="Export PDF").click()
                 page.get_by_test_id("export-exam-modal").wait_for(timeout=10_000)
                 reports.append(_run_axe(page, "/staff/timetable/versions/3 (Exam Export Modal)"))

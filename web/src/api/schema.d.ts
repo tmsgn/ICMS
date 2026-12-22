@@ -789,6 +789,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/timetable/versions/{version_id}/exams/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Manual Move Exam
+         * @description Move one exam (and optionally its common-course partners) on a draft exam version.
+         */
+        post: operations["manual_move_exam_timetable_versions__version_id__exams_move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/versions/{version_id}/exams/swap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Manual Swap Exams
+         * @description Swap day, shift, and room between two exams on a draft exam version.
+         */
+        post: operations["manual_swap_exams_timetable_versions__version_id__exams_swap_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Term Rooms
+         * @description List all rooms registered on a term ordered by code.
+         */
+        get: operations["list_term_rooms_timetable_terms__term_id__rooms_get"];
+        put?: never;
+        /**
+         * Upsert Term Room
+         * @description Create or update a room on a term (matched by normalized room code).
+         */
+        post: operations["upsert_term_room_timetable_terms__term_id__rooms_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/rooms/{room_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Term Room
+         * @description Delete a room from a term unless referenced by any class or exam placement.
+         */
+        delete: operations["delete_term_room_timetable_terms__term_id__rooms__room_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/timetable/departments": {
         parameters: {
             query?: never;
@@ -962,6 +1046,26 @@ export interface components {
             min_capacity: number;
             /** Allowed Slots */
             allowed_slots?: string[];
+            /** Fixed Day */
+            fixed_day?: string | null;
+            /** Fixed Slot Code */
+            fixed_slot_code?: string | null;
+        };
+        /** ExamMoveRequest */
+        ExamMoveRequest: {
+            /** Exam Code */
+            exam_code: string;
+            /** Target Day */
+            target_day: string;
+            /** Target Slot Code */
+            target_slot_code: string;
+            /** Target Room Code */
+            target_room_code: string;
+            /**
+             * Move Common Group
+             * @default false
+             */
+            move_common_group: boolean;
         };
         /** ExamSetupRequest */
         ExamSetupRequest: {
@@ -988,6 +1092,34 @@ export interface components {
             start_minute?: number | null;
             /** Duration Minutes */
             duration_minutes?: number | null;
+        };
+        /** ExamSwapRequest */
+        ExamSwapRequest: {
+            /** Exam Code A */
+            exam_code_a: string;
+            /** Exam Code B */
+            exam_code_b: string;
+        };
+        /** FromOfferingsConfirmRequest */
+        FromOfferingsConfirmRequest: {
+            /** Excluded Codes */
+            excluded_codes?: string[];
+            /** Common Group Overrides */
+            common_group_overrides?: {
+                [key: string]: string;
+            };
+            /** Allowed Slots Overrides */
+            allowed_slots_overrides?: {
+                [key: string]: string[];
+            };
+            /** Fixed Day Overrides */
+            fixed_day_overrides?: {
+                [key: string]: string | null;
+            };
+            /** Fixed Slot Overrides */
+            fixed_slot_overrides?: {
+                [key: string]: string | null;
+            };
         };
         /** GenerateRequest */
         GenerateRequest: {
@@ -1074,6 +1206,28 @@ export interface components {
             second_occurrence: number;
             /** Expected Last Modified */
             expected_last_modified?: string | null;
+        };
+        /** TermRoomUpsertRequest */
+        TermRoomUpsertRequest: {
+            /** Code */
+            code: string;
+            /**
+             * Building
+             * @default
+             */
+            building: string;
+            /** Capacity */
+            capacity: number;
+            /**
+             * Room Type
+             * @default lecture_hall
+             */
+            room_type: string;
+            /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
         };
         /** TermSettingsPayload */
         TermSettingsPayload: {
@@ -2536,7 +2690,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FromOfferingsConfirmRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2564,6 +2722,7 @@ export interface operations {
         parameters: {
             query?: {
                 save_as_draft?: boolean;
+                duration_minutes?: number | null;
             };
             header?: never;
             path: {
@@ -2759,6 +2918,184 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    manual_move_exam_timetable_versions__version_id__exams_move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExamMoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    manual_swap_exams_timetable_versions__version_id__exams_swap_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExamSwapRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_term_rooms_timetable_terms__term_id__rooms_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upsert_term_room_timetable_terms__term_id__rooms_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermRoomUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_term_room_timetable_terms__term_id__rooms__room_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+                room_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
