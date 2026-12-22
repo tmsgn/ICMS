@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
+from ..ethiopian import ethiopian_to_jdn, try_parse_ethiopian_date
 from ..keys import normalize_key
 from ..models import Issue
 
@@ -14,6 +16,13 @@ class ExamSettings:
     exam_days: tuple[str, ...]
     solver_time_limit_seconds: int = 60
     random_seed: int | None = None
+    exam_duration_minutes: int = 180
+    w_exam_room_stability: int = 30
+    min_rest_days: int = 0
+    min_rest_days_hard: bool = False
+    seating_ratio: float = 1.0
+    allow_shared_room: bool = False
+    use_ethiopian_clock: bool = True
 
 
 @dataclass(frozen=True)
@@ -22,6 +31,8 @@ class ExamSlot:
     label: str
     order: int
     row: int
+    start_minute: int | None = None
+    duration_minutes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +70,7 @@ class ExamItem:
     invigilators: tuple[str, ...]
     min_capacity: int
     row: int
+    allowed_slot_codes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -99,6 +111,53 @@ class ExamSolveResult:
     diagnostics: tuple[str, ...]
     seed: int
     cancelled: bool = False
+
+
+def effective_exam_capacity(exam: ExamItem, data: ExamImportData) -> int:
+    """Return required seat capacity for ``exam``.
+
+    Uses explicit ``exam.min_capacity`` when > 0; otherwise derives from the sum
+    of enrolled students across ``exam.section_codes`` multiplied by
+    ``data.settings.seating_ratio`` (minimum 1).
+    """
+    if exam.min_capacity and exam.min_capacity > 0:
+        return int(exam.min_capacity)
+    total = 0
+    for sc in exam.section_codes:
+        sec = data.sections.get(normalize_key(sc))
+        if sec is not None and sec.enrollment > 0:
+            total += sec.enrollment
+    ratio = max(0.01, float(data.settings.seating_ratio))
+    return max(1, math.ceil(total * ratio))
+
+
+def slot_time_window(slot: ExamSlot, default_duration: int) -> tuple[int, int] | None:
+    """Return ``(start_minute, end_minute)`` when ``slot.start_minute`` is set."""
+    if slot.start_minute is None:
+        return None
+    dur = (
+        int(slot.duration_minutes)
+        if slot.duration_minutes is not None and slot.duration_minutes > 0
+        else max(1, int(default_duration))
+    )
+    return (int(slot.start_minute), int(slot.start_minute) + dur)
+
+
+def slots_overlap(a: ExamSlot, b: ExamSlot, default_duration: int) -> bool:
+    """Return True if two slots have overlapping ``[start, end)`` time intervals."""
+    wa = slot_time_window(a, default_duration)
+    wb = slot_time_window(b, default_duration)
+    if wa is None or wb is None:
+        return False
+    return wa[0] < wb[1] and wb[0] < wa[1]
+
+
+def exam_day_positions(exam_days: tuple[str, ...]) -> list[int]:
+    """Return integer day positions: real Ethiopian JDN if all days parse, else 0..N-1."""
+    parsed = [try_parse_ethiopian_date(d) for d in exam_days]
+    if parsed and all(p is not None for p in parsed):
+        return [ethiopian_to_jdn(p) for p in parsed if p is not None]
+    return list(range(len(exam_days)))
 
 
 def exam_summary(data: ExamImportData) -> dict[str, object]:

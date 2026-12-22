@@ -497,6 +497,8 @@ class TTExamSlot(Base):
     code: Mapped[str] = mapped_column(String(64), nullable=False)
     label: Mapped[str] = mapped_column(String(150), nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    start_minute: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     term: Mapped[TTTerm] = relationship(back_populates="exam_slots")
 
@@ -530,6 +532,9 @@ class TTExam(Base):
     course_name: Mapped[str] = mapped_column(String(200), nullable=False)
     common_group: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     min_capacity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    allowed_slot_codes: Mapped[list[str] | None] = mapped_column(
+        JSONBVariant, nullable=True, default=None
+    )
     import_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     term: Mapped[TTTerm] = relationship(back_populates="exams")

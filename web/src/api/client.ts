@@ -176,6 +176,13 @@ export interface TermSettings {
   band_mode: boolean;
   one_lab_per_half_day: boolean;
   random_seed: number | null;
+  exam_duration_minutes?: number;
+  w_exam_room_stability?: number;
+  min_rest_days?: number;
+  min_rest_days_hard?: boolean;
+  seating_ratio?: number;
+  allow_shared_room?: boolean;
+  use_ethiopian_clock?: boolean;
 }
 
 export interface TermSettingsResponse {
@@ -494,7 +501,14 @@ export interface ExamSetupResponse {
   term_id: number;
   has_setup: boolean;
   exam_days: string[];
-  slots: Array<{ code: string; label: string; sort_order: number }>;
+  slots: Array<{
+    code: string;
+    label: string;
+    sort_order: number;
+    start_time?: string | null;
+    start_minute?: number | null;
+    duration_minutes?: number | null;
+  }>;
   invigilators: Array<{ name: string; available_days: string[] }>;
   exams: Array<{
     code: string;
@@ -504,6 +518,7 @@ export interface ExamSetupResponse {
     common_group: string;
     invigilators: string[];
     min_capacity: number;
+    allowed_slots?: string[];
   }>;
 }
 
@@ -795,7 +810,13 @@ export const api = {
     termId: number,
     payload: {
       exam_days: string[];
-      slots: Array<{ code: string; label: string; sort_order: number }>;
+      slots: Array<{
+        code: string;
+        label: string;
+        sort_order: number;
+        start_time?: string | null;
+        duration_minutes?: number | null;
+      }>;
       invigilators: Array<{ name: string; available_days: string[] }>;
       exams: Array<{
         code: string;
@@ -805,6 +826,7 @@ export const api = {
         common_group: string;
         invigilators: string[];
         min_capacity: number;
+        allowed_slots?: string[];
       }>;
     }
   ) =>

@@ -21,12 +21,15 @@ interface NumericSettingSpec {
     | "w_gap"
     | "w_afternoon"
     | "w_start"
-    | "w_day_length";
+    | "w_day_length"
+    | "exam_duration_minutes"
+    | "w_exam_room_stability"
+    | "min_rest_days";
   label: string;
   helper: string;
   min: number;
   max: number;
-  group: "runtime" | "rooms" | "student_day";
+  group: "runtime" | "rooms" | "student_day" | "exam";
 }
 
 const NUMERIC_SETTINGS: ReadonlyArray<NumericSettingSpec> = [
@@ -94,6 +97,30 @@ const NUMERIC_SETTINGS: ReadonlyArray<NumericSettingSpec> = [
     max: 1000,
     group: "student_day",
   },
+  {
+    key: "exam_duration_minutes",
+    label: "Default exam duration (minutes)",
+    helper: "Used to detect overlapping exam times when a slot has no explicit duration (30–360).",
+    min: 30,
+    max: 360,
+    group: "exam",
+  },
+  {
+    key: "w_exam_room_stability",
+    label: "Keep exam sections in one room",
+    helper: "Soft penalty for each additional exam room used by the same section across exam week (0–1000).",
+    min: 0,
+    max: 1000,
+    group: "exam",
+  },
+  {
+    key: "min_rest_days",
+    label: "Minimum rest days between exams",
+    helper: "Full calendar rest days targeted between a section's exams (0–7; 0 = avoid back-to-back days softly).",
+    min: 0,
+    max: 7,
+    group: "exam",
+  },
 ];
 
 const SEED_MAX = 2_147_483_646;
@@ -110,6 +137,13 @@ type FormDraft = {
   band_mode: boolean;
   one_lab_per_half_day: boolean;
   random_seed: string;
+  exam_duration_minutes: string;
+  w_exam_room_stability: string;
+  min_rest_days: string;
+  min_rest_days_hard: boolean;
+  seating_ratio: string;
+  allow_shared_room: boolean;
+  use_ethiopian_clock: boolean;
 };
 
 function toDraft(s: TermSettings): FormDraft {
@@ -125,6 +159,13 @@ function toDraft(s: TermSettings): FormDraft {
     band_mode: s.band_mode,
     one_lab_per_half_day: s.one_lab_per_half_day,
     random_seed: s.random_seed === null ? "" : String(s.random_seed),
+    exam_duration_minutes: String(s.exam_duration_minutes ?? 180),
+    w_exam_room_stability: String(s.w_exam_room_stability ?? 30),
+    min_rest_days: String(s.min_rest_days ?? 0),
+    min_rest_days_hard: s.min_rest_days_hard ?? false,
+    seating_ratio: String(s.seating_ratio ?? 1.0),
+    allow_shared_room: s.allow_shared_room ?? false,
+    use_ethiopian_clock: s.use_ethiopian_clock ?? true,
   };
 }
 
@@ -151,6 +192,11 @@ function validateDraft(draft: FormDraft): Record<string, string> {
         errs.random_seed = `Must be between 0 and ${SEED_MAX}.`;
       }
     }
+  }
+  const ratioRaw = draft.seating_ratio.trim();
+  const ratioNum = Number(ratioRaw);
+  if (ratioRaw === "" || !Number.isFinite(ratioNum) || ratioNum < 0.25 || ratioNum > 2.0) {
+    errs.seating_ratio = "Enter a number between 0.25 and 2.0.";
   }
   return errs;
 }
@@ -233,6 +279,13 @@ export function TimetableSettingsPage() {
       band_mode: draft.band_mode,
       one_lab_per_half_day: draft.one_lab_per_half_day,
       random_seed: seedRaw === "" ? null : Number(seedRaw),
+      exam_duration_minutes: Number(draft.exam_duration_minutes),
+      w_exam_room_stability: Number(draft.w_exam_room_stability),
+      min_rest_days: Number(draft.min_rest_days),
+      min_rest_days_hard: draft.min_rest_days_hard,
+      seating_ratio: Number(draft.seating_ratio),
+      allow_shared_room: draft.allow_shared_room,
+      use_ethiopian_clock: draft.use_ethiopian_clock,
     });
   };
 
@@ -542,6 +595,161 @@ export function TimetableSettingsPage() {
                 </div>
                 <div className="form-grid" style={{ maxWidth: 820, alignItems: "start" }}>
                   {NUMERIC_SETTINGS.filter((s) => s.group === "student_day").map(renderNumericField)}
+                </div>
+              </section>
+
+              <section className="card" aria-labelledby="settings-exam-heading">
+                <div className="card-header">
+                  <div>
+                    <h2 id="settings-exam-heading" className="card-title">
+                      Exam Scheduling Settings
+                    </h2>
+                    <p className="card-desc">
+                      Configure Ethiopian clock parsing, exam duration, room stability, seating
+                      capacity ratio, and rest-day spacing for exam generation
+                    </p>
+                  </div>
+                </div>
+                <div className="form-grid" style={{ maxWidth: 820, alignItems: "start", marginBottom: 16 }}>
+                  {NUMERIC_SETTINGS.filter((s) => s.group === "exam").map(renderNumericField)}
+                  <div className="field">
+                    <label htmlFor="setting-seating_ratio">Exam seating capacity ratio</label>
+                    <input
+                      id="setting-seating_ratio"
+                      type="number"
+                      step="0.05"
+                      min={0.25}
+                      max={2.0}
+                      className="input mono"
+                      value={draft.seating_ratio}
+                      aria-invalid={Boolean(errors.seating_ratio)}
+                      aria-describedby={
+                        errors.seating_ratio
+                          ? "setting-seating_ratio-help setting-seating_ratio-error"
+                          : "setting-seating_ratio-help"
+                      }
+                      onChange={(e) => {
+                        setBanner(null);
+                        setDraft({ ...draft, seating_ratio: e.target.value });
+                      }}
+                    />
+                    <span
+                      id="setting-seating_ratio-help"
+                      style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}
+                    >
+                      Multiplier on section enrollment when an exam omits min capacity (0.25–2.0; 1.0 = full seating).
+                    </span>
+                    {errors.seating_ratio && (
+                      <span
+                        id="setting-seating_ratio-error"
+                        role="alert"
+                        style={{ fontSize: "0.78rem", color: "var(--danger)", fontWeight: 500 }}
+                      >
+                        {errors.seating_ratio}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="stack" style={{ gap: 12, maxWidth: 680 }}>
+                  <label
+                    htmlFor="setting-use_ethiopian_clock"
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      padding: "12px 14px",
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg-subtle)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      id="setting-use_ethiopian_clock"
+                      type="checkbox"
+                      checked={draft.use_ethiopian_clock}
+                      onChange={(e) => {
+                        setBanner(null);
+                        setDraft({ ...draft, use_ethiopian_clock: e.target.checked });
+                      }}
+                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
+                    />
+                    <span>
+                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
+                        Use Ethiopian clock for exam start times
+                      </strong>
+                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                        Interpret slot start times such as 2:30 (8:30 AM) and 8:00 (2:00 PM) on the Ethiopian clock.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    htmlFor="setting-min_rest_days_hard"
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      padding: "12px 14px",
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg-subtle)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      id="setting-min_rest_days_hard"
+                      type="checkbox"
+                      checked={draft.min_rest_days_hard}
+                      onChange={(e) => {
+                        setBanner(null);
+                        setDraft({ ...draft, min_rest_days_hard: e.target.checked });
+                      }}
+                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
+                    />
+                    <span>
+                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
+                        Enforce minimum rest days as a hard rule
+                      </strong>
+                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                        When off, minimum rest days is a soft preference. Turn on to forbid shorter gaps strictly.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    htmlFor="setting-allow_shared_room"
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      padding: "12px 14px",
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg-subtle)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      id="setting-allow_shared_room"
+                      type="checkbox"
+                      checked={draft.allow_shared_room}
+                      onChange={(e) => {
+                        setBanner(null);
+                        setDraft({ ...draft, allow_shared_room: e.target.checked });
+                      }}
+                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
+                    />
+                    <span>
+                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
+                        Allow two sections to share one hall at once
+                      </strong>
+                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                        Default off (one exam per room per time window). When on, combined seating must fit capacity.
+                      </span>
+                    </span>
+                  </label>
                 </div>
               </section>
 
