@@ -227,5 +227,26 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Visual PNG inspection (outside repo in scratch): checked fixed Light and Dark screenshots of `/staff/timetable/settings`; all input baselines align evenly with strong contrast.
   - **Not verified:** 6 PostgreSQL-only tests (skipped without `TEST_DATABASE_URL`), Docker Compose, and live Render/Vercel deploy.
 
+### Selective Settings Re-import & Preview Diff (`fix/timetable-settings-reimport`, branched from `e5b9006`)
+- **Problem fixed**: Re-importing a workbook previously overwrote `term.default_settings` with parser defaults for keys omitted from the `Settings` sheet (silently resetting values tuned in Solver Settings).
+- **Backend (`engine/models.py`, `importer.py`, `importers.py`, `router.py`)**:
+  - Added `provided_settings_keys: frozenset[str]` on `ImportResult` (excluding deprecated `regen_*` keys and blank `random_seed` cells).
+  - Updated `upsert_import_data_into_term` so only keys explicitly present in the workbook's `Settings` sheet overwrite `term.default_settings` (omitted keys keep their current term value, or receive the global default on a first import).
+  - Added `compute_workbook_settings_changes` and exposed `settings_changes` on `POST /timetable/terms/{term_id}/import/preview` listing only explicitly provided keys whose new value differs from the current term value (`key`, `label`, `current_value`, `new_value`).
+- **Web import preview (`web/src/api/client.ts`, `web/src/pages/TermsImportsPage.tsx`)**:
+  - Added `data-testid="import-settings-changes"` showing **Settings this import will change (N)** with plain-language label, muted mono key, `Current`, and `New` values when non-empty (hidden when empty), matching Light & Dark tokens. Invalidates `["timetable", "settings", term_id]` on import confirm.
+- **Tests (`tests/timetable/test_settings_and_hardening.py`, `web/src/test/w2.terms-imports.test.tsx`)**:
+  - Updated `test_patched_settings_reach_solver_and_version_snapshot` step 5 to assert omitted `w_extra_room` keeps its PATCHed value (`140`) while listed `w_home_room` updates (`160`).
+  - Added `test_reimport_preserves_omitted_settings_and_preview_lists_changes` covering first-import defaults, PATCH overrides, selective preview diff (ignoring unchanged keys and blank `random_seed`), confirmation preservation, and empty re-preview diff.
+  - Added web test verifying the preview settings-change section renders when populated and hides when empty.
+- **Verification (final branch tip)**:
+  - Full backend `pytest` (`python -m pytest -q` from `backend/`): **285 passed, 6 skipped (PostgreSQL-only), 0 failed** in 470.81 s (`0:07:50`).
+  - Web Vitest (`npm test` in `web/`): **31 passed (7 files), 0 failed** in 9.72 s.
+  - Web production build (`npm run build`): **passed** (`tsc -b && vite build` in 3.95 s).
+  - Playwright E2E smoke (`web/e2e/smoke_timetable.py`): **1/1 passed**.
+  - 11-state `axe-core` audit (`web/e2e/a11y_audit.py`): **11/11 states, 0 violations** (0 critical/serious/moderate/minor).
+  - Light & Dark visual PNG inspection + `axe-core` on the updated import preview (outside repo in scratch): **0 violations** in Light and **0 violations** in Dark; table alignment, contrast, and typography verified visually.
+  - **Not verified:** 6 PostgreSQL-only tests (skipped without `TEST_DATABASE_URL`), Docker Compose, and live Render/Vercel deploy.
+
 ## Exact Next Step
-Review and merge `feat/timetable-settings-and-hardening` into `main` when ready; Dorm and Cafeteria modules remain placeholders.
+Review Dorm and Cafeteria modules (currently placeholders) or run Docker Compose / PostgreSQL / deployment verification.
