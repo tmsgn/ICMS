@@ -16,7 +16,7 @@ class ExamSettings:
     exam_days: tuple[str, ...]
     solver_time_limit_seconds: int = 60
     random_seed: int | None = None
-    exam_duration_minutes: int = 180
+    exam_duration_minutes: int = 90
     w_exam_room_stability: int = 30
     min_rest_days: int = 0
     min_rest_days_hard: bool = False

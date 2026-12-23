@@ -407,5 +407,37 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - **Visual & DOM re-audit**: **0 console errors, 0 page errors, 0 unexpected HTTP ≥400, 0 `pageOverflow`, 0 `cellOv`, 0 `clip`, 0 `bduOv`** across all screens, light/dark themes, and desktop/tablet/phone viewports (`tblOv` only on expected horizontal-scroll grids at narrow widths: Class Viewer `900x800` and Draft Exam Grid `1280x800`/`900x800`).
   - **NOT tested**: 6 PostgreSQL-only tests and PG16 migration round-trip for `0007_tt_exam_fixed_slot` (Docker daemon unavailable), Docker Compose, and live Render/Vercel deploy.
 
+### Stage 0 — Confirmed BDU Exam Defaults, Sunday Guard, Baseline Benchmark & PG16 Verification (`feat/exam-polish-and-ux`)
+- **Confirmed BDU exam rules (`docs/rules/timetable.md`)**: Removed `TODO(rule)` markers for the three confirmed items:
+  - Mid-exam default duration: **`90` minutes** (final-exam preset stays `180` minutes), editable via `exam_duration_minutes`.
+  - Exam days: **Saturday IS allowed, Sunday is NOT allowed**.
+  - Seating capacity: **full hall capacity** (`seating_ratio = 1.0`, still configurable).
+- **Mid-exam `90` min default applied across stack**: Updated `engine/exam/models.py` (`ExamSettings.exam_duration_minutes = 90`), `exam_importer.py` (`exam_template_bytes` settings & default `AM`/`PM` 90m slots, `analyze_bdu_flat_exam_sheet`), `repository.py` (`load_term_exam_data`, `deserialize_exam_import_data`), `router.py` (`DEFAULT_TERM_SETTINGS`, `TermSettingsPayload`, `from-offerings/confirm` default `AM`/`PM` 90m slots, `validate-sheet` fallback), `web/src/pages/TimetableSettingsPage.tsx` (default `90` & helper text), and `web/src/components/exam/ExamImportValidateTab.tsx` (fallback `90`). `web/src/components/exam/types.ts` keeps Mid-Exam (`90` min) and Final-Exam (`180` min) presets consistent.
+- **Sunday exam date blocking (Saturday allowed)**: Added `"sunday_exam"` to `EXAM_VALIDATOR_KINDS` (`18 -> 19`), `validate_exams`, `display.RULE_LABELS`, `exam_importer._KNOWN_RULE_LABELS`, `read_exam_workbook` (`ExamDays` error), `analyze_bdu_flat_exam_sheet` (`sunday_exam` error), and `router.setup_term_exams` (HTTP `422`), using `ethiopian_weekday()`. Confirmed default exam days in `exam_template_bytes()` and `from-offerings/confirm` contain zero Sundays.
+- **Tests updated/added**: Updated `test_exam_scheduling.py` (`EXAM_VALIDATOR_KINDS` `18 -> 19`), passed explicit `duration_minutes=180` on `test_validate_bdu_flat_exam_sheet_catches_all_planted_quirks_and_clashes` (verifying 180-min overlap detection), updated default assertion `180 -> 90` on `test_bdu_validator_polish_dates_collapse_messages_hint_and_utc`, and added `test_stage0_mid_exam_90m_default_and_saturday_allowed_sunday_blocked` covering `90` min defaults, Saturday allowed, and Sunday rejected/flagged across engine, API, workbook importer, flat-sheet validator, and `from-offerings/confirm`.
+- **Computing BEFORE Baseline Benchmark** (`docs/sample_data/sample_input_real.xlsx`, `band_mode=True`, `random_seed=42`, `time_limit_seconds=180`, direct engine solve):
+
+| Metric | Baseline (`c77bf48` / Stage 0) |
+| --- | ---: |
+| `status` | `FEASIBLE` |
+| `solve_time_s` | `184.41` (`184,394 ms`) |
+| `objective_value` | `8176.0` |
+| `violations` | `0` |
+| `scheduled_sessions` / `required_sessions` | `386` / `386` |
+| `non_home_room_sessions` | `12` |
+| `sections_using_more_than_one_room` | `7` |
+| `mid_half_day_room_switches` | `1` |
+| `total_gaps` | `186` |
+| `group_days_over_8_periods` | `30` |
+
+- **PostgreSQL 16 + SQLite Verification**:
+  - Alembic single head: **`0007_tt_exam_fixed_slot (head)`**.
+  - **PostgreSQL 16** (`postgres:16-alpine`, `icms_pg_s0`): `upgrade head -> downgrade 0006_tt_exam_calendar_and_rules -> upgrade head` **passed**; container removed after tests.
+  - **SQLite** (temp file): `upgrade head -> downgrade 0006_tt_exam_calendar_and_rules -> upgrade head` **passed**.
+  - **Full backend `pytest -q` with `TEST_DATABASE_URL` set (PG16)**: **`328 passed, 0 skipped, 0 failed`** (`547.84s` / `0:09:07`).
+  - **Web Vitest (`npm test`)**: **`49 passed (10 files), 0 failed`** (`16.86s`); **`npm run build`**: **passed** (`tsc -b && vite build`, `6.78s`).
+  - **Playwright smoke (`web/e2e/smoke_timetable.py`)**: **`2/2 scenarios passed`** (Class E2E + Exam E2E; note: first run timed out once waiting on class generation `done`, clean re-run passed in 2m1s total incl. axe).
+  - **`axe-core` audit (`web/e2e/a11y_audit.py`)**: **`0 critical, 0 serious, 0 moderate, 0 minor`** across all **19/19** audited states.
+
 ## Exact Next Step
-Review and open PR for `feat/exam-polish-and-ux` (do not push/merge without approval), re-run PostgreSQL 16 verification for `0007_tt_exam_fixed_slot` once Docker is available, and confirm the remaining exam `TODO(rule)` items in `docs/rules/timetable.md` with the BDU exam office.
+Review Stage 0 PR on `feat/exam-polish-and-ux` (do not push/merge without approval), then proceed to the next exam/timetable polish stage.

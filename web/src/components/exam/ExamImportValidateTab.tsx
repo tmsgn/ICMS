@@ -553,7 +553,7 @@ export function ExamImportValidateTab({
                 <Info size={16} strokeWidth={1.5} aria-hidden="true" />
                 <div className="alert-body">
                   Overlap detection assumes an exam duration of{" "}
-                  <strong>{bduResult.exam_duration_minutes ?? 180} minutes</strong>.{" "}
+                  <strong>{bduResult.exam_duration_minutes ?? 90} minutes</strong>.{" "}
                   <Link
                     to="/staff/timetable/settings"
                     style={{ fontWeight: 600, textDecoration: "underline" }}

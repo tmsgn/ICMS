@@ -451,7 +451,7 @@ def test_validate_bdu_flat_exam_sheet_catches_all_planted_quirks_and_clashes(api
 
     raw = SYNTHETIC_BDU_EXAM_XLSX.read_bytes()
     resp = client.post(
-        f"/timetable/terms/{term.id}/exams/validate-sheet",
+        f"/timetable/terms/{term.id}/exams/validate-sheet?duration_minutes=180",
         headers=headers,
         files={
             "file": (
@@ -520,7 +520,7 @@ def test_validate_bdu_flat_exam_sheet_catches_all_planted_quirks_and_clashes(api
         assert "se-y2-a" not in v["message"], v["message"]
 
     resp_draft = client.post(
-        f"/timetable/terms/{term.id}/exams/validate-sheet?save_as_draft=true",
+        f"/timetable/terms/{term.id}/exams/validate-sheet?save_as_draft=true&duration_minutes=180",
         headers=headers,
         files={
             "file": (
@@ -617,7 +617,7 @@ def test_bdu_validator_polish_dates_collapse_messages_hint_and_utc(api_env) -> N
     body = resp.json()
     assert body["ok"] is False
     assert body["schedule_year"] == 2019
-    assert body["exam_duration_minutes"] == 180
+    assert body["exam_duration_minutes"] == 90
     assert body["room_capacity_checked"] is False
     assert "not checked" in body["room_capacity_note"].lower()
 

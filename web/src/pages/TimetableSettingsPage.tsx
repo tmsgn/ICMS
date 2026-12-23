@@ -100,7 +100,7 @@ const NUMERIC_SETTINGS: ReadonlyArray<NumericSettingSpec> = [
   {
     key: "exam_duration_minutes",
     label: "Default exam duration (minutes)",
-    helper: "Used to detect overlapping exam times when a slot has no explicit duration (30–360).",
+    helper: "Mid-exam default is 90 minutes (final exams are typically 180 minutes). Used to detect overlapping exam times when a slot has no explicit duration (30–360).",
     min: 30,
     max: 360,
     group: "exam",
@@ -158,7 +158,7 @@ function toDraft(s: TermSettings): FormDraft {
     band_mode: s.band_mode,
     one_lab_per_half_day: s.one_lab_per_half_day,
     random_seed: s.random_seed === null ? "" : String(s.random_seed),
-    exam_duration_minutes: String(s.exam_duration_minutes ?? 180),
+    exam_duration_minutes: String(s.exam_duration_minutes ?? 90),
     w_exam_room_stability: String(s.w_exam_room_stability ?? 30),
     min_rest_days: String(s.min_rest_days ?? 0),
     min_rest_days_hard: s.min_rest_days_hard ?? false,

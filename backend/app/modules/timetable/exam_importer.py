@@ -20,6 +20,7 @@ from .display import rule_label
 from .engine.ethiopian import (
     ETHIOPIAN_MONTHS_EN,
     EthiopianDate,
+    ethiopian_weekday,
     format_ethiopian_clock,
     format_ethiopian_short,
     parse_ethiopian_clock,
@@ -180,7 +181,7 @@ def exam_template_bytes() -> bytes:
     ws_set.title = "ExamSettings"
     ws_set.append(["key", "value"])
     for key, val in [
-        ("exam_duration_minutes", 180),
+        ("exam_duration_minutes", 90),
         ("w_exam_room_stability", 30),
         ("min_rest_days", 0),
         ("min_rest_days_hard", "no"),
@@ -193,8 +194,8 @@ def exam_template_bytes() -> bytes:
     ws_slots = wb.create_sheet("ExamSlots")
     ws_slots.append(["code", "label", "start_time", "duration_minutes", "sort_order"])
     for row in [
-        ("AM", "Morning (2:30-5:30 EC)", "2:30", 180, 0),
-        ("PM", "Afternoon (8:00-11:00 EC)", "8:00", 180, 1),
+        ("AM", "Morning (2:30-4:00 EC)", "2:30", 90, 0),
+        ("PM", "Afternoon (8:00-9:30 EC)", "8:00", 90, 1),
     ]:
         ws_slots.append(list(row))
     for r in range(2, ws_slots.max_row + 1):
@@ -518,6 +519,16 @@ def read_exam_workbook(
             if any(ch in txt for ch in ("/", "-")) and any(ch.isdigit() for ch in txt):
                 try:
                     ed = parse_ethiopian_date(txt)
+                    if ethiopian_weekday(ed) == "Sunday":
+                        errors.append(
+                            Issue(
+                                "ExamDays",
+                                r_num,
+                                "date",
+                                f"Exam day '{txt}' falls on a Sunday; Sunday exams are not allowed (Saturday is allowed).",
+                            )
+                        )
+                        continue
                     txt = format_ethiopian_short(ed)
                 except ValueError as exc:
                     errors.append(Issue("ExamDays", r_num, "date", str(exc)))
@@ -1272,7 +1283,7 @@ def analyze_bdu_flat_exam_sheet(
     *,
     term_sections: list[TTSection],
     term_rooms: list[TTRoom],
-    default_duration: int = 180,
+    default_duration: int = 90,
     use_ethiopian_clock: bool = True,
     expected_year: int | None = None,
 ) -> dict[str, Any]:
@@ -1590,6 +1601,15 @@ def analyze_bdu_flat_exam_sheet(
                 )
             else:
                 valid_months[ed.month] += 1
+                if ethiopian_weekday(ed) == "Sunday":
+                    add_issue(
+                        "error",
+                        item["row"],
+                        "Date",
+                        "sunday_exam",
+                        f"Row {item['row']}: Date '{item['day_label']}' falls on a Sunday; "
+                        "Sunday exams are not allowed (Saturday is allowed).",
+                    )
 
         # Off-month date warning against dominant exam month (e.g. 10/7/2019 among Hidar/month 3)
         dominant_month = valid_months.most_common(1)[0][0] if valid_months else None
@@ -1839,6 +1859,7 @@ _KNOWN_RULE_LABELS = frozenset(
         "slot",
         "allowed_slot",
         "fixed_slot",
+        "sunday_exam",
         "room",
         "room_capacity",
         "room_clash",

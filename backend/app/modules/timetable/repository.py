@@ -241,7 +241,7 @@ def load_term_exam_data(
         exam_days=days,
         solver_time_limit_seconds=int(cfg.get("exam_solver_time_limit_seconds", 60)),
         random_seed=int(cfg["random_seed"]) if cfg.get("random_seed") is not None else None,
-        exam_duration_minutes=int(cfg.get("exam_duration_minutes", 180)),
+        exam_duration_minutes=int(cfg.get("exam_duration_minutes", 90)),
         w_exam_room_stability=int(cfg.get("w_exam_room_stability", 30)),
         min_rest_days=int(cfg.get("min_rest_days", 0)),
         min_rest_days_hard=bool(cfg.get("min_rest_days_hard", False)),
@@ -418,7 +418,7 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             if raw_settings.get("random_seed") is not None
             else None
         ),
-        exam_duration_minutes=int(raw_settings.get("exam_duration_minutes", 180)),
+        exam_duration_minutes=int(raw_settings.get("exam_duration_minutes", 90)),
         w_exam_room_stability=int(raw_settings.get("w_exam_room_stability", 30)),
         min_rest_days=int(raw_settings.get("min_rest_days", 0)),
         min_rest_days_hard=bool(raw_settings.get("min_rest_days_hard", False)),

@@ -47,6 +47,7 @@ from .display import (
 )
 from .engine.adjust import find_pair_partner_index, move_lab_pair, move_session, swap_sessions
 from .engine.ethiopian import (
+    ethiopian_weekday,
     format_ethiopian_clock,
     format_ethiopian_date,
     parse_ethiopian_clock,
@@ -187,7 +188,7 @@ DEFAULT_TERM_SETTINGS: dict[str, Any] = {
     "one_lab_per_half_day": True,
     "random_seed": None,
     # Exam scheduling settings (Stage E2)
-    "exam_duration_minutes": 180,
+    "exam_duration_minutes": 90,
     "w_exam_room_stability": 30,
     "min_rest_days": 0,
     "min_rest_days_hard": False,
@@ -236,7 +237,7 @@ class TermSettingsPayload(BaseModel):
     band_mode: bool = False
     one_lab_per_half_day: bool = True
     random_seed: int | None = Field(default=None, ge=0, le=2_147_483_646)
-    exam_duration_minutes: int = Field(default=180, ge=30, le=360)
+    exam_duration_minutes: int = Field(default=90, ge=30, le=360)
     w_exam_room_stability: int = Field(default=30, ge=0, le=1000)
     min_rest_days: int = Field(default=0, ge=0, le=7)
     min_rest_days_hard: bool = False
@@ -2661,17 +2662,17 @@ def confirm_exams_from_offerings(
         else [
             {
                 "code": "AM",
-                "label": "Morning (2:30-5:30 EC)",
+                "label": "Morning (2:30-4:00 EC)",
                 "sort_order": 0,
                 "start_minute": 510,
-                "duration_minutes": 180,
+                "duration_minutes": 90,
             },
             {
                 "code": "PM",
-                "label": "Afternoon (8:00-11:00 EC)",
+                "label": "Afternoon (8:00-9:30 EC)",
                 "sort_order": 1,
                 "start_minute": 840,
-                "duration_minutes": 180,
+                "duration_minutes": 90,
             },
         ]
     )
@@ -2813,7 +2814,7 @@ async def validate_bdu_exam_sheet(
     effective_duration = (
         duration_minutes
         if duration_minutes is not None
-        else int(cfg.get("exam_duration_minutes", 180))
+        else int(cfg.get("exam_duration_minutes", 90))
     )
     result = analyze_bdu_flat_exam_sheet(
         raw,
@@ -2973,12 +2974,20 @@ def setup_term_exams(
         txt = raw_day.strip()
         if any(ch in txt for ch in ("/", "-")) and any(ch.isdigit() for ch in txt):
             try:
-                parse_ethiopian_date(txt)
+                ed = parse_ethiopian_date(txt)
             except ValueError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=str(exc),
                 ) from exc
+            if ethiopian_weekday(ed) == "Sunday":
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=(
+                        f"Exam day '{txt}' falls on a Sunday; "
+                        "Sunday exams are not allowed (Saturday is allowed)."
+                    ),
+                )
 
     term.default_settings = {**(term.default_settings or {}), "exam_days": list(payload.exam_days)}
     use_eth_clock = bool((term.default_settings or {}).get("use_ethiopian_clock", True))

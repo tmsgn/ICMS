@@ -944,3 +944,134 @@ def test_derive_exams_concise_distinct_common_group_slugs(env) -> None:
         assert "ELECTRON" not in slug, f"Mid-word truncation in {slug}"
     assert group_by_title["Economics"] == "CMN-ECONOMICS"
 
+
+def test_stage0_mid_exam_90m_default_and_saturday_allowed_sunday_blocked(env) -> None:
+    from app.modules.timetable.engine.ethiopian import ethiopian_weekday, parse_ethiopian_date
+    from app.modules.timetable.exam_importer import analyze_bdu_flat_exam_sheet
+    from app.modules.timetable.router import DEFAULT_TERM_SETTINGS
+
+    # 1. Default exam_duration_minutes is 90 across engine, router, and template
+    assert ExamSettings(title="T", exam_days=("7/3/2019",)).exam_duration_minutes == 90
+    assert DEFAULT_TERM_SETTINGS["exam_duration_minutes"] == 90
+
+    tpl = exam_template_bytes()
+    wb_tpl = load_workbook(BytesIO(tpl), data_only=True)
+    ws_set = wb_tpl["ExamSettings"]
+    tpl_settings = {ws_set.cell(r, 1).value: ws_set.cell(r, 2).value for r in range(2, ws_set.max_row + 1)}
+    assert tpl_settings["exam_duration_minutes"] == 90
+    assert tpl_settings["seating_ratio"] == 1.0
+    ws_days = wb_tpl["ExamDays"]
+    for r in range(2, ws_days.max_row + 1):
+        d = ws_days.cell(r, 1).value
+        if d:
+            assert ethiopian_weekday(parse_ethiopian_date(str(d))) != "Sunday"
+
+    # 2. Pure validator: Saturday (12/3/2019) allowed, Sunday (13/3/2019) flagged
+    assert ethiopian_weekday(parse_ethiopian_date("12/3/2019")) == "Saturday"
+    assert ethiopian_weekday(parse_ethiopian_date("13/3/2019")) == "Sunday"
+    base = _mini_exam_data()
+    sat_data = replace(
+        base,
+        settings=replace(base.settings, exam_days=("12/3/2019", "13/3/2019")),
+        exams=(
+            ExamItem("EX-SAT", "CS201", "DB", ("SE-3A",), "", (), 40, 2),
+        ),
+    )
+    sat_rep = validate_exams(sat_data, (ExamPlacement("EX-SAT", "12/3/2019", "AM", "R1"),))
+    assert sat_rep.ok, sat_rep.violations
+    sun_rep = validate_exams(sat_data, (ExamPlacement("EX-SAT", "13/3/2019", "AM", "R1"),))
+    assert sun_rep.count("sunday_exam") == 1
+    assert rule_label("sunday_exam") == "Sunday exam not allowed"
+
+    # 3. API: GET /settings defaults to 90; setup allows Saturday and rejects Sunday (422)
+    db, client, tokens = env
+    hdr = tokens[ROLE_TIMETABLE_OFFICER]
+    tid = client.post("/timetable/terms", headers=hdr, json={"name": "Stage 0 Term", "academic_year": "2019"}).json()["id"]
+    st = client.get(f"/timetable/terms/{tid}/settings", headers=hdr).json()
+    assert st["settings"]["exam_duration_minutes"] == 90
+    assert st["defaults"]["exam_duration_minutes"] == 90
+    assert st["settings"]["seating_ratio"] == 1.0
+
+    r_sat = client.post(
+        f"/timetable/terms/{tid}/exams/setup",
+        headers=hdr,
+        json={
+            "exam_days": ["11/3/2019", "12/3/2019", "14/3/2019"],
+            "slots": [{"code": "S1", "label": "Morning 1", "start_time": "2:30", "duration_minutes": 90}],
+            "invigilators": [],
+            "exams": [],
+        },
+    )
+    assert r_sat.status_code == 200, r_sat.text
+
+    r_sun = client.post(
+        f"/timetable/terms/{tid}/exams/setup",
+        headers=hdr,
+        json={
+            "exam_days": ["12/3/2019", "13/3/2019"],
+            "slots": [{"code": "S1", "label": "Morning 1", "start_time": "2:30", "duration_minutes": 90}],
+            "invigilators": [],
+            "exams": [],
+        },
+    )
+    assert r_sun.status_code == 422
+    assert "sunday" in r_sun.json()["detail"].lower()
+
+    # 4. Workbook importer rejects Sunday in ExamDays, accepts Saturday
+    dept = TTDepartment(code="CS", name="CS")
+    db.add(dept)
+    db.flush()
+    sec = TTSection(term_id=tid, department_id=dept.id, code="SE-3A", program="SE", year=3, enrollment=40)
+    sec2 = TTSection(term_id=tid, department_id=dept.id, code="CS-3A", program="CS", year=3, enrollment=40)
+    room = TTRoom(term_id=tid, code="LH-1", building="B1", capacity=60, room_type="lecture_hall")
+    db.add_all([sec, sec2, room])
+    db.commit()
+
+    wb_sat = load_workbook(BytesIO(tpl))
+    wb_sat["ExamDays"].cell(2, 1, "12/3/2019").number_format = "@"
+    buf_sat = BytesIO()
+    wb_sat.save(buf_sat)
+    parsed_sat = read_exam_workbook(buf_sat.getvalue(), term_sections=[sec, sec2], term_rooms=[room])
+    assert parsed_sat.ok, parsed_sat.errors
+
+    wb_sun = load_workbook(BytesIO(tpl))
+    wb_sun["ExamDays"].cell(2, 1, "13/3/2019").number_format = "@"
+    buf_sun = BytesIO()
+    wb_sun.save(buf_sun)
+    parsed_sun = read_exam_workbook(buf_sun.getvalue(), term_sections=[sec, sec2], term_rooms=[room])
+    assert not parsed_sun.ok
+    assert any("sunday" in e.message.lower() for e in parsed_sun.errors)
+
+    # 5. BDU flat-sheet validator defaults to 90 min, allows Saturday, flags Sunday
+    flat_blob = _bdu_flat_sheet_bytes(
+        [
+            ["CS", 2, "I", "A", "CS201", "Databases", "12/3/2019", "2:30", "LH-1"],
+            ["CS", 3, "I", "A", "CS301", "Algorithms", "12/3/2019", "4:00", "LH-1"],
+            ["CS", 2, "I", "A", "CS202", "Networks", "13/3/2019", "2:30", "LH-1"],
+        ]
+    )
+    res_flat = analyze_bdu_flat_exam_sheet(flat_blob, term_sections=[sec, sec2], term_rooms=[room])
+    assert res_flat["exam_duration_minutes"] == 90
+    assert not any(v["kind"] == "room_time_overlap" for v in res_flat["violations"])
+    sun_issues = [i for i in res_flat["issues"] if i["kind"] == "sunday_exam"]
+    assert len(sun_issues) == 1 and sun_issues[0]["severity"] == "error"
+    assert res_flat["ok"] is False
+
+    # 6. from-offerings/confirm default exam days contain no Sunday
+    tid2 = client.post("/timetable/terms", headers=hdr, json={"name": "Default Days Term", "academic_year": "2019"}).json()["id"]
+    t2 = db.get(TTTerm, tid2)
+    s_t2 = TTSection(term_id=tid2, department_id=dept.id, code="CS-2A", program="CS", year=2, enrollment=40)
+    c_t2 = TTCourse(term_id=tid2, code="CS201", name="Databases")
+    db.add_all([s_t2, c_t2])
+    db.flush()
+    off = TTOffering(term_id=tid2, course_id=c_t2.id, code="O-CS201", name="Databases", session_type="lecture", required_room_type="lecture_hall")
+    off.sections = [s_t2]
+    db.add(off)
+    db.commit()
+    conf = client.post(f"/timetable/terms/{tid2}/exams/from-offerings/confirm", headers=hdr)
+    assert conf.status_code == 200, conf.text
+    setup2 = client.get(f"/timetable/terms/{tid2}/exams/setup", headers=hdr).json()
+    for d in setup2["exam_days"]:
+        assert ethiopian_weekday(parse_ethiopian_date(d)) != "Sunday"
+
+

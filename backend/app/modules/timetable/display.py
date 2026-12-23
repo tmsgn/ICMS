@@ -46,6 +46,7 @@ RULE_LABELS: dict[str, str] = {
     "invigilator_time_overlap": "Invigilator time overlap",
     "allowed_slot": "Exam placed outside allowed shift",
     "fixed_slot": "Exam moved from pinned date/shift",
+    "sunday_exam": "Sunday exam not allowed",
     "min_rest_days": "Insufficient rest days between exams",
     "section_daily_limit": "Section exceeds daily exam limit",
     "common_course_sync": "Common-course exams not synchronized",

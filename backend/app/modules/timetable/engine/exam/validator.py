@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from ..ethiopian import ethiopian_to_jdn, ethiopian_weekday, try_parse_ethiopian_date
 from ..keys import normalize_key
 from ..validator import ValidationReport, Violation
 from .models import (
@@ -24,6 +25,7 @@ EXAM_VALIDATOR_KINDS = (
     "slot",
     "allowed_slot",
     "fixed_slot",
+    "sunday_exam",
     "room",
     "room_capacity",
     "room_clash",
@@ -85,6 +87,14 @@ def validate_exams(
 
         if dk not in valid_days:
             add("day", f"Exam '{exam.code}' is on unknown exam day '{p.day}'.")
+        else:
+            ed = try_parse_ethiopian_date(p.day)
+            if ed is not None and ethiopian_weekday(ed) == "Sunday":
+                add(
+                    "sunday_exam",
+                    f"Exam '{exam.code}' is scheduled on Sunday '{p.day}'; "
+                    "Sunday exams are not allowed (Saturday is allowed).",
+                )
         if sk not in valid_slots:
             add("slot", f"Exam '{exam.code}' uses unknown slot '{p.slot_code}'.")
         elif exam.allowed_slot_codes:
