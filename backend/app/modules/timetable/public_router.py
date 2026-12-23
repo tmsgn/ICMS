@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.db import get_db
+from app.core.faculties import Faculty, get_faculty_by_code
 
 from .engine.ethiopian import (
     ethiopian_weekday,
@@ -48,31 +49,139 @@ def _iso_utc(dt: datetime | None) -> str | None:
     return dt.astimezone(timezone.utc).isoformat()
 
 
+def _faculty_payload(faculty: Faculty | None) -> dict[str, str] | None:
+    if faculty is None:
+        return None
+    return {
+        "code": faculty.code,
+        "name": faculty.name,
+        "short_name": faculty.short_name,
+    }
+
+
 def _latest_published_version(
-    db: Session, term_id: int | None, *, schedule_type: str = "class"
+    db: Session,
+    term_id: int | None,
+    *,
+    schedule_type: str = "class",
+    faculty_id: int | None = None,
 ) -> TTVersion | None:
     stmt = (
         select(TTVersion)
+        .join(TTTerm, TTVersion.term_id == TTTerm.id)
         .where(TTVersion.schedule_type == schedule_type, TTVersion.status == "published")
         .order_by(TTVersion.published_at.desc(), TTVersion.id.desc())
     )
     if term_id is not None:
         stmt = stmt.where(TTVersion.term_id == term_id)
+    if faculty_id is not None:
+        stmt = stmt.where(TTTerm.faculty_id == faculty_id)
     return db.scalar(stmt)
+
+
+def _list_public_faculties(db: Session, *, schedule_type: str) -> list[dict[str, Any]]:
+    published_versions = list(
+        db.scalars(
+            select(TTVersion)
+            .options(selectinload(TTVersion.term).selectinload(TTTerm.faculty))
+            .where(TTVersion.schedule_type == schedule_type, TTVersion.status == "published")
+            .order_by(TTVersion.published_at.desc(), TTVersion.id.desc())
+        )
+    )
+    # Pick the latest published version per faculty.
+    by_faculty: dict[int, tuple[Faculty, TTVersion]] = {}
+    for ver in published_versions:
+        term = ver.term
+        if term is None or term.faculty is None or not term.faculty.is_active:
+            continue
+        if term.faculty_id not in by_faculty:
+            by_faculty[term.faculty_id] = (term.faculty, ver)
+
+    out: list[dict[str, Any]] = []
+    for faculty, ver in by_faculty.values():
+        if schedule_type == "exam":
+            exam_data = load_exam_version_data(db, ver)
+            placements = load_exam_version_placements(db, ver.id)
+            exams_by_code = {normalize_key(e.code): e for e in exam_data.exams}
+            sched_sec_keys = {
+                normalize_key(sc)
+                for p in placements
+                if (ex := exams_by_code.get(normalize_key(p.exam_code))) is not None
+                for sc in ex.section_codes
+            }
+            sections = list(
+                db.scalars(
+                    select(TTSection).where(TTSection.term_id == ver.term_id)
+                )
+            )
+            dept_ids = {
+                sec.department_id
+                for sec in sections
+                if not sched_sec_keys or normalize_key(sec.code) in sched_sec_keys
+            }
+        else:
+            dept_ids = set(
+                db.scalars(
+                    select(TTSection.department_id)
+                    .where(TTSection.term_id == ver.term_id)
+                    .distinct()
+                )
+            )
+        out.append(
+            {
+                "code": faculty.code,
+                "name": faculty.name,
+                "short_name": faculty.short_name,
+                "departments_count": len(dept_ids),
+            }
+        )
+    return sorted(out, key=lambda item: item["name"])
+
+
+def _resolve_faculty_filter(db: Session, faculty_code: str | None) -> Faculty | None:
+    if not faculty_code or not faculty_code.strip():
+        return None
+    faculty = get_faculty_by_code(db, faculty_code)
+    if faculty is None or not faculty.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Faculty not found.",
+        )
+    return faculty
+
+
+@public_router.get("/faculties")
+def list_public_faculties(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """List active faculties that have at least one published class timetable."""
+    return _list_public_faculties(db, schedule_type="class")
+
+
+@public_router.get("/exams/faculties")
+def list_public_exam_faculties(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """List active faculties that have at least one published exam schedule."""
+    return _list_public_faculties(db, schedule_type="exam")
 
 
 @public_router.get("/departments")
 def list_public_departments(
     term_id: int | None = Query(default=None),
+    faculty_code: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """List departments that have sections in a published timetable."""
-    version = _latest_published_version(db, term_id)
+    faculty_filter = _resolve_faculty_filter(db, faculty_code)
+    version = _latest_published_version(
+        db, term_id, faculty_id=faculty_filter.id if faculty_filter is not None else None
+    )
     if version is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No published timetable is available.",
         )
+    term = db.scalar(
+        select(TTTerm).options(selectinload(TTTerm.faculty)).where(TTTerm.id == version.term_id)
+    )
+    faculty_info = _faculty_payload(term.faculty if term else None)
     sections = list(
         db.scalars(
             select(TTSection)
@@ -92,6 +201,7 @@ def list_public_departments(
                 "id": dept.id,
                 "code": dept.code,
                 "name": dept.name,
+                "faculty": faculty_info,
                 "sections": [],
             },
         )
@@ -111,19 +221,27 @@ def get_public_section_timetable(
     department_code: str,
     section_code: str,
     term_id: int | None = Query(default=None),
+    faculty_code: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Return the published read-only JSON grid for one department & section."""
-    version = _latest_published_version(db, term_id)
+    faculty_filter = _resolve_faculty_filter(db, faculty_code)
+    version = _latest_published_version(
+        db, term_id, faculty_id=faculty_filter.id if faculty_filter is not None else None
+    )
     if version is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No published timetable is available.",
         )
 
-    dept = db.scalar(
-        select(TTDepartment).where(TTDepartment.code == department_code.strip().upper())
+    term = db.scalar(
+        select(TTTerm).options(selectinload(TTTerm.faculty)).where(TTTerm.id == version.term_id)
     )
+    dept_stmt = select(TTDepartment).where(TTDepartment.code == department_code.strip().upper())
+    if term is not None:
+        dept_stmt = dept_stmt.where(TTDepartment.faculty_id == term.faculty_id)
+    dept = db.scalar(dept_stmt)
     if dept is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found.")
 
@@ -137,7 +255,6 @@ def get_public_section_timetable(
     if sec_row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found.")
 
-    term = db.get(TTTerm, version.term_id)
     data = load_term_import_data(db, version.term_id)
     placements = load_version_placements(db, version.id)
     engine_section = data.sections[normalize_key(sec_row.code)]
@@ -190,6 +307,7 @@ def get_public_section_timetable(
     # Strictly public payload: no violations, drafts, seeds, internal settings, or officer metadata.
     return {
         "term_name": term.name if term else "",
+        "faculty": _faculty_payload(term.faculty if term else None),
         "department": {"code": dept.code, "name": dept.name},
         "section": {
             "code": sec_row.code,
@@ -209,15 +327,27 @@ def get_public_section_timetable(
 @public_router.get("/exams/departments")
 def list_public_exam_departments(
     term_id: int | None = Query(default=None),
+    faculty_code: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """List departments & sections that have exams in a published exam schedule (no auth)."""
-    version = _latest_published_version(db, term_id, schedule_type="exam")
+    faculty_filter = _resolve_faculty_filter(db, faculty_code)
+    version = _latest_published_version(
+        db,
+        term_id,
+        schedule_type="exam",
+        faculty_id=faculty_filter.id if faculty_filter is not None else None,
+    )
     if version is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No published exam schedule is available.",
         )
+
+    term = db.scalar(
+        select(TTTerm).options(selectinload(TTTerm.faculty)).where(TTTerm.id == version.term_id)
+    )
+    faculty_info = _faculty_payload(term.faculty if term else None)
 
     exam_data = load_exam_version_data(db, version)
     placements = load_exam_version_placements(db, version.id)
@@ -250,6 +380,7 @@ def list_public_exam_departments(
                 "id": dept.id,
                 "code": dept.code,
                 "name": dept.name,
+                "faculty": faculty_info,
                 "sections": [],
             },
         )
@@ -269,19 +400,30 @@ def get_public_section_exams(
     department_code: str,
     section_code: str,
     term_id: int | None = Query(default=None),
+    faculty_code: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Return the published read-only exam list for one section (strictly NO invigilators/teachers/internal fields)."""
-    version = _latest_published_version(db, term_id, schedule_type="exam")
+    faculty_filter = _resolve_faculty_filter(db, faculty_code)
+    version = _latest_published_version(
+        db,
+        term_id,
+        schedule_type="exam",
+        faculty_id=faculty_filter.id if faculty_filter is not None else None,
+    )
     if version is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No published exam schedule is available.",
         )
 
-    dept = db.scalar(
-        select(TTDepartment).where(TTDepartment.code == department_code.strip().upper())
+    term = db.scalar(
+        select(TTTerm).options(selectinload(TTTerm.faculty)).where(TTTerm.id == version.term_id)
     )
+    dept_stmt = select(TTDepartment).where(TTDepartment.code == department_code.strip().upper())
+    if term is not None:
+        dept_stmt = dept_stmt.where(TTDepartment.faculty_id == term.faculty_id)
+    dept = db.scalar(dept_stmt)
     if dept is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Department not found.")
 
@@ -295,7 +437,6 @@ def get_public_section_exams(
     if sec_row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found.")
 
-    term = db.get(TTTerm, version.term_id)
     exam_data = load_exam_version_data(db, version)
     placements = load_exam_version_placements(db, version.id)
     exams_by_code = {normalize_key(e.code): e for e in exam_data.exams}
@@ -351,6 +492,7 @@ def get_public_section_exams(
         "term_name": term.name if term else "",
         "academic_year": term.academic_year if term else "",
         "semester": term.semester if term else "",
+        "faculty": _faculty_payload(term.faculty if term else None),
         "department": {"code": dept.code, "name": dept.name},
         "section": {
             "code": sec_row.code,

@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.db import Base, build_engine, get_db
+from app.core.faculties import get_or_create_default_faculty
 import app.core.models  # noqa: F401
 from app.core.roles import ROLE_TIMETABLE_OFFICER
 from app.core.security import User, create_access_token, hash_password
@@ -280,7 +281,8 @@ def test_e2_exam_settings_and_setup_api_validation(tmp_path: Path) -> None:
     app.dependency_overrides[get_db] = _override
     db = Local()
     try:
-        u = User(username="e2_tt", email=None, password_hash=hash_password("Pass!123"), role=ROLE_TIMETABLE_OFFICER, is_active=True)
+        computing = get_or_create_default_faculty(db)
+        u = User(username="e2_tt", email=None, password_hash=hash_password("Pass!123"), role=ROLE_TIMETABLE_OFFICER, faculty_id=computing.id, is_active=True)
         db.add(u)
         db.commit()
         db.refresh(u)

@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.core.db import Base, build_engine
+from app.core.faculties import get_or_create_default_faculty
 import app.core.models  # noqa: F401
 from app.modules.timetable.engine.solver import SolveOptions, SolveResult, solve
 from app.modules.timetable.engine.validator import ValidationReport, Violation, validate
@@ -58,7 +59,9 @@ def tt_db(tmp_path: Path):
 
 
 def _seed_small_term(db) -> TTTerm:
+    computing = get_or_create_default_faculty(db)
     term = TTTerm(
+        faculty_id=computing.id,
         name="2019 Semester I",
         academic_year="2019",
         semester="I",

@@ -59,13 +59,24 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def get_or_create_department(db: Session, name: str, *, code: str | None = None) -> TTDepartment:
+def get_or_create_department(
+    db: Session,
+    name: str,
+    *,
+    code: str | None = None,
+    faculty_id: int | None = None,
+) -> TTDepartment:
     clean_name = name.strip() or "General"
     clean_code = (code or normalize_key(clean_name).replace(" ", "_").upper())[:64]
-    existing = db.scalar(select(TTDepartment).where(TTDepartment.code == clean_code))
+    stmt = select(TTDepartment).where(TTDepartment.code == clean_code)
+    if faculty_id is not None:
+        stmt = stmt.where(TTDepartment.faculty_id == faculty_id)
+    else:
+        stmt = stmt.where(TTDepartment.faculty_id.is_(None))
+    existing = db.scalar(stmt)
     if existing is not None:
         return existing
-    dept = TTDepartment(code=clean_code, name=clean_name)
+    dept = TTDepartment(faculty_id=faculty_id, code=clean_code, name=clean_name)
     db.add(dept)
     db.flush()
     return dept

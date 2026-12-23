@@ -14,6 +14,7 @@ from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.faculties import get_or_create_default_faculty
 from app.core.imports import ImportBatch, ImportIssue, register_importer
 from app.core.roles import ROLE_ADMIN, ROLE_TIMETABLE_OFFICER
 
@@ -110,17 +111,38 @@ def compute_workbook_settings_changes(
     return changes
 
 
-def _ensure_term(db: Session, term_name: str, *, term_id: int | None = None) -> TTTerm:
+def _ensure_term(
+    db: Session,
+    term_name: str,
+    *,
+    term_id: int | None = None,
+    faculty_id: int | None = None,
+) -> TTTerm:
     if term_id is not None:
         term = db.get(TTTerm, term_id)
         if term is None:
             raise LookupError(f"Term {term_id} not found.")
         return term
     clean = term_name.strip() or "Default Term"
-    existing = db.scalar(select(TTTerm).where(TTTerm.name == clean))
+    resolved_faculty_id = (
+        faculty_id if faculty_id is not None else get_or_create_default_faculty(db).id
+    )
+    existing = db.scalar(
+        select(TTTerm).where(
+            TTTerm.faculty_id == resolved_faculty_id,
+            TTTerm.name == clean,
+        )
+    )
     if existing is not None:
         return existing
-    term = TTTerm(name=clean, academic_year="", semester="", working_days=[1, 2, 3, 4, 5], default_settings={})
+    term = TTTerm(
+        faculty_id=resolved_faculty_id,
+        name=clean,
+        academic_year="",
+        semester="",
+        working_days=[1, 2, 3, 4, 5],
+        default_settings={},
+    )
     db.add(term)
     db.flush()
     return term
@@ -264,7 +286,11 @@ def upsert_import_data_into_term(
     for sec in data.sections.values():
         key = normalize_key(sec.code)
         seen_section_keys.add(key)
-        dept = get_or_create_department(db, sec.department or sec.program or "Computing")
+        dept = get_or_create_department(
+            db,
+            sec.department or sec.program or "Computing",
+            faculty_id=term.faculty_id,
+        )
         home_room = existing_rooms.get(normalize_key(sec.home_room)) if sec.home_room else None
         row = existing_sections.get(key)
         if row is None:

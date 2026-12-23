@@ -13,23 +13,28 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .db import SessionLocal
-from .roles import ALL_ROLES
+from .faculties import get_or_create_default_faculty
+from .roles import ALL_ROLES, ROLE_TIMETABLE_OFFICER
 from .security import User, hash_password
 
 
 def seed_users(db: Session) -> list[tuple[str, str, str | None]]:
-    """Ensure one user exists per role.
+    """Ensure the default COMPUTING faculty and one user per role exist.
 
     Returns ``(username, role, plaintext_password_or_None)``. Existing users are
-    left untouched (password is ``None``). For new users, reads
-    ``SEED_PASSWORD_<ROLE_UPPER>`` from the environment or generates a strong
-    one-time random password.
+    left untouched (password is ``None``), except ``timetable_officer`` is
+    attached to ``COMPUTING`` if its ``faculty_id`` is ``None``. For new users,
+    reads ``SEED_PASSWORD_<ROLE_UPPER>`` from the environment or generates a
+    strong one-time random password.
     """
+    default_faculty = get_or_create_default_faculty(db)
     results: list[tuple[str, str, str | None]] = []
     for role in ALL_ROLES:
         username = role
         existing = db.scalar(select(User).where(User.username == username))
         if existing is not None:
+            if role == ROLE_TIMETABLE_OFFICER and existing.faculty_id is None:
+                existing.faculty_id = default_faculty.id
             results.append((username, role, None))
             continue
         env_key = f"SEED_PASSWORD_{role.upper()}"
@@ -39,6 +44,7 @@ def seed_users(db: Session) -> list[tuple[str, str, str | None]]:
             email=None,
             password_hash=hash_password(password),
             role=role,
+            faculty_id=default_faculty.id if role == ROLE_TIMETABLE_OFFICER else None,
             is_active=True,
         )
         db.add(user)

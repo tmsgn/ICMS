@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from .audit import log_audit
 from .db import get_db
+from .faculties import Faculty
 from .security import (
     DUMMY_PASSWORD_HASH,
     CurrentUser,
@@ -39,6 +40,22 @@ class MeResponse(BaseModel):
     id: int
     username: str
     role: str
+    faculty_id: int | None = None
+    faculty_code: str | None = None
+    faculty_name: str | None = None
+
+
+def _faculty_fields(db: Session, faculty_id: int | None) -> dict[str, object]:
+    if faculty_id is None:
+        return {"faculty_id": None, "faculty_code": None, "faculty_name": None}
+    faculty = db.get(Faculty, faculty_id)
+    if faculty is None:
+        return {"faculty_id": faculty_id, "faculty_code": None, "faculty_name": None}
+    return {
+        "faculty_id": faculty.id,
+        "faculty_code": faculty.code,
+        "faculty_name": faculty.name,
+    }
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -112,10 +129,23 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse
     db.commit()
     return LoginResponse(
         access_token=token,
-        user={"id": user.id, "username": user.username, "role": user.role},
+        user={
+            "id": user.id,
+            "username": user.username,
+            "role": user.role,
+            **_faculty_fields(db, user.faculty_id),
+        },
     )
 
 
 @router.get("/me", response_model=MeResponse)
-def me(user: CurrentUser = Depends(get_current_user)) -> MeResponse:
-    return MeResponse(id=user.id, username=user.username, role=user.role)
+def me(
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MeResponse:
+    return MeResponse(
+        id=user.id,
+        username=user.username,
+        role=user.role,
+        **_faculty_fields(db, user.faculty_id),
+    )

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.db import Base, build_engine, get_db
+from app.core.faculties import get_or_create_default_faculty
 import app.core.models  # noqa: F401
 from app.core.roles import ALL_ROLES
 from app.core.security import User, create_access_token, hash_password
@@ -48,6 +49,7 @@ def e4_env(tmp_path: Path):
 
     application.dependency_overrides[get_db] = _override
     db = Local()
+    computing = get_or_create_default_faculty(db)
     users: dict[str, dict] = {}
     for role in ALL_ROLES:
         u = User(
@@ -55,6 +57,7 @@ def e4_env(tmp_path: Path):
             email=None,
             password_hash=hash_password("Pass!123"),
             role=role,
+            faculty_id=computing.id if role == "timetable_officer" else None,
             is_active=True,
         )
         db.add(u)
@@ -70,7 +73,9 @@ def e4_env(tmp_path: Path):
 
 def _seed_and_generate_exam_version(db: Session, client: SyncASGIClient, headers: dict[str, str]) -> tuple[int, int]:
     """Seed 2 departments, 2 sections, 3 lecture offerings -> derive exams -> generate -> return (term_id, version_id)."""
+    fac_id = get_or_create_default_faculty(db).id
     term = TTTerm(
+        faculty_id=fac_id,
         name="BDU 2019 Semester I",
         academic_year="2019",
         semester="I",
@@ -78,8 +83,8 @@ def _seed_and_generate_exam_version(db: Session, client: SyncASGIClient, headers
     )
     db.add(term)
     db.flush()
-    d_cs = TTDepartment(code="CS", name="Computer Science")
-    d_se = TTDepartment(code="SE", name="Software Engineering")
+    d_cs = TTDepartment(faculty_id=fac_id, code="CS", name="Computer Science")
+    d_se = TTDepartment(faculty_id=fac_id, code="SE", name="Software Engineering")
     db.add_all([d_cs, d_se])
     db.flush()
 

@@ -930,32 +930,57 @@ def collect_crowded(data: ImportData, placements: tuple[Placement, ...]) -> list
     return crowded
 
 
-def _page_blocks(data: ImportData, table: Table) -> list[object]:
+def _page_blocks(
+    data: ImportData, table: Table, *, faculty_name: str | None = None
+) -> list[object]:
     """Title plain bold centred ABOVE the table; then the table."""
     title_style = ParagraphStyle(
         "stagetitle", fontName=PDF_FONT_BOLD, fontSize=TITLE_FONT, leading=TITLE_FONT + 2,
         textColor=colors.black, alignment=TA_CENTER, spaceAfter=4,
     )
-    return [Paragraph(escape(data.settings.title), title_style), table]
+    blocks: list[object] = []
+    if faculty_name and faculty_name.strip():
+        org_style = ParagraphStyle(
+            "stageorg", fontName=PDF_FONT_BOLD, fontSize=9, leading=11,
+            textColor=colors.HexColor("#1F3864"), alignment=TA_CENTER, spaceAfter=1,
+        )
+        blocks.append(
+            Paragraph(escape(f"Bahir Dar University — {faculty_name.strip()}"), org_style)
+        )
+    blocks.append(Paragraph(escape(data.settings.title), title_style))
+    blocks.append(table)
+    return blocks
 
 
-def _grid_table_section(data: ImportData, section: Section, placements: tuple[Placement, ...]):
+def _grid_table_section(
+    data: ImportData,
+    section: Section,
+    placements: tuple[Placement, ...],
+    *,
+    faculty_name: str | None = None,
+):
     grid = build_day_grid(
         data, section.code, placements, kind="section",
         header_section=section_display(section),
         lines_fn=lambda d, s, p: section_cell_lines(d, s, p, section),
     )
-    return _page_blocks(data, _grid_table(data, grid))
+    return _page_blocks(data, _grid_table(data, grid), faculty_name=faculty_name)
 
 
 def _grid_table_resource(
-    data: ImportData, *, kind: str, code: str, header: str, placements: tuple[Placement, ...]
+    data: ImportData,
+    *,
+    kind: str,
+    code: str,
+    header: str,
+    placements: tuple[Placement, ...],
+    faculty_name: str | None = None,
 ):
     lines_fn = teacher_cell_lines if kind == "teacher" else room_cell_lines
     grid = build_day_grid(
         data, code, placements, kind=kind, header_section=header, lines_fn=lines_fn,
     )
-    return _page_blocks(data, _grid_table(data, grid))
+    return _page_blocks(data, _grid_table(data, grid), faculty_name=faculty_name)
 
 
 def _draw_footer(
@@ -1017,6 +1042,7 @@ def export_pdf(
     version: int | None = None,
     report: ValidationReport | None = None,
     is_draft: bool = False,
+    faculty_name: str | None = None,
 ) -> bytes:
     """Build the A4-landscape PDF, refusing any timetable with violations."""
     options = options or ExportOptions()
@@ -1034,7 +1060,9 @@ def export_pdf(
 
     if options.sections:
         for idx, section in enumerate(sorted(data.sections.values(), key=lambda item: item.code)):
-            blocks = _grid_table_section(data, section, tuple(placements))
+            blocks = _grid_table_section(
+                data, section, tuple(placements), faculty_name=faculty_name
+            )
             page_specs.append(("Sections", section_display(section), f"sec_{idx}", list(blocks)))
     if options.teachers:
         sessions_by_code = _sessions(data)
@@ -1063,7 +1091,7 @@ def export_pdf(
             )
             blocks = _grid_table_resource(
                 data, kind="teacher", code=teacher.name, header=header_text,
-                placements=teacher_placements,
+                placements=teacher_placements, faculty_name=faculty_name,
             )
             page_specs.append(("Teachers", bookmark_label, f"tch_{idx}", list(blocks)))
     if options.rooms:
@@ -1084,7 +1112,7 @@ def export_pdf(
             title = format_room_header(room)
             blocks = _grid_table_resource(
                 data, kind="room", code=room.code, header=title,
-                placements=room_placements,
+                placements=room_placements, faculty_name=faculty_name,
             )
             page_specs.append(("Rooms", room.display_name or room.code, f"rm_{idx}", list(blocks)))
 
@@ -1191,7 +1219,12 @@ def _xlsx_header(
 
 
 def _section_sheet(
-    ws, data: ImportData, section: Section, placements: tuple[Placement, ...]
+    ws,
+    data: ImportData,
+    section: Section,
+    placements: tuple[Placement, ...],
+    *,
+    faculty_name: str | None = None,
 ) -> None:
     """Stage 7: ONE column per day, bands, no colours, no G1/G2 columns."""
     from .layout import section_display
@@ -1210,7 +1243,12 @@ def _section_sheet(
 
     # merged title row
     ws.merge_cells(f"A1:{last_letter}1")
-    cell = ws.cell(row=1, column=1, value=data.settings.title)
+    title_text = (
+        f"Bahir Dar University — {faculty_name.strip()} — {data.settings.title}"
+        if faculty_name and faculty_name.strip()
+        else data.settings.title
+    )
+    cell = ws.cell(row=1, column=1, value=title_text)
     cell.font = Font(bold=True, size=13)
     cell.alignment = Alignment(horizontal="center", vertical="center")
 
@@ -1434,6 +1472,7 @@ def export_excel(
     *,
     version: int | None = None,
     report: ValidationReport | None = None,
+    faculty_name: str | None = None,
 ) -> bytes:
     """Build the workbook with one section sheet per section plus summaries."""
     if report is not None and not report.ok:
@@ -1444,15 +1483,18 @@ def export_excel(
 
     wb = Workbook()
     wb.remove(wb.active)
-    wb.properties.title = (
-        f"{data.settings.title} Version {version}"
-        if version is not None
+    base_title = (
+        f"Bahir Dar University — {faculty_name.strip()} — {data.settings.title}"
+        if faculty_name and faculty_name.strip()
         else data.settings.title
+    )
+    wb.properties.title = (
+        f"{base_title} Version {version}" if version is not None else base_title
     )
     used: set[str] = set()
     for section in sorted(data.sections.values(), key=lambda item: item.code):
         ws = wb.create_sheet(_sheet_title(section.code, used))
-        _section_sheet(ws, data, section, tuple(placements))
+        _section_sheet(ws, data, section, tuple(placements), faculty_name=faculty_name)
     _summary_sheets(wb, data, tuple(placements), used)
 
     output = BytesIO()

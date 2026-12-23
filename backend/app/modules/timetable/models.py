@@ -31,6 +31,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base, JSONBVariant
+from app.core.faculties import Faculty
 
 
 def _utcnow() -> datetime:
@@ -113,9 +114,13 @@ tt_exam_invigilator_links = Table(
 
 class TTTerm(Base):
     __tablename__ = "tt_terms"
+    __table_args__ = (UniqueConstraint("faculty_id", "name", name="uq_tt_terms_faculty_name"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    name: Mapped[str] = mapped_column(String(150), unique=True, nullable=False)
+    faculty_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
     academic_year: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     semester: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     working_days: Mapped[list[int]] = mapped_column(
@@ -131,6 +136,8 @@ class TTTerm(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
     )
+
+    faculty: Mapped[Faculty] = relationship()
 
     time_blocks: Mapped[list[TTTimeBlock]] = relationship(
         back_populates="term", cascade="all, delete-orphan", order_by="TTTimeBlock.sort_order"
@@ -165,10 +172,18 @@ class TTTerm(Base):
 
 class TTDepartment(Base):
     __tablename__ = "tt_departments"
+    __table_args__ = (
+        UniqueConstraint("faculty_id", "code", name="uq_tt_departments_faculty_code"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    faculty_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
+
+    faculty: Mapped[Faculty | None] = relationship()
 
 
 class TTTimeBlock(Base):

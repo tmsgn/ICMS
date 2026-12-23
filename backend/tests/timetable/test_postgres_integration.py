@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.core.db import build_engine
+from app.core.faculties import get_or_create_default_faculty
 from app.modules.timetable.engine.solver import SolveOptions, solve
 from app.modules.timetable.engine.validator import validate
 from app.modules.timetable.models import (
@@ -72,7 +73,9 @@ def pg_db():
 
 
 def _seed_pg_term(db, name: str = "PG Term") -> TTTerm:
+    computing = get_or_create_default_faculty(db)
     term = TTTerm(
+        faculty_id=computing.id,
         name=name,
         academic_year="2019",
         semester="I",

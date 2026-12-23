@@ -9,6 +9,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.db import Base, build_engine, get_db
+from app.core.faculties import get_or_create_default_faculty
 import app.core.models  # noqa: F401
 from app.core.roles import ALL_ROLES, ROLE_ADMIN, ROLE_TIMETABLE_OFFICER
 from app.core.security import User, create_access_token, hash_password
@@ -18,10 +19,18 @@ from tests.core.conftest import SyncASGIClient
 
 EXPLICIT_PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
+        ("GET", "/public/timetable/faculties"),
         ("GET", "/public/timetable/departments"),
         ("GET", "/public/timetable/departments/{department_code}/sections/{section_code}"),
+        ("GET", "/public/timetable/exams/faculties"),
         ("GET", "/public/timetable/exams/departments"),
         ("GET", "/public/timetable/exams/departments/{department_code}/sections/{section_code}"),
+    }
+)
+
+EXPLICIT_ADMIN_ONLY_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/timetable/faculties"),
     }
 )
 
@@ -67,7 +76,9 @@ def test_every_timetable_route_enforces_auth_and_all_five_roles(matrix_env) -> N
     """Discover all registered timetable routes and assert 401/403/auth-pass across all 5 roles."""
     application, db, client = matrix_env
 
-    # Create one user per role
+    # Create one user per role (timetable_officer scoped to default COMPUTING faculty)
+    computing = get_or_create_default_faculty(db)
+    db.commit()
     tokens: dict[str, dict[str, str]] = {}
     for role in ALL_ROLES:
         u = User(
@@ -75,6 +86,7 @@ def test_every_timetable_route_enforces_auth_and_all_five_roles(matrix_env) -> N
             email=None,
             password_hash=hash_password("Pass!123"),
             role=role,
+            faculty_id=computing.id if role == ROLE_TIMETABLE_OFFICER else None,
             is_active=True,
         )
         db.add(u)
@@ -100,9 +112,11 @@ def test_every_timetable_route_enforces_auth_and_all_five_roles(matrix_env) -> N
                 discovered_officer.append(key)
 
     assert set(discovered_public) == EXPLICIT_PUBLIC_ROUTES
-    # Expect all 26 officer endpoints discovered (including API-gap + drag-drop/history routes)
-    assert len(discovered_officer) >= 26, discovered_officer
+    # Expect all 28+ officer endpoints discovered (including faculty endpoints)
+    assert len(discovered_officer) >= 28, discovered_officer
     for expected_route in (
+        ("GET", "/timetable/faculties"),
+        ("POST", "/timetable/faculties"),
         ("GET", "/timetable/versions/{version_id}/resources"),
         ("GET", "/timetable/versions/{version_id}/grid"),
         ("GET", "/timetable/terms/{term_id}/import/batches"),
@@ -119,21 +133,25 @@ def test_every_timetable_route_enforces_auth_and_all_five_roles(matrix_env) -> N
     ):
         assert expected_route in discovered_officer, f"Missing route {expected_route}"
 
-    # 1. Public routes must NOT return 401/403 when unauthenticated (404 because nothing published)
+    # 1. Public routes must NOT return 401/403 when unauthenticated
     for method, path in discovered_public:
         resp = client.request(method, _concrete_path(path))
-        assert resp.status_code == 404, (method, path, resp.status_code)
+        if path in {"/public/timetable/faculties", "/public/timetable/exams/faculties"}:
+            assert resp.status_code == 200 and resp.json() == [], (method, path, resp.status_code)
+        else:
+            assert resp.status_code == 404, (method, path, resp.status_code)
 
     # 2. EVERY officer route must return 401 anonymous, 403 for non-timetable roles,
-    #    and NOT 401/403 for timetable_officer and admin.
+    #    403 for timetable_officer on admin-only routes, and NOT 401/403 for permitted roles.
     for method, path in discovered_officer:
         url = _concrete_path(path)
         anon = client.request(method, url)
         assert anon.status_code == 401, f"Route {method} {path} missing auth check (got {anon.status_code})"
 
+        allowed = {ROLE_ADMIN} if (method, path) in EXPLICIT_ADMIN_ONLY_ROUTES else {ROLE_TIMETABLE_OFFICER, ROLE_ADMIN}
         for role, headers in tokens.items():
             resp = client.request(method, url, headers=headers)
-            if role in {ROLE_TIMETABLE_OFFICER, ROLE_ADMIN}:
+            if role in allowed:
                 assert resp.status_code not in {401, 403}, (
                     f"Allowed role {role} blocked on {method} {path}: {resp.status_code}"
                 )

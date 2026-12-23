@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit import AuditLog
 from app.core.db import Base, build_engine, get_db
+from app.core.faculties import get_or_create_default_faculty
 from app.core.imports import ImportBatch
 import app.core.models  # noqa: F401
 from app.core.roles import ALL_ROLES, ROLE_ADMIN, ROLE_TIMETABLE_OFFICER
@@ -54,6 +55,7 @@ def gaps_env(tmp_path: Path):
 
 
 def _make_role_headers(db: Session) -> dict[str, dict[str, str]]:
+    computing = get_or_create_default_faculty(db)
     out: dict[str, dict[str, str]] = {}
     for role in ALL_ROLES:
         u = User(
@@ -61,6 +63,7 @@ def _make_role_headers(db: Session) -> dict[str, dict[str, str]]:
             email=None,
             password_hash=hash_password("Pass!123"),
             role=role,
+            faculty_id=computing.id if role == ROLE_TIMETABLE_OFFICER else None,
             is_active=True,
         )
         db.add(u)

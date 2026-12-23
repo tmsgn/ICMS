@@ -6,6 +6,7 @@ from fastapi import Depends
 from sqlalchemy import select
 
 from app.core.audit import AuditLog
+from app.core.faculties import DEFAULT_FACULTY_CODE, Faculty
 from app.core.roles import (
     ALL_ROLES,
     ROLE_ADMIN,
@@ -55,6 +56,9 @@ def test_login_success_and_me_and_audit_log(sqlite_db, test_app) -> None:
         "id": user.id,
         "username": "tt_officer",
         "role": ROLE_TIMETABLE_OFFICER,
+        "faculty_id": None,
+        "faculty_code": None,
+        "faculty_name": None,
     }
 
     me_resp = client.get(
@@ -65,6 +69,9 @@ def test_login_success_and_me_and_audit_log(sqlite_db, test_app) -> None:
         "id": user.id,
         "username": "tt_officer",
         "role": ROLE_TIMETABLE_OFFICER,
+        "faculty_id": None,
+        "faculty_code": None,
+        "faculty_name": None,
     }
 
     audits = list(db.scalars(select(AuditLog).where(AuditLog.action == "login_success")))
@@ -203,3 +210,12 @@ def test_seed_users_creates_all_roles_and_is_idempotent(sqlite_db, monkeypatch) 
 
     second = seed_users(db)
     assert all(pwd is None for _u, _role, pwd in second)
+
+    # Default COMPUTING faculty created and assigned ONLY to timetable_officer.
+    computing = db.scalar(select(Faculty).where(Faculty.code == DEFAULT_FACULTY_CODE))
+    assert computing is not None
+    users_by_role = {u.role: u for u in db.scalars(select(User))}
+    assert users_by_role[ROLE_TIMETABLE_OFFICER].faculty_id == computing.id
+    for role in ALL_ROLES:
+        if role != ROLE_TIMETABLE_OFFICER:
+            assert users_by_role[role].faculty_id is None

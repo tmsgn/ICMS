@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit import AuditLog
 from app.core.db import Base, build_engine, get_db
+from app.core.faculties import get_or_create_default_faculty
 import app.core.models  # noqa: F401
 from app.core.roles import ALL_ROLES, ROLE_ADMIN, ROLE_TIMETABLE_OFFICER
 from app.core.security import User, create_access_token, hash_password
@@ -49,11 +50,13 @@ def api_env(tmp_path: Path):
 
 def _make_headers(db: Session, role: str, username: str | None = None) -> dict[str, str]:
     uname = username or f"u_{role}"
+    fac_id = get_or_create_default_faculty(db).id if role == ROLE_TIMETABLE_OFFICER else None
     u = User(
         username=uname,
         email=None,
         password_hash=hash_password("Pass!123"),
         role=role,
+        faculty_id=fac_id,
         is_active=True,
     )
     db.add(u)

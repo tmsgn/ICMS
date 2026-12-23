@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.db import Base, build_engine, get_db
+from app.core.faculties import get_or_create_default_faculty
 import app.core.models  # noqa: F401
 from app.core.imports import confirm_preview, create_preview
 from app.core.roles import ALL_ROLES, ROLE_ADMIN, ROLE_TIMETABLE_OFFICER
@@ -166,12 +167,14 @@ def test_timetable_import_routes_enforce_timetable_officer_and_admin_only(imp_en
     # Anonymous -> 401
     assert client.post("/imports/timetable_workbook/preview", files=files).status_code == 401
 
+    computing = get_or_create_default_faculty(db)
     for role in ALL_ROLES:
         u = User(
             username=f"u_{role}",
             email=None,
             password_hash=hash_password("Pass!123"),
             role=role,
+            faculty_id=computing.id if role == ROLE_TIMETABLE_OFFICER else None,
             is_active=True,
         )
         db.add(u)
