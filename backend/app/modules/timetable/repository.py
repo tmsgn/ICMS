@@ -10,6 +10,7 @@ from dataclasses import replace
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.audit import log_audit
 from app.core.faculties import Faculty
 
 from .campus import campus_publish_lock
@@ -1177,7 +1178,11 @@ def replace_version_placements(
 
 
 def publish_version(
-    db: Session, version_id: int, *, actor_id: int | None = None
+    db: Session,
+    version_id: int,
+    *,
+    actor_id: int | None = None,
+    record_audit: bool = False,
 ) -> TTVersion:
     """Publish one version under a campus-wide lock after fresh cross-faculty re-validation."""
     version = db.get(TTVersion, version_id)
@@ -1192,8 +1197,10 @@ def publish_version(
             select(func.count(TTViolation.id)).where(TTViolation.version_id == version.id)
         )
         if int(violation_count or 0) > 0:
+            v_num = version.version_number
+            db.rollback()
             raise ValueError(
-                f"Cannot publish version {version.version_number}: {violation_count} violation(s) remain."
+                f"Cannot publish version {v_num}: {violation_count} violation(s) remain."
             )
 
         # Fresh re-validation against ALL currently published cross-faculty schedules inside the lock
@@ -1205,18 +1212,19 @@ def publish_version(
                 v for v in report.violations if v.kind.startswith("external_")
             )
             if not report.ok:
+                v_num = version.version_number
                 if ext_violations:
                     ext_report = ValidationReport(ext_violations)
                     db.rollback()
                     raise CrossFacultyConflictError(
-                        f"Cannot publish version {version.version_number}: "
+                        f"Cannot publish version {v_num}: "
                         f"{len(ext_violations)} cross-faculty conflict(s) detected.",
                         report=ext_report,
                         schedule_type="exam",
                     )
                 db.rollback()
                 raise ValueError(
-                    f"Cannot publish version {version.version_number}: "
+                    f"Cannot publish version {v_num}: "
                     f"{len(report.violations)} violation(s) remain."
                 )
         else:
@@ -1227,18 +1235,19 @@ def publish_version(
                 v for v in report.violations if v.kind.startswith("external_")
             )
             if not report.ok:
+                v_num = version.version_number
                 if ext_violations:
                     ext_report = ValidationReport(ext_violations)
                     db.rollback()
                     raise CrossFacultyConflictError(
-                        f"Cannot publish version {version.version_number}: "
+                        f"Cannot publish version {v_num}: "
                         f"{len(ext_violations)} cross-faculty conflict(s) detected.",
                         report=ext_report,
                         schedule_type="class",
                     )
                 db.rollback()
                 raise ValueError(
-                    f"Cannot publish version {version.version_number}: "
+                    f"Cannot publish version {v_num}: "
                     f"{len(report.violations)} violation(s) remain."
                 )
 
@@ -1261,6 +1270,15 @@ def publish_version(
         version.published_at = _utcnow()
         version.published_by = actor_id
         bump_version_revision(version)
+        if record_audit and actor_id is not None:
+            log_audit(
+                db,
+                actor_id=actor_id,
+                action="timetable_publish",
+                entity_type="timetable_version",
+                entity_id=version.id,
+                details={"term_id": version.term_id, "version_number": version.version_number},
+            )
         db.flush()
         db.commit()
         return version

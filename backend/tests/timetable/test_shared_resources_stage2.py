@@ -1009,3 +1009,159 @@ def test_concurrent_publish_race_postgres() -> None:
         with eng.begin() as conn:
             conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public;"))
         eng.dispose()
+
+
+# ------------------------------------------------------------------ 7. review regressions
+
+
+def test_exam_solver_infeasible_diagnostic_names_holder_faculty() -> None:
+    d_mon = _find_ethiopian_weekday("Monday")
+    slots = (
+        ExamSlot(code="AM", label="Morning (2:30-4:00 EC)", order=0, row=2, start_minute=510, duration_minutes=90),
+    )
+    data = ExamImportData(
+        settings=ExamSettings(title="Blocked", exam_days=(d_mon,), exam_duration_minutes=90),
+        slots=slots,
+        rooms={"ndb-5": ExamRoom(code="NDB-5", building="B1", capacity=60, row=2)},
+        sections={"cs-1a": ExamSection(code="CS-1A", program="CS", year=1, enrollment=30, display_name="CS-1A", row=2)},
+        invigilators={"inv 1": ExamInvigilator(name="Inv 1", available_days=(), row=2)},
+        exams=(ExamItem(code="EX1", course_code="CS1", course_name="Course 1", section_codes=("CS-1A",), common_group="", invigilators=("Inv 1",), min_capacity=30, row=2),),
+        external_bookings=(
+            ExamExternalBooking(
+                resource_kind="room",
+                resource_key="NDB-5",
+                day=d_mon,
+                start_minute=510,
+                end_minute=600,
+                slot_code="AM",
+                holder_faculty="Faculty of Computing",
+                schedule_type="exam",
+            ),
+        ),
+    )
+    res_two = solve_exams(data, time_limit_seconds=5, random_seed=1)
+    assert res_two.status == "INFEASIBLE"
+    assert any("Faculty of Computing" in d for d in res_two.diagnostics), res_two.diagnostics
+
+    res_joint = solve_exams_joint(data, time_limit_seconds=5, random_seed=1)
+    assert res_joint.status == "INFEASIBLE"
+    assert any("Faculty of Computing" in d for d in res_joint.diagnostics), res_joint.diagnostics
+
+
+def test_publish_audit_atomic_and_violation_rollback(tmp_path: Path) -> None:
+    from app.core.audit import AuditLog
+    from app.modules.timetable.models import TTCampusPublishLock, TTViolation
+    from app.modules.timetable.repository import publish_version
+
+    db_url = f"sqlite:///{(tmp_path / 'audit_atom.db').as_posix()}"
+    app, engine, SessionLocal, ids = _make_app_env(db_url)
+    try:
+        with SessionLocal() as db:
+            a = _seed_minimal_class_term(
+                db, faculty_id=ids["fac_a_id"], term_name="Atom A", academic_year="2020", semester="I",
+                room_code="NDB-9", teacher_name="Atom Lec", section_code="CS-9A", course_code="CS901",
+                working_days=[1],
+            )
+            v_bad = TTVersion(term_id=a["term_id"], schedule_type="class", version_number=1, status="draft", solver_status="FEASIBLE")
+            v_ok = TTVersion(term_id=a["term_id"], schedule_type="class", version_number=2, status="draft", solver_status="OPTIMAL")
+            db.add_all([v_bad, v_ok])
+            db.flush()
+            db.add(TTViolation(version_id=v_bad.id, kind="room_clash", message="Pre-existing clash"))
+            db.add(TTPlacedSession(version_id=v_ok.id, offering_id=a["offering_id"], occurrence=0, day=1, start_minute=480, end_minute=600, start_period_code="P1", room_id=a["room_id"]))
+            db.commit()
+            v_bad_id, v_ok_id = v_bad.id, v_ok.id
+
+        # 1) violation_count > 0 MUST roll back cleanly (no lingering lock row left open)
+        with SessionLocal() as db:
+            with pytest.raises(ValueError, match="violation"):
+                publish_version(db, v_bad_id, actor_id=1, record_audit=True)
+            assert db.scalar(select(TTCampusPublishLock)) is None
+            assert db.scalar(select(AuditLog).where(AuditLog.action == "timetable_publish", AuditLog.entity_id == v_bad_id)) is None
+
+        # 2) Valid publish writes EXACTLY ONE timetable_publish audit row atomically via endpoint
+        client = SyncASGIClient(app)
+        resp = client.post(f"/timetable/versions/{v_ok_id}/publish", headers=ids["a_hdr"])
+        assert resp.status_code == 200, resp.text
+        with SessionLocal() as db:
+            audits = list(
+                db.scalars(
+                    select(AuditLog).where(
+                        AuditLog.action == "timetable_publish",
+                        AuditLog.entity_id == v_ok_id,
+                    )
+                )
+            )
+            assert len(audits) == 1
+    finally:
+        engine.dispose()
+
+
+def test_import_confirm_rechecks_lecturer_candidates_toctou(tmp_path: Path) -> None:
+    db_url = f"sqlite:///{(tmp_path / 'toctou.db').as_posix()}"
+    app, engine, SessionLocal, ids = _make_app_env(db_url)
+    try:
+        client = SyncASGIClient(app)
+        ta = client.post(
+            "/timetable/terms",
+            headers=ids["a_hdr"],
+            json={"name": "Comp TOCTOU", "academic_year": "2020", "semester": "I"},
+        )
+        tb = client.post(
+            "/timetable/terms",
+            headers=ids["b_hdr"],
+            json={"name": "Eng TOCTOU", "academic_year": "2020", "semester": "I"},
+        )
+        assert ta.status_code == 201 and tb.status_code == 201
+        term_a_id, term_b_id = ta.json()["id"], tb.json()["id"]
+
+        wb_bytes = _build_class_workbook_bytes(
+            title="Eng TOCTOU",
+            rooms=[("HALL-9", "B1", 60, "lecture", "")],
+            teachers=[("Eng Gamma B.", "Eng.", "1,2,3,4,5", "", "", None, None)],
+            sections=[("EN-9A", "Eng", "Engineering", 1, 40, 20, 20, "HALL-9")],
+            courses=[("EN901", "Thermodynamics", 3)],
+            sessions=[
+                ("EN901-L", "EN901", "Thermodynamics", "lecture", 1, 1, "whole_section", "EN-9A", "", "Eng Gamma B.", 40, "lecture", "", ""),
+            ],
+        )
+
+        # Step 1: preview while NO similar lecturer exists yet -> empty candidates
+        prev = client.post(
+            f"/timetable/terms/{term_b_id}/import/preview",
+            headers=ids["b_hdr"],
+            files={"file": ("eng.xlsx", wb_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        assert prev.status_code == 200, prev.text
+        batch_id = prev.json()["batch_id"]
+        assert prev.json()["lecturer_match_candidates"] == []
+
+        # Step 2: Faculty A adds a similar lecturer BETWEEN Faculty B's preview and confirm
+        with SessionLocal() as db:
+            lec = TTCampusLecturer(
+                canonical_name="Eng Gamma Beta",
+                normalized_name=normalize_lecturer_name("Eng Gamma Beta"),
+                title="Eng.",
+            )
+            db.add(lec)
+            db.flush()
+            db.add(TTTeacher(term_id=term_a_id, name="Eng Gamma Beta", title="Eng.", campus_lecturer_id=lec.id, available_days=[1, 2, 3, 4, 5]))
+            db.commit()
+            lec_id = lec.id
+
+        # Step 3: Confirm WITHOUT resolution MUST return 400 naming "Eng Gamma B."!
+        bad = client.post(
+            f"/timetable/terms/{term_b_id}/import/{batch_id}/confirm",
+            headers=ids["b_hdr"],
+        )
+        assert bad.status_code == 400, bad.text
+        assert "Eng Gamma B." in bad.json()["detail"]
+
+        # Step 4: Confirm WITH explicit resolution succeeds and links properly
+        ok = client.post(
+            f"/timetable/terms/{term_b_id}/import/{batch_id}/confirm",
+            headers=ids["b_hdr"],
+            json={"lecturer_resolutions": {"Eng Gamma B.": {"action": "link", "campus_lecturer_id": lec_id}}},
+        )
+        assert ok.status_code == 200, ok.text
+    finally:
+        engine.dispose()

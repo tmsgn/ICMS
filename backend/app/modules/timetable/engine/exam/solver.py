@@ -124,6 +124,23 @@ def _index_exam_external_bookings(
     return room_ext, invig_ext
 
 
+def _ext_block_holders(
+    ext_map: dict[tuple[str, str], list[ExamExternalBooking]],
+    resource_key: str,
+    day_label: str,
+    slot: ExamSlot,
+    default_dur: int,
+) -> list[str]:
+    if not ext_map:
+        return []
+    key = (normalize_key(resource_key), _canonical_exam_day_key(day_label))
+    holders: list[str] = []
+    for b in ext_map.get(key, ()):
+        if _booking_overlaps_slot(b, slot, default_dur) and b.holder_faculty:
+            holders.append(b.holder_faculty)
+    return holders
+
+
 def _is_ext_blocked(
     ext_map: dict[tuple[str, str], list[ExamExternalBooking]],
     resource_key: str,
@@ -494,21 +511,30 @@ def solve_exams_joint(
     for e_idx, exam in enumerate(data.exams):
         t_map: dict[tuple[int, int], cp_model.IntVar] = {}
         x_map: dict[tuple[int, int, str], cp_model.IntVar] = {}
+        ext_holders: set[str] = set()
         for d_idx in allowed_days_all[e_idx]:
             for s_idx in allowed_slots_all[e_idx]:
-                if invig_ext and any(
-                    _is_ext_blocked(invig_ext, inv_name, days[d_idx], slots[s_idx], default_dur)
-                    for inv_name in exam.invigilators
-                ):
-                    continue
-                avail_rooms_here = [
-                    room
-                    for room in fitting_rooms_all[e_idx]
-                    if not (
-                        room_ext
-                        and _is_ext_blocked(room_ext, room.code, days[d_idx], slots[s_idx], default_dur)
-                    )
-                ]
+                if invig_ext:
+                    blocked_inv = False
+                    for inv_name in exam.invigilators:
+                        holders = _ext_block_holders(
+                            invig_ext, inv_name, days[d_idx], slots[s_idx], default_dur
+                        )
+                        if holders:
+                            blocked_inv = True
+                            ext_holders.update(holders)
+                    if blocked_inv:
+                        continue
+                avail_rooms_here: list[ExamRoom] = []
+                for room in fitting_rooms_all[e_idx]:
+                    if room_ext:
+                        r_holders = _ext_block_holders(
+                            room_ext, room.code, days[d_idx], slots[s_idx], default_dur
+                        )
+                        if r_holders:
+                            ext_holders.update(r_holders)
+                            continue
+                    avail_rooms_here.append(room)
                 if not avail_rooms_here:
                     continue
                 tv = model.NewBoolVar(f"jt_{e_idx}_{d_idx}_{s_idx}")
@@ -527,6 +553,11 @@ def solve_exams_joint(
                 for inv_name in exam.invigilators:
                     invig_slot_vars[(normalize_key(inv_name), d_idx, s_idx)].append(tv)
         if not t_map:
+            holder_note = (
+                f" External bookings held by: {', '.join(sorted(ext_holders))}."
+                if ext_holders
+                else ""
+            )
             return ExamSolveResult(
                 "INFEASIBLE",
                 (),
@@ -534,7 +565,7 @@ def solve_exams_joint(
                 None,
                 (
                     f"Exam '{exam.code}' ({exam.course_name}) has no available "
-                    "(day, slot, room) after excluding other faculties' published bookings.",
+                    f"(day, slot, room) after excluding other faculties' published bookings.{holder_note}",
                 ),
                 seed,
             )
@@ -730,19 +761,34 @@ def solve_exams(
     for e_idx, exam in enumerate(data.exams):
         req_cap = exam_req_caps[e_idx]
         t_map: dict[tuple[int, int], cp_model.IntVar] = {}
+        ext_holders: set[str] = set()
         for d_idx in allowed_days_all[e_idx]:
             for s_idx in allowed_slots_all[e_idx]:
-                if invig_ext and any(
-                    _is_ext_blocked(invig_ext, inv_name, days[d_idx], slots[s_idx], default_dur)
-                    for inv_name in exam.invigilators
-                ):
-                    continue
-                if room_ext and not any(
-                    r.capacity >= req_cap
-                    and not _is_ext_blocked(room_ext, r.code, days[d_idx], slots[s_idx], default_dur)
-                    for r in rooms
-                ):
-                    continue
+                if invig_ext:
+                    blocked_inv = False
+                    for inv_name in exam.invigilators:
+                        holders = _ext_block_holders(
+                            invig_ext, inv_name, days[d_idx], slots[s_idx], default_dur
+                        )
+                        if holders:
+                            blocked_inv = True
+                            ext_holders.update(holders)
+                    if blocked_inv:
+                        continue
+                if room_ext:
+                    has_free_room = False
+                    for r in rooms:
+                        if r.capacity < req_cap:
+                            continue
+                        r_holders = _ext_block_holders(
+                            room_ext, r.code, days[d_idx], slots[s_idx], default_dur
+                        )
+                        if r_holders:
+                            ext_holders.update(r_holders)
+                        else:
+                            has_free_room = True
+                    if not has_free_room:
+                        continue
                 tv = model.NewBoolVar(f"et_{e_idx}_{d_idx}_{s_idx}")
                 t_map[(d_idx, s_idx)] = tv
                 for sec in exam.section_codes:
@@ -750,6 +796,11 @@ def solve_exams(
                 for inv_name in exam.invigilators:
                     invig_slot_vars[(normalize_key(inv_name), d_idx, s_idx)].append(tv)
         if not t_map:
+            holder_note = (
+                f" External bookings held by: {', '.join(sorted(ext_holders))}."
+                if ext_holders
+                else ""
+            )
             return ExamSolveResult(
                 "INFEASIBLE",
                 (),
@@ -757,7 +808,7 @@ def solve_exams(
                 None,
                 (
                     f"Exam '{exam.code}' ({exam.course_name}) has no available "
-                    "(day, slot, room) after excluding other faculties' published bookings.",
+                    f"(day, slot, room) after excluding other faculties' published bookings.{holder_note}",
                 ),
                 seed,
             )

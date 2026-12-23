@@ -423,7 +423,7 @@ def campus_publish_lock(
     dialect = bind.dialect.name if bind is not None else ""
 
     if dialect == "postgresql":
-        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": key})
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
         yield key
         return
 

@@ -972,17 +972,21 @@ def confirm_term_workbook(
     if not parsed.ok or parsed.data is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workbook is invalid.")
 
-    pending_candidates: list[dict[str, Any]] = (
-        list(payload["lecturer_match_candidates"])
-        if "lecturer_match_candidates" in payload
-        else compute_preview_lecturer_match_candidates(
-            db,
-            [
-                (t.name, getattr(t, "staff_id", None))
-                for t in parsed.data.teachers.values()
-            ],
-        )
+    # Recompute fresh against current campus lecturers to prevent TOCTOU if another
+    # faculty imported a similar lecturer between preview and confirm.
+    fresh_candidates = compute_preview_lecturer_match_candidates(
+        db,
+        [
+            (t.name, getattr(t, "staff_id", None))
+            for t in parsed.data.teachers.values()
+        ],
     )
+    by_incoming: dict[str, dict[str, Any]] = {}
+    for entry in list(payload.get("lecturer_match_candidates") or []):
+        by_incoming[str(entry["incoming_name"]).strip().casefold()] = entry
+    for entry in fresh_candidates:
+        by_incoming[str(entry["incoming_name"]).strip().casefold()] = entry
+    pending_candidates: list[dict[str, Any]] = list(by_incoming.values())
     raw_resolutions = (body.lecturer_resolutions or {}) if body is not None else {}
     resolutions_norm: dict[str, dict[str, Any]] = {}
     for raw_name, item in raw_resolutions.items():
@@ -2465,7 +2469,7 @@ def publish_version_endpoint(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found.")
     _get_term_for_user(db, existing.term_id, user)
     try:
-        version = publish_version(db, version_id, actor_id=user.id)
+        version = publish_version(db, version_id, actor_id=user.id, record_audit=True)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except CrossFacultyConflictError as exc:
@@ -2485,15 +2489,6 @@ def publish_version_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
-    log_audit(
-        db,
-        actor_id=user.id,
-        action="timetable_publish",
-        entity_type="timetable_version",
-        entity_id=version.id,
-        details={"term_id": version.term_id, "version_number": version.version_number},
-    )
-    db.commit()
     _invalidate_bind_cache(db)
     return {
         "id": version.id,
