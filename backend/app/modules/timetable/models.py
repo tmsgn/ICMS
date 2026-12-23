@@ -125,6 +125,7 @@ class TTCampusRoom(Base):
     building: Mapped[str] = mapped_column(String(150), nullable=False, default="")
     capacity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     room_type: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    room_types: Mapped[list[str] | None] = mapped_column(JSONBVariant, nullable=True, default=list)
     features: Mapped[list[str]] = mapped_column(JSONBVariant, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
@@ -281,6 +282,7 @@ class TTRoom(Base):
     building: Mapped[str] = mapped_column(String(150), nullable=False, default="")
     capacity: Mapped[int] = mapped_column(Integer, nullable=False)
     room_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    room_types: Mapped[list[str] | None] = mapped_column(JSONBVariant, nullable=True, default=list)
     is_lab: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     has_projector: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     features: Mapped[list[str]] = mapped_column(JSONBVariant, nullable=False, default=list)
@@ -314,6 +316,12 @@ class TTSection(Base):
     group2_enrollment: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     home_room_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("tt_rooms.id", ondelete="SET NULL"), nullable=True
+    )
+    home_room_codes: Mapped[list[str] | None] = mapped_column(
+        JSONBVariant, nullable=True, default=list
+    )
+    reserved_slots: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONBVariant, nullable=True, default=list
     )
     import_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
@@ -399,6 +407,13 @@ class TTOffering(Base):
     required_room_type: Mapped[str] = mapped_column(String(64), nullable=False)
     required_features: Mapped[list[str]] = mapped_column(JSONBVariant, nullable=False, default=list)
     pair_key: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    parallel_lab_key: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    teacher_roles: Mapped[dict[str, str] | None] = mapped_column(
+        JSONBVariant, nullable=True, default=dict
+    )
+    instructor_attends_lab: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True
+    )
     import_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     term: Mapped[TTTerm] = relationship(back_populates="offerings")

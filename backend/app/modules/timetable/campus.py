@@ -104,11 +104,23 @@ def get_or_create_campus_room(
     building: str = "",
     capacity: int = 0,
     room_type: str = "",
+    room_types: list[str] | tuple[str, ...] = (),
     features: list[str] | tuple[str, ...] = (),
 ) -> TTCampusRoom:
     """Get or create a ``TTCampusRoom`` matched strictly by ``canonical_room_code``."""
     clean_code = " ".join((code or "").strip().split())
     canon = canonical_room_code(clean_code) or clean_code.upper()
+
+    def _merge_types(existing_list: list[str] | None, primary: str, extras: list[str] | tuple[str, ...]) -> list[str]:
+        out: list[str] = []
+        seen: set[str] = set()
+        for raw in (*(existing_list or ()), primary, *extras):
+            val = str(raw or "").strip()[:64]
+            if val and val.casefold() not in seen:
+                seen.add(val.casefold())
+                out.append(val)
+        return out
+
     existing = db.scalar(
         select(TTCampusRoom).where(TTCampusRoom.canonical_code == canon[:64])
     )
@@ -119,6 +131,9 @@ def get_or_create_campus_room(
             existing.building = building.strip()[:150]
         if not existing.room_type and room_type:
             existing.room_type = room_type.strip()[:64]
+        merged_types = _merge_types(existing.room_types, existing.room_type or room_type, room_types)
+        if merged_types != (existing.room_types or []):
+            existing.room_types = merged_types
         if int(capacity or 0) > existing.capacity:
             existing.capacity = int(capacity)
         if features:
@@ -133,13 +148,15 @@ def get_or_create_campus_room(
         db.flush()
         return existing
 
+    clean_type = (room_type or "").strip()[:64]
     room = TTCampusRoom(
         canonical_code=canon[:64],
         code=clean_code[:64],
         display_name=(display_name or "").strip()[:150],
         building=(building or "").strip()[:150],
         capacity=max(0, int(capacity or 0)),
-        room_type=(room_type or "").strip()[:64],
+        room_type=clean_type,
+        room_types=_merge_types([], clean_type, room_types),
         features=[str(f) for f in (features or ())],
     )
     db.add(room)

@@ -441,3 +441,46 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
 
 ## Exact Next Step
 Review Stage 0 PR on `feat/exam-polish-and-ux` (do not push/merge without approval), then proceed to the next exam/timetable polish stage.
+
+---
+
+### Stage 3 — Multi-Faculty Class Engine Gaps, Custom Room Types & Global External Blocker Diagnostics (`feat/multi-faculty-class-engine`)
+- **Alembic migration `0010_class_engine_engineering_gaps.py`** (revision ID `0010_class_engine_gaps`, `down_revision = "0009_campus_shared_resources"` — kept <=32 chars for PostgreSQL `alembic_version.version_num`):
+  - Added nullable JSON `room_types` on `tt_rooms` and `tt_campus_rooms` (backfilled from `[room_type]`).
+  - Added nullable JSON `home_room_codes` (backfilled from `[home_room.code]`) and `reserved_slots` (backfilled `[]`) on `tt_sections`.
+  - Added nullable `parallel_lab_key` (`String(64)`), nullable JSON `teacher_roles` (backfilled `{}`), and non-null `instructor_attends_lab` (`Boolean`, `server_default=true`) on `tt_offerings`.
+  - Verified full `0009 -> 0010 -> 0009 -> 0010` round-trips with data backfill preservation on both **SQLite** (confirming `PRAGMA foreign_keys=ON` restored) and **PostgreSQL 16**.
+- **All 9 engineering class engine capabilities** (pure AST-clean `engine/`, zero hardcoding to Computing/Civil):
+  1. Saturday teaching (`working_days` 1..6 across importer, settings API, solver, validator, layout, exports).
+  2. Band flexibility flags: `allow_single_period_in_band_mode: bool = True` and `allow_cross_band_sessions: bool = False` (lunch never crossed).
+  3. Per-student-group `one_lab_per_half_day` (`lab_mix`): Course A (`G1`) + Course B (`G2`) in same half-day allowed; 2 labs for same group (or whole-section + group lab) rejected.
+  4. Parallel rotating G1/G2 labs (`parallel_lab_key`): synchronized exact `(day, start, end)` in different rooms; new validator kind `"parallel_lab"` (`"Parallel labs must run at the same time"`), `move_parallel_labs` helper, feasibility sync blocking.
+  5. Multi-type rooms (`room_types`): arbitrary non-empty strings (no allowlist) accepted in importer, API, solver, validator, feasibility, and Title-Cased in display/export.
+  6. Section-level `"Reserved"` blocked slots (`reserved_slots`): new validator kind `"section_reserved"` (`"Overlaps section reserved slot"`), avoided by solver, blocked by feasibility, rendered in `layout.py`, Excel/PDF, officer grid, and public grid.
+  7. Per-term period time labels (`TimeBlocks.label` always takes precedence over defaults, e.g. `3:50-4:40` vs Computing's `3:50-4:30`).
+  8. Multiple home rooms per section (`home_rooms`): zero penalty for any listed home room in solver, metrics, and feasibility.
+  9. `"prac"`/`"practical"` session type & `teacher_roles` / `instructor_attends_lab` (safe default `True` documented as `TODO(rule)` in `docs/rules/timetable.md`; when `False` with a `"ta"`, only TA(s) are hard-booked while main instructor remains displayed on section/room schedules).
+- **Additional multi-faculty requirement (#76)**:
+  - Removed fallback `"Computing"` department name in `importers.py` (`"General"`).
+  - Added global external-booking blocker diagnostics to `engine/solver.py:_tight_resources` (room types, shared rooms, shared lecturers with required vs free periods and exact `holder_faculty` counts) and `engine/exam/solver.py:_exam_external_blocker_diagnostics` (halls and invigilators with exact `holder_faculty` counts).
+- **Computing Non-Regression Benchmark** (`docs/sample_data/sample_input_real.xlsx`, `band_mode=True`, `random_seed=42`, `time_limit_seconds=180`):
+
+| Metric | Stage 0 Baseline (`c77bf48`) | Stage 3 After | Delta / Notes |
+| --- | ---: | ---: | --- |
+| `status` | `FEASIBLE` | `FEASIBLE` | same |
+| `solve_time_s` | `184.41` (`184,394 ms`) | `186.14` (`186,098 ms`) | `+1.73s` |
+| `objective_value` | `8176.0` | **`8092.0`** | `-84.0` (improved) |
+| `violations` | `0` | **`0`** | same |
+| `scheduled_sessions` / `required_sessions` | `386` / `386` | **`386` / `386`** | same |
+| `non_home_room_sessions` | `12` | **`12`** | same |
+| `sections_using_more_than_one_room` | `7` | `8` | `+1` |
+| `mid_half_day_room_switches` | `1` | **`0`** | `-1` (improved) |
+| `total_gaps` | `186` | **`178`** | `-8` (improved) |
+| `group_days_over_8_periods` | `30` | **`28`** | `-2` (improved) |
+
+- **Tests added**: `backend/tests/timetable/test_stage3_engineering_engine.py` (18 tests covering AST purity, all 9 capabilities, SQLite + PG16 migration round-trips, importer/DB round-trip, feasibility equivalence, custom room types, and class + exam global `INFEASIBLE` external-blocker diagnostics). Updated `test_solver_validator.py` (`len(KINDS) == 22`).
+- **Verification**:
+  - `alembic heads`: **`0010_class_engine_gaps (head)`**.
+  - SQLite & PG16 (`postgres:16-alpine`, `icms_pg_s3`, removed after tests) migration round-trips `0009 -> 0010 -> 0009 -> 0010`: **passed** with data backfill & FK restoration.
+  - Full backend `pytest -q` with `TEST_DATABASE_URL` set (PG16): **`365 passed, 0 skipped, 0 failed`** (`821.25s` / `0:13:41`).
+  - SQLite suite (pre-#76 tests): **`338 passed, 9 skipped, 0 failed`** (`684.14s`).

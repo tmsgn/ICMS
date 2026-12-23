@@ -242,6 +242,8 @@ DEFAULT_TERM_SETTINGS: dict[str, Any] = {
     "w_afternoon": 20,
     "w_start": 8,
     "band_mode": False,
+    "allow_single_period_in_band_mode": True,
+    "allow_cross_band_sessions": False,
     "one_lab_per_half_day": True,
     "random_seed": None,
     # Exam scheduling settings (Stage E2)
@@ -299,7 +301,27 @@ class ConfirmImportRequest(BaseModel):
     lecturer_resolutions: dict[str, LecturerResolutionItem] | None = None
 
 
+def _validate_working_days(days: list[int]) -> list[int]:
+    if not days:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="working_days must include at least one day (1=Monday .. 6=Saturday).",
+        )
+    cleaned: list[int] = []
+    for d in days:
+        di = int(d)
+        if not (1 <= di <= 6):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Invalid working day {d}; allowed values are 1 (Monday) through 6 (Saturday).",
+            )
+        if di not in cleaned:
+            cleaned.append(di)
+    return sorted(cleaned)
+
+
 class TermSettingsPayload(BaseModel):
+    working_days: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5])
     solver_time_limit_seconds: int = Field(default=120, ge=5, le=600)
     w_gap: int = Field(default=10, ge=0, le=1000)
     w_day_length: int = Field(default=1, ge=0, le=1000)
@@ -309,6 +331,8 @@ class TermSettingsPayload(BaseModel):
     w_afternoon: int = Field(default=20, ge=0, le=1000)
     w_start: int = Field(default=8, ge=0, le=1000)
     band_mode: bool = False
+    allow_single_period_in_band_mode: bool = True
+    allow_cross_band_sessions: bool = False
     one_lab_per_half_day: bool = True
     random_seed: int | None = Field(default=None, ge=0, le=2_147_483_646)
     exam_duration_minutes: int = Field(default=90, ge=30, le=360)
@@ -320,6 +344,7 @@ class TermSettingsPayload(BaseModel):
 
 
 class TermSettingsUpdateRequest(BaseModel):
+    working_days: list[int] | None = None
     solver_time_limit_seconds: int | None = Field(default=None, ge=5, le=600)
     w_gap: int | None = Field(default=None, ge=0, le=1000)
     w_day_length: int | None = Field(default=None, ge=0, le=1000)
@@ -329,6 +354,8 @@ class TermSettingsUpdateRequest(BaseModel):
     w_afternoon: int | None = Field(default=None, ge=0, le=1000)
     w_start: int | None = Field(default=None, ge=0, le=1000)
     band_mode: bool | None = None
+    allow_single_period_in_band_mode: bool | None = None
+    allow_cross_band_sessions: bool | None = None
     one_lab_per_half_day: bool | None = None
     random_seed: int | None = Field(default=None, ge=0, le=2_147_483_646)
     exam_duration_minutes: int | None = Field(default=None, ge=30, le=360)
@@ -428,6 +455,7 @@ class TermRoomUpsertRequest(BaseModel):
     building: str = ""
     capacity: int = Field(ge=1)
     room_type: str = "lecture_hall"
+    room_types: list[str] | None = None
     display_name: str = ""
 
 
@@ -569,12 +597,13 @@ def create_term(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Term '{payload.name}' already exists for {faculty.name}.",
         )
+    validated_days = _validate_working_days(list(payload.working_days))
     term = TTTerm(
         faculty_id=faculty.id,
         name=clean_name,
         academic_year=payload.academic_year.strip(),
         semester=payload.semester.strip(),
-        working_days=list(payload.working_days),
+        working_days=validated_days,
         default_settings=dict(payload.default_settings),
         created_by=user.id,
     )
@@ -639,7 +668,9 @@ def list_terms(
 
 def _resolve_term_settings(term: TTTerm) -> TermSettingsPayload:
     raw = term.default_settings or {}
-    merged: dict[str, Any] = {}
+    merged: dict[str, Any] = {
+        "working_days": list(raw.get("working_days") or term.working_days or [1, 2, 3, 4, 5])
+    }
     for key, default_val in DEFAULT_TERM_SETTINGS.items():
         if key in raw and raw[key] is not None:
             merged[key] = raw[key]
@@ -679,6 +710,9 @@ def update_term_settings(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Setting '{field_name}' cannot be null.",
             )
+        if field_name == "working_days":
+            value = _validate_working_days(list(value))
+            term.working_days = value
         current_cfg[field_name] = value
         updates[field_name] = value
     term.default_settings = current_cfg
@@ -1602,6 +1636,16 @@ def get_version_resources(
                 "department": sec.department,
                 "program": sec.program,
                 "year": sec.year,
+                "home_rooms": list(sec.effective_home_rooms),
+                "reserved_slots": [
+                    {
+                        "day": rs.day,
+                        "start": rs.start,
+                        "end": rs.end,
+                        "label": rs.label,
+                    }
+                    for rs in (sec.reserved_slots or ())
+                ],
             }
             for sec in data.sections.values()
         ),
@@ -1626,6 +1670,7 @@ def get_version_resources(
                 "display_name": room_display(r, r.code),
                 "building": r.building,
                 "room_type": r.room_type,
+                "room_types": list(r.effective_room_types),
                 "capacity": r.capacity,
             }
             for r in data.rooms.values()
@@ -1727,6 +1772,21 @@ def get_version_grid(
             for c in range(col, col + cell.colspan):
                 covered.add((r, c))
 
+        if cell.kind == "reserved":
+            cell_start_blk = data.time_blocks[row].code if 0 <= row < len(data.time_blocks) else ""
+            res_label = cell.label or "Reserved"
+            cells_by_pos[(row, col)] = {
+                "type": "reserved",
+                "day": cell.day,
+                "start_block": cell_start_blk,
+                "rowspan": cell.rowspan,
+                "colspan": cell.colspan,
+                "label": res_label,
+                "lines": [res_label],
+                "entries": [],
+            }
+            continue
+
         lines: list[str] = []
         cell_entries: list[dict[str, Any]] = []
         for idx, entry in enumerate(cell.entries):
@@ -1737,6 +1797,7 @@ def get_version_grid(
             start_blk = blocks_by_start.get(entry.start_minutes)
             end_blk = blocks_by_end.get(entry.end_minutes)
             pair_k = (session.pair_key or "").strip() if session else ""
+            parallel_k = (session.parallel_lab_key or "").strip() if session else ""
             entry_dict = {
                 "session_code": entry.session_code,
                 "occurrence": entry.occurrence,
@@ -1754,6 +1815,13 @@ def get_version_grid(
                 "session_type": _short_type(session) if session else "",
                 "group": entry.group if (session and session.scope == "group") else None,
                 "pair_key": pair_k or None,
+                "parallel_lab_key": parallel_k or None,
+                "teacher_roles": (
+                    {n: r for n, r in session.teacher_roles}
+                    if (session and session.teacher_roles)
+                    else {}
+                ),
+                "instructor_attends_lab": bool(session.instructor_attends_lab) if session else True,
                 "is_lab_pair": bool(pair_k and normalize_key(pair_k) in paired_keys),
                 "is_combined": bool(session and len(session.section_codes) > 1),
                 "teachers": list(session.teachers) if session else [],
@@ -3883,6 +3951,13 @@ def manual_swap_exams(
 
 
 def _serialize_room(room: TTRoom) -> dict[str, Any]:
+    eff_types: list[str] = []
+    seen: set[str] = set()
+    for raw_t in (room.room_type, *(room.room_types or ())):
+        val = str(raw_t or "").strip()
+        if val and val.casefold() not in seen:
+            seen.add(val.casefold())
+            eff_types.append(val)
     return {
         "id": room.id,
         "code": room.code,
@@ -3891,6 +3966,7 @@ def _serialize_room(room: TTRoom) -> dict[str, Any]:
         "building": room.building,
         "capacity": room.capacity,
         "room_type": room.room_type,
+        "room_types": eff_types,
         "display_name": room.display_name,
     }
 
@@ -3928,7 +4004,14 @@ def upsert_term_room(
     existing_rooms = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term_id)))
     room = next((r for r in existing_rooms if normalize_key(r.code) == target_key), None)
     clean_type = payload.room_type.strip() or "lecture_hall"
-    is_lab = clean_type.casefold() == "lab"
+    eff_room_types: list[str] = []
+    seen_rt: set[str] = set()
+    for raw_t in (clean_type, *(payload.room_types or ())):
+        val = str(raw_t or "").strip()
+        if val and val.casefold() not in seen_rt:
+            seen_rt.add(val.casefold())
+            eff_room_types.append(val)
+    is_lab = any("lab" in rt.casefold() for rt in eff_room_types)
     campus_room = get_or_create_campus_room(
         db,
         code=clean_code,
@@ -3936,6 +4019,7 @@ def upsert_term_room(
         building=payload.building.strip(),
         capacity=payload.capacity,
         room_type=clean_type,
+        room_types=eff_room_types,
     )
     if room is None:
         room = TTRoom(
@@ -3944,6 +4028,7 @@ def upsert_term_room(
             building=payload.building.strip(),
             capacity=payload.capacity,
             room_type=clean_type,
+            room_types=eff_room_types,
             display_name=payload.display_name.strip(),
             is_lab=is_lab,
             campus_room_id=campus_room.id,
@@ -3954,6 +4039,7 @@ def upsert_term_room(
         room.building = payload.building.strip()
         room.capacity = payload.capacity
         room.room_type = clean_type
+        room.room_types = eff_room_types
         room.display_name = payload.display_name.strip()
         room.is_lab = is_lab
         room.campus_room_id = campus_room.id

@@ -278,6 +278,16 @@ def get_public_section_timetable(
         for r in range(row, row + cell.rowspan):
             for c in range(col, col + cell.colspan):
                 covered.add((r, c))
+        if cell.kind == "reserved":
+            res_label = cell.label or "Reserved"
+            cells_by_pos[(row, col)] = {
+                "type": "reserved",
+                "rowspan": cell.rowspan,
+                "colspan": cell.colspan,
+                "label": res_label,
+                "lines": [res_label],
+            }
+            continue
         lines: list[str] = []
         for idx, entry in enumerate(cell.entries):
             if idx:

@@ -34,6 +34,7 @@ from .engine.models import (
     ExternalBooking,
     ImportData,
     Placement,
+    ReservedSlot,
     Room,
     Section,
     Session as EngineSession,
@@ -99,6 +100,23 @@ class CrossFacultyConflictError(ValueError):
         super().__init__(message)
         self.report = report
         self.schedule_type = schedule_type
+
+
+def _offering_booked_teachers(offering: TTOffering) -> list[TTTeacher]:
+    """Return teachers hard-booked for ``offering`` (honoring ``instructor_attends_lab=False``)."""
+    teachers = list(offering.teachers)
+    if (
+        (offering.session_type or "").casefold() in {"lab", "prac", "practical"}
+        and not bool(offering.instructor_attends_lab)
+    ):
+        role_map = {
+            normalize_key(str(k)): str(v).strip().casefold()
+            for k, v in (offering.teacher_roles or {}).items()
+        }
+        ta_objs = [t for t in teachers if role_map.get(normalize_key(t.name)) == "ta"]
+        if ta_objs:
+            return ta_objs
+    return teachers
 
 
 def load_cross_faculty_bookings(
@@ -184,7 +202,7 @@ def load_cross_faculty_bookings(
                                 )
                             )
                     if ps.offering:
-                        for tch in ps.offering.teachers:
+                        for tch in _offering_booked_teachers(ps.offering):
                             if tch.campus_lecturer_id is not None:
                                 for local_name in local_lecturers.get(int(tch.campus_lecturer_id), ()):
                                     class_out.append(
@@ -370,7 +388,7 @@ def load_cross_faculty_bookings(
                                 )
                             )
                     if ps.offering:
-                        for tch in ps.offering.teachers:
+                        for tch in _offering_booked_teachers(ps.offering):
                             if tch.campus_lecturer_id is not None:
                                 for local_name in local_lecturers.get(int(tch.campus_lecturer_id), ()):
                                     exam_out.append(
@@ -418,6 +436,8 @@ def load_term_import_data(
         random_seed=int(cfg["random_seed"]) if cfg.get("random_seed") is not None else None,
         w_extra_room=int(cfg.get("w_extra_room", 80)),
         w_room_switch=int(cfg.get("w_room_switch", 60)),
+        allow_single_period_in_band_mode=bool(cfg.get("allow_single_period_in_band_mode", True)),
+        allow_cross_band_sessions=bool(cfg.get("allow_cross_band_sessions", False)),
     )
 
     tb_rows = list(
@@ -466,9 +486,41 @@ def load_term_import_data(
             features=tuple(r.features or ()),
             row=idx,
             display_name=r.display_name,
+            room_types=tuple(str(t) for t in (r.room_types or ())),
         )
         for idx, r in enumerate(room_rows, start=2)
     }
+
+    blocks_by_code = {normalize_key(tb.code): tb for tb in time_blocks}
+
+    def _hydrate_reserved_slots(raw_slots: Any) -> tuple[ReservedSlot, ...]:
+        out: list[ReservedSlot] = []
+        for item in raw_slots or ():
+            if not isinstance(item, dict):
+                continue
+            try:
+                day_val = int(item["day"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            s_blk = blocks_by_code.get(normalize_key(str(item.get("start_block") or "")))
+            e_blk = blocks_by_code.get(normalize_key(str(item.get("end_block") or item.get("start_block") or "")))
+            if s_blk is not None and e_blk is not None:
+                s_min, e_min = s_blk.start, e_blk.end
+            elif item.get("start_minute") is not None and item.get("end_minute") is not None:
+                s_min, e_min = int(item["start_minute"]), int(item["end_minute"])
+            else:
+                continue
+            if e_min <= s_min:
+                continue
+            out.append(
+                ReservedSlot(
+                    day=day_val,
+                    start=s_min,
+                    end=e_min,
+                    label=str(item.get("label") or "Reserved"),
+                )
+            )
+        return tuple(out)
 
     section_rows = list(
         db.scalars(
@@ -477,8 +529,20 @@ def load_term_import_data(
             .where(TTSection.term_id == term_id)
         )
     )
-    sections = {
-        normalize_key(s.code): Section(
+
+    def _sec_home_rooms(s: TTSection) -> tuple[str, tuple[str, ...]]:
+        primary = rooms_by_id[s.home_room_id].code if s.home_room_id in rooms_by_id else ""
+        codes = [str(c).strip() for c in (s.home_room_codes or ()) if str(c).strip()]
+        if not codes and primary:
+            codes = [primary]
+        if not primary and codes:
+            primary = codes[0]
+        return primary, tuple(codes)
+
+    sections = {}
+    for idx, s in enumerate(section_rows, start=2):
+        primary_hr, hr_codes = _sec_home_rooms(s)
+        sections[normalize_key(s.code)] = Section(
             code=s.code,
             program=s.program,
             department=s.department.name if s.department else "",
@@ -488,10 +552,10 @@ def load_term_import_data(
             group2_enrollment=s.group2_enrollment,
             row=idx,
             display_name=s.display_name,
-            home_room=rooms_by_id[s.home_room_id].code if s.home_room_id in rooms_by_id else "",
+            home_room=primary_hr,
+            home_rooms=hr_codes,
+            reserved_slots=_hydrate_reserved_slots(s.reserved_slots),
         )
-        for idx, s in enumerate(section_rows, start=2)
-    }
 
     course_rows = list(db.scalars(select(TTCourse).where(TTCourse.term_id == term_id)))
     courses = {
@@ -533,6 +597,12 @@ def load_term_import_data(
             required_features=tuple(o.required_features or ()),
             row=idx,
             pair_key=o.pair_key or "",
+            parallel_lab_key=o.parallel_lab_key or "",
+            teacher_roles=tuple(
+                (str(k), str(v))
+                for k, v in sorted((o.teacher_roles or {}).items())
+            ),
+            instructor_attends_lab=bool(o.instructor_attends_lab),
         )
         for idx, o in enumerate(offering_rows, start=2)
     )

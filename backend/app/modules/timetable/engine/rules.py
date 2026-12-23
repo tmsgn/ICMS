@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from .keys import normalize_key
-from .models import Room, Session, Teacher, TimeBlock
+from .models import ReservedSlot, Room, Section, Session, Settings, Teacher, TimeBlock
 
 DAY_NAMES = {
     1: "Monday",
@@ -23,13 +23,37 @@ def day_name(day: int) -> str:
 
 
 def room_fits(room: Room, session: Session) -> bool:
-    """Capacity, type and every required feature must match."""
+    """Capacity, type (any of room's effective types) and every required feature must match."""
     if room.capacity < session.min_capacity:
         return False
-    if normalize_key(room.room_type) != normalize_key(session.required_room_type):
+    req_type = normalize_key(session.required_room_type)
+    room_types = {normalize_key(t) for t in room.effective_room_types}
+    if req_type not in room_types:
         return False
     available = {normalize_key(feature) for feature in room.features}
     return all(normalize_key(feature) in available for feature in session.required_features)
+
+
+def booked_teachers(session: Session) -> tuple[str, ...]:
+    """Teachers actually booked (hard-clashed & workload-counted) for a session."""
+    return session.effective_booked_teachers()
+
+
+def parallel_lab_key(session: Session) -> str:
+    """Normalized-trimmed parallel_lab_key string (empty if not part of a parallel lab)."""
+    return (getattr(session, "parallel_lab_key", "") or "").strip()
+
+
+def section_reserved_overlaps(
+    section: Section, day: int, start: int, end: int
+) -> list[ReservedSlot]:
+    """Return all reserved slots on ``section`` overlapping ``(day, start, end)``."""
+    slots = getattr(section, "reserved_slots", ()) or ()
+    return [
+        slot
+        for slot in slots
+        if int(slot.day) == int(day) and start < slot.end and slot.start < end
+    ]
 
 
 def teacher_allows(teacher: Teacher, day: int, start: int, end: int) -> bool:
@@ -162,6 +186,39 @@ def band_aligned(
     return False
 
 
+def window_band_ok(
+    blocks: tuple[TimeBlock, ...],
+    start_index: int,
+    count: int,
+    settings: Settings,
+) -> bool:
+    """Return True if ``[start_index, start_index+count)`` satisfies term band settings.
+
+    - Never crosses a lunch block (must stay inside one half-day).
+    - When ``band_mode`` is False: always True (contiguity checked separately).
+    - When ``band_mode`` is True:
+      * If ``count == 1`` and ``settings.allow_single_period_in_band_mode``: True.
+      * If ``settings.allow_cross_band_sessions``: True (still never crosses lunch).
+      * Otherwise: must satisfy strict ``band_aligned(blocks, start_index, count, True)``.
+    """
+    if not getattr(settings, "band_mode", False):
+        return True
+    if start_index < 0 or count <= 0 or start_index + count > len(blocks):
+        return False
+    span = range(start_index, start_index + count)
+    if any(blocks[i].kind != "teaching" for i in span):
+        return False
+    span_set = set(span)
+    in_one_half = any(start_index in half and span_set.issubset(set(half)) for half in half_days(blocks))
+    if not in_one_half:
+        return False
+    if count == 1 and getattr(settings, "allow_single_period_in_band_mode", True):
+        return True
+    if getattr(settings, "allow_cross_band_sessions", False):
+        return True
+    return band_aligned(blocks, start_index, count, True)
+
+
 def occupied_group_keys(session: Session) -> tuple[str, ...]:
     """``SE-3A G1`` style keys; a whole-section session occupies both groups."""
     return session.occupied_groups()
@@ -273,8 +330,8 @@ def afternoon_metrics(data, placements) -> dict:
         for group in groups:
             group_days.add((group, placement.day))
             weekly_periods[group] += session.consecutive_periods
-        if session.session_type.casefold() == "lab":
-            continue  # labs + lab pairs not counted
+        if is_lab_session(session):
+            continue  # labs + lab pairs + practicals not counted
         is_afternoon = half_of(start_index) >= 1
         for group in groups:
             if is_afternoon:
@@ -314,7 +371,7 @@ def rooms_per_section(data, placements) -> list[dict]:
         session = sessions.get(normalize_key(placement.session_code))
         if session is None:
             continue
-        if session.session_type.casefold() == "lab":
+        if is_lab_session(session):
             continue
         if len(session.section_codes) != 1:
             continue
@@ -325,16 +382,17 @@ def rooms_per_section(data, placements) -> list[dict]:
     for section in sorted(data.sections.values(), key=lambda item: item.code):
         rooms = sorted(per_section.get(normalize_key(section.code), set()))
         home = section.home_room
+        eff_homes = section.effective_home_rooms
+        eff_home_keys = {normalize_key(h) for h in eff_homes}
         rows.append(
             {
                 "section": section.code,
                 "display_name": section.display_name or section.code,
                 "rooms": rooms,
                 "distinct_rooms": len(rooms),
-                "home_room": home or None,
-                "uses_home_room": (
-                    bool(home) and normalize_key(home) in rooms
-                ),
+                "home_room": (eff_homes[0] if eff_homes else (home or None)),
+                "home_rooms": list(eff_homes),
+                "uses_home_room": bool(eff_home_keys) and any(h in rooms for h in eff_home_keys),
             }
         )
     return rows
@@ -361,21 +419,22 @@ def room_churn_metrics(data, placements) -> dict[str, int]:
     non_home = 0
     has_group_nonlab: set[str] = set()
     for session in data.sessions:
-        if session.session_type.casefold() != "lab" and len(session.section_codes) == 1:
+        if not is_lab_session(session) and len(session.section_codes) == 1:
             if session.scope != "whole_section":
                 has_group_nonlab.add(normalize_key(session.section_codes[0]))
 
     per_stream_half: dict[tuple[str, int, int], list] = defaultdict(list)
     for placement in placements:
         session = sessions.get(normalize_key(placement.session_code))
-        if session is None or session.session_type.casefold() == "lab":
+        if session is None or is_lab_session(session):
             continue
         if len(session.section_codes) != 1:
             continue
         section_key = normalize_key(session.section_codes[0])
         section = data.sections.get(section_key)
-        if section is not None and section.home_room.strip():
-            if normalize_key(placement.room_code) != normalize_key(section.home_room):
+        if section is not None:
+            home_keys = {normalize_key(h) for h in section.effective_home_rooms}
+            if home_keys and normalize_key(placement.room_code) not in home_keys:
                 non_home += 1
         start_index = start_to_index.get(placement.start)
         if start_index is None:
@@ -402,8 +461,8 @@ def room_churn_metrics(data, placements) -> dict[str, int]:
 
 
 def is_lab_session(session: Session) -> bool:
-    """Stage 12: scheduled lab sessions (not lectures/tutorials/lec_tut)."""
-    return session.session_type.casefold() == "lab"
+    """Scheduled lab/practical sessions (not lectures/tutorials/lec_tut)."""
+    return session.session_type.casefold() in {"lab", "prac", "practical"}
 
 
 def paired_lab_keys(data) -> set[str]:
@@ -424,29 +483,45 @@ def lab_block_key(session: Session, paired_keys: set[str]) -> str:
     return f"session:{normalize_key(session.code)}"
 
 
-def section_lab_block_counts(data) -> dict[str, int]:
-    """Total lab blocks per section (pair=1; combined lab counts for each section)."""
+def group_lab_block_counts(data) -> dict[tuple[str, str], int]:
+    """Total lab blocks per (section_key, group_code) where group_code is 'G1' or 'G2'.
+
+    - A whole-section lab counts for both (sec, G1) and (sec, G2).
+    - A G1-only lab counts only for (sec, G1); a G2-only lab counts only for (sec, G2).
+    - A lab pair contributes 1 block to each member's group (deduplicated per group).
+    """
     paired = paired_lab_keys(data)
     section_keys = {normalize_key(code) for code in data.sections}
-    counts: dict[str, int] = defaultdict(int)
-    seen_pairs: set[str] = set()
+    counts: dict[tuple[str, str], int] = defaultdict(int)
+    seen_group_pairs: set[tuple[str, str, str]] = set()
     for session in data.sessions:
         if not is_lab_session(session):
             continue
         key = (getattr(session, "pair_key", "") or "").strip()
-        if key and normalize_key(key) in paired:
-            pair_id = normalize_key(key)
-            if pair_id in seen_pairs:
-                continue
-            seen_pairs.add(pair_id)
-            factor = 1
-        else:
-            factor = max(1, int(session.weekly_frequency))
+        pair_id = normalize_key(key) if (key and normalize_key(key) in paired) else ""
+        groups = ("G1", "G2") if session.scope == "whole_section" else ((session.group or "G1").upper(),)
+        factor = 1 if pair_id else max(1, int(session.weekly_frequency))
         for section_code in session.section_codes:
             section_key = normalize_key(section_code)
-            if section_key in section_keys:
-                counts[section_key] += factor
+            if section_key not in section_keys:
+                continue
+            for grp in groups:
+                if pair_id:
+                    seen_key = (section_key, grp, pair_id)
+                    if seen_key in seen_group_pairs:
+                        continue
+                    seen_group_pairs.add(seen_key)
+                counts[(section_key, grp)] += factor
     return dict(counts)
+
+
+def section_lab_block_counts(data) -> dict[str, int]:
+    """Peak lab block count across groups (G1 / G2) for each section."""
+    per_sec: dict[str, int] = {}
+    for (section_key, _grp), count in group_lab_block_counts(data).items():
+        if count > per_sec.get(section_key, 0):
+            per_sec[section_key] = count
+    return per_sec
 
 
 def total_half_days(data) -> int:
@@ -462,13 +537,17 @@ def _start_index_map(data) -> dict[int, int]:
     }
 
 
-def lab_half_day_blocks(data, placements) -> set[tuple[str, int, int, str]]:
-    """(section_key, day, half, block_key) for every scheduled lab block."""
+def group_lab_half_day_blocks(data, placements) -> set[tuple[str, str, int, int, str]]:
+    """(section_key, group_code, day, half, block_key) for every scheduled lab block.
+
+    Whole-section labs occupy both ``G1`` and ``G2``. Group-scoped labs occupy
+    only their own group (``G1`` or ``G2``).
+    """
     sessions = {normalize_key(session.code): session for session in data.sessions}
     start_to_index = _start_index_map(data)
     paired = paired_lab_keys(data)
     section_keys = {normalize_key(code) for code in data.sections}
-    result: set[tuple[str, int, int, str]] = set()
+    result: set[tuple[str, str, int, int, str]] = set()
     for placement in placements:
         session = sessions.get(normalize_key(placement.session_code))
         if session is None or not is_lab_session(session):
@@ -478,43 +557,68 @@ def lab_half_day_blocks(data, placements) -> set[tuple[str, int, int, str]]:
             continue
         half = half_of_block(data.time_blocks, start_index)
         block_key = lab_block_key(session, paired)
+        groups = ("G1", "G2") if session.scope == "whole_section" else ((session.group or "G1").upper(),)
         for section_code in session.section_codes:
             section_key = normalize_key(section_code)
             if section_key in section_keys:
-                result.add((section_key, placement.day, half, block_key))
+                for grp in groups:
+                    result.add((section_key, grp, placement.day, half, block_key))
     return result
 
 
-def lab_half_day_metrics(data, placements) -> dict[str, int]:
-    """Stage 12 metrics for section half-days containing lab blocks."""
-    grouped: dict[tuple[str, int, int], set[str]] = defaultdict(set)
-    for section_key, day, half, block_key in lab_half_day_blocks(data, placements):
-        grouped[(section_key, day, half)].add(block_key)
+def lab_half_day_blocks(data, placements) -> set[tuple[str, int, int, str]]:
+    """(section_key, day, half, block_key) for every scheduled lab block."""
     return {
-        "section_half_days_with_multiple_lab_blocks": sum(
-            1 for keys in grouped.values() if len(keys) > 1
-        ),
-        "section_half_days_with_lab_block": len(grouped),
+        (section_key, day, half, block_key)
+        for section_key, _grp, day, half, block_key in group_lab_half_day_blocks(data, placements)
+    }
+
+
+def lab_half_day_metrics(data, placements) -> dict[str, int]:
+    """Metrics for section half-days containing lab blocks (conflicts counted per student group)."""
+    per_group: dict[tuple[str, str, int, int], set[str]] = defaultdict(set)
+    sec_halfs: set[tuple[str, int, int]] = set()
+    for section_key, grp, day, half, block_key in group_lab_half_day_blocks(data, placements):
+        per_group[(section_key, grp, day, half)].add(block_key)
+        sec_halfs.add((section_key, day, half))
+    conflict_sec_halfs = {
+        (section_key, day, half)
+        for (section_key, _grp, day, half), keys in per_group.items()
+        if len(keys) > 1
+    }
+    return {
+        "section_half_days_with_multiple_lab_blocks": len(conflict_sec_halfs),
+        "section_half_days_with_lab_block": len(sec_halfs),
     }
 
 
 def lab_mix_details(data, placements) -> list[dict[str, object]]:
-    """Section half-days with more than one lab block."""
-    grouped: dict[tuple[str, int, int], set[str]] = defaultdict(set)
-    for section_key, day, half, block_key in lab_half_day_blocks(data, placements):
-        grouped[(section_key, day, half)].add(block_key)
-    details: list[dict[str, object]] = []
-    for (section_key, day, half), keys in sorted(grouped.items()):
+    """Section half-days where at least one student group (G1 or G2) has >1 lab block."""
+    per_group: dict[tuple[str, str, int, int], set[str]] = defaultdict(set)
+    for section_key, grp, day, half, block_key in group_lab_half_day_blocks(data, placements):
+        per_group[(section_key, grp, day, half)].add(block_key)
+    by_sec_half: dict[tuple[str, int, int], tuple[list[str], set[str], int]] = {}
+    for (section_key, grp, day, half), keys in sorted(per_group.items()):
         if len(keys) <= 1:
             continue
+        sh_key = (section_key, day, half)
+        if sh_key not in by_sec_half:
+            by_sec_half[sh_key] = ([], set(), 0)
+        grps, union_keys, max_count = by_sec_half[sh_key]
+        grps.append(grp)
+        union_keys.update(keys)
+        by_sec_half[sh_key] = (grps, union_keys, max(max_count, len(keys)))
+    details: list[dict[str, object]] = []
+    for (section_key, day, half), (grps, union_keys, max_count) in sorted(by_sec_half.items()):
         section = data.sections.get(section_key)
         details.append({
             "section": section.code if section else section_key,
+            "groups": sorted(grps),
             "day": day,
             "day_name": day_name(day),
             "half_day": "afternoon" if half >= 1 else "morning",
-            "lab_blocks": len(keys),
-            "block_keys": sorted(keys),
+            "lab_blocks": max_count,
+            "block_keys": sorted(union_keys),
         })
     return details
 

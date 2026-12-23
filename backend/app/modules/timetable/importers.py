@@ -44,6 +44,8 @@ WORKBOOK_SETTING_DEFAULTS: dict[str, Any] = {
     "solver_time_limit_seconds": 120,
     "ethiopian_time_labels": False,
     "band_mode": False,
+    "allow_single_period_in_band_mode": True,
+    "allow_cross_band_sessions": False,
     "w_gap": 10,
     "w_day_length": 1,
     "w_home_room": 120,
@@ -59,6 +61,8 @@ SETTING_PREVIEW_ORDER: tuple[str, ...] = (
     "working_days",
     "solver_time_limit_seconds",
     "band_mode",
+    "allow_single_period_in_band_mode",
+    "allow_cross_band_sessions",
     "one_lab_per_half_day",
     "ethiopian_time_labels",
     "w_home_room",
@@ -75,6 +79,8 @@ SETTING_PREVIEW_LABELS: dict[str, str] = {
     "working_days": "Working days",
     "solver_time_limit_seconds": "Solver time limit (seconds)",
     "band_mode": "BDU time-band alignment",
+    "allow_single_period_in_band_mode": "Allow 1-period sessions in band mode",
+    "allow_cross_band_sessions": "Allow sessions crossing band boundaries",
     "one_lab_per_half_day": "At most one lab block per half-day",
     "ethiopian_time_labels": "Ethiopian clock labels",
     "w_home_room": "Keep classes in home room",
@@ -178,6 +184,8 @@ def upsert_import_data_into_term(
         "solver_time_limit_seconds": data.settings.solver_time_limit_seconds,
         "ethiopian_time_labels": data.settings.ethiopian_time_labels,
         "band_mode": data.settings.band_mode,
+        "allow_single_period_in_band_mode": data.settings.allow_single_period_in_band_mode,
+        "allow_cross_band_sessions": data.settings.allow_cross_band_sessions,
         "w_gap": data.settings.w_gap,
         "w_day_length": data.settings.w_day_length,
         "w_home_room": data.settings.w_home_room,
@@ -254,7 +262,8 @@ def upsert_import_data_into_term(
         key = normalize_key(room.code)
         seen_room_keys.add(key)
         features = list(room.features)
-        is_lab = "lab" in room.room_type.casefold()
+        eff_room_types = list(room.effective_room_types)
+        is_lab = any("lab" in rt.casefold() for rt in eff_room_types)
         has_proj = any(f.casefold() == "projector" for f in features)
         campus_room = get_or_create_campus_room(
             db,
@@ -263,6 +272,7 @@ def upsert_import_data_into_term(
             building=room.building,
             capacity=room.capacity,
             room_type=room.room_type,
+            room_types=eff_room_types,
             features=features,
         )
         row = existing_rooms.get(key)
@@ -274,6 +284,7 @@ def upsert_import_data_into_term(
                 building=room.building,
                 capacity=room.capacity,
                 room_type=room.room_type,
+                room_types=eff_room_types,
                 is_lab=is_lab,
                 has_projector=has_proj,
                 features=features,
@@ -287,6 +298,7 @@ def upsert_import_data_into_term(
             row.building = room.building
             row.capacity = room.capacity
             row.room_type = room.room_type
+            row.room_types = eff_room_types
             row.is_lab = is_lab
             row.has_projector = has_proj
             row.features = features
@@ -306,10 +318,24 @@ def upsert_import_data_into_term(
         seen_section_keys.add(key)
         dept = get_or_create_department(
             db,
-            sec.department or sec.program or "Computing",
+            sec.department or sec.program or "General",
             faculty_id=term.faculty_id,
         )
         home_room = existing_rooms.get(normalize_key(sec.home_room)) if sec.home_room else None
+        eff_home_codes = list(sec.effective_home_rooms)
+        block_by_start = {tb.start: tb.code for tb in data.time_blocks if tb.kind == "teaching"}
+        block_by_end = {tb.end: tb.code for tb in data.time_blocks if tb.kind == "teaching"}
+        reserved_json = [
+            {
+                "day": int(rs.day),
+                "start_block": block_by_start.get(rs.start, ""),
+                "end_block": block_by_end.get(rs.end, ""),
+                "start_minute": int(rs.start),
+                "end_minute": int(rs.end),
+                "label": rs.label or "Reserved",
+            }
+            for rs in (sec.reserved_slots or ())
+        ]
         row = existing_sections.get(key)
         if row is None:
             row = TTSection(
@@ -324,6 +350,8 @@ def upsert_import_data_into_term(
                 group1_enrollment=sec.group1_enrollment,
                 group2_enrollment=sec.group2_enrollment,
                 home_room_id=home_room.id if home_room else None,
+                home_room_codes=eff_home_codes,
+                reserved_slots=reserved_json,
                 import_batch_id=import_batch_id,
             )
             db.add(row)
@@ -338,6 +366,8 @@ def upsert_import_data_into_term(
             row.group1_enrollment = sec.group1_enrollment
             row.group2_enrollment = sec.group2_enrollment
             row.home_room_id = home_room.id if home_room else None
+            row.home_room_codes = eff_home_codes
+            row.reserved_slots = reserved_json
             row.import_batch_id = import_batch_id
         counts["sections"] += 1
 
@@ -437,6 +467,10 @@ def upsert_import_data_into_term(
         course = existing_courses[normalize_key(sess.course_code)]
         sec_objs = [existing_sections[normalize_key(sc)] for sc in sess.section_codes]
         tch_objs = [existing_teachers[normalize_key(tn)] for tn in sess.teachers]
+        is_lab_val = sess.session_type.casefold() in {"lab", "prac", "practical"}
+        roles_dict = {name: role for name, role in (sess.teacher_roles or ())}
+        parallel_key_val = (sess.parallel_lab_key or "").strip() or None
+        attends_val = bool(sess.instructor_attends_lab)
         row = existing_offerings.get(key)
         if row is None:
             row = TTOffering(
@@ -445,7 +479,7 @@ def upsert_import_data_into_term(
                 code=sess.code,
                 name=sess.name,
                 session_type=sess.session_type,
-                is_lab=(sess.session_type.casefold() == "lab"),
+                is_lab=is_lab_val,
                 weekly_frequency=sess.weekly_frequency,
                 consecutive_periods=sess.consecutive_periods,
                 scope=sess.scope,
@@ -454,6 +488,9 @@ def upsert_import_data_into_term(
                 required_room_type=sess.required_room_type,
                 required_features=list(sess.required_features),
                 pair_key=sess.pair_key or "",
+                parallel_lab_key=parallel_key_val,
+                teacher_roles=roles_dict,
+                instructor_attends_lab=attends_val,
                 import_batch_id=import_batch_id,
             )
             row.sections = sec_objs
@@ -463,7 +500,7 @@ def upsert_import_data_into_term(
             row.course_id = course.id
             row.name = sess.name
             row.session_type = sess.session_type
-            row.is_lab = sess.session_type.casefold() == "lab"
+            row.is_lab = is_lab_val
             row.weekly_frequency = sess.weekly_frequency
             row.consecutive_periods = sess.consecutive_periods
             row.scope = sess.scope
@@ -472,6 +509,9 @@ def upsert_import_data_into_term(
             row.required_room_type = sess.required_room_type
             row.required_features = list(sess.required_features)
             row.pair_key = sess.pair_key or ""
+            row.parallel_lab_key = parallel_key_val
+            row.teacher_roles = roles_dict
+            row.instructor_attends_lab = attends_val
             row.sections = sec_objs
             row.teachers = tch_objs
             row.import_batch_id = import_batch_id
@@ -756,6 +796,14 @@ class TimetableRoomsImporter:
         row["building"] = str(row.get("building") or "").strip()
         feats = [p.strip() for p in str(row.get("features") or "").split(",") if p.strip()]
         row["features"] = feats
+        extra_types = [p.strip() for p in str(row.get("room_types") or "").split(",") if p.strip()]
+        merged_types: list[str] = []
+        seen_t: set[str] = set()
+        for rt in [room_type, *extra_types]:
+            if rt and rt.casefold() not in seen_t:
+                seen_t.add(rt.casefold())
+                merged_types.append(rt)
+        row["room_types"] = merged_types
         return issues
 
     def row_key(self, row: dict[str, Any]) -> str | None:
@@ -774,7 +822,7 @@ class TimetableRoomsImporter:
         for row in rows:
             k = normalize_key(row["code"])
             seen.add(k)
-            is_lab = "lab" in row["room_type"].casefold()
+            is_lab = any("lab" in rt.casefold() for rt in row["room_types"])
             has_proj = any(f.casefold() == "projector" for f in row["features"])
             obj = existing.get(k)
             campus_room = get_or_create_campus_room(
@@ -783,6 +831,7 @@ class TimetableRoomsImporter:
                 building=row["building"],
                 capacity=row["capacity"],
                 room_type=row["room_type"],
+                room_types=row["room_types"],
                 features=row["features"],
             )
             if obj is None:
@@ -793,6 +842,7 @@ class TimetableRoomsImporter:
                         building=row["building"],
                         capacity=row["capacity"],
                         room_type=row["room_type"],
+                        room_types=row["room_types"],
                         is_lab=is_lab,
                         has_projector=has_proj,
                         features=row["features"],

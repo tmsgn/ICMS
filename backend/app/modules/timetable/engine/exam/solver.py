@@ -1,4 +1,4 @@
-"""CP-SAT exam schedule solver for BDU Faculty of Computing.
+"""CP-SAT exam schedule solver for BDU faculties.
 
 Uses a two-stage Hall-certified CP-SAT decomposition with an automatic joint
 time+room CP-SAT fallback:
@@ -348,6 +348,115 @@ def _sort_placements(
     return tuple(placements)
 
 
+def _exam_external_blocker_diagnostics(data: ExamImportData) -> tuple[str, ...]:
+    """Summarize shared halls and invigilators blocked by other faculties on global INFEASIBLE."""
+    ext_bookings = getattr(data, "external_bookings", ())
+    if not ext_bookings:
+        return ()
+
+    default_dur = int(getattr(data.settings, "exam_duration_minutes", 90) or 90)
+    exam_days = tuple(data.settings.exam_days)
+    slots = tuple(data.slots)
+    if not exam_days or not slots:
+        return ()
+
+    room_ext, invig_ext = _index_exam_external_bookings(data)
+    notes: list[str] = []
+
+    # Externally contested halls
+    total_per_room = len(exam_days) * len(slots)
+    room_notes: list[tuple[int, str]] = []
+    for r_key, room in data.rooms.items():
+        blocked = 0
+        holders: dict[str, int] = defaultdict(int)
+        for d in exam_days:
+            dk = normalize_key(d)
+            bookings = room_ext.get((r_key, dk), ())
+            if not bookings:
+                continue
+            for sl in slots:
+                holders_here = {
+                    b.holder_faculty
+                    for b in bookings
+                    if _booking_overlaps_slot(b, sl, default_dur) and b.holder_faculty
+                }
+                if holders_here:
+                    blocked += 1
+                    for h in holders_here:
+                        holders[h] += 1
+        if blocked > 0:
+            free = max(0, total_per_room - blocked)
+            holder_txt = ", ".join(
+                f"{h} ({cnt} slots)"
+                for h, cnt in sorted(holders.items(), key=lambda kv: (-kv[1], kv[0]))
+            )
+            room_notes.append(
+                (
+                    blocked,
+                    f"Hall '{room.code}' has {free} of {total_per_room} exam slot(s) free "
+                    f"({blocked} booked externally). Blocked by: {holder_txt}.",
+                )
+            )
+    for _cnt, line in sorted(room_notes, key=lambda kv: (-kv[0], kv[1]))[:5]:
+        notes.append(line)
+
+    # Externally contested invigilators referenced by exams
+    needed_invigs: dict[str, int] = defaultdict(int)
+    for exam in data.exams:
+        for inv_name in exam.invigilators:
+            needed_invigs[normalize_key(inv_name)] += 1
+
+    invig_notes: list[tuple[int, str]] = []
+    for i_key, req_cnt in needed_invigs.items():
+        inv = data.invigilators.get(i_key)
+        if inv is None:
+            continue
+        allowed_day_keys = (
+            {normalize_key(d) for d in inv.available_days}
+            if inv.available_days
+            else {normalize_key(d) for d in exam_days}
+        )
+        avail = 0
+        blocked = 0
+        holders: dict[str, int] = defaultdict(int)
+        for d in exam_days:
+            dk = normalize_key(d)
+            if dk not in allowed_day_keys:
+                continue
+            bookings = invig_ext.get((i_key, dk), ())
+            for sl in slots:
+                avail += 1
+                if not bookings:
+                    continue
+                holders_here = {
+                    b.holder_faculty
+                    for b in bookings
+                    if _booking_overlaps_slot(b, sl, default_dur) and b.holder_faculty
+                }
+                if holders_here:
+                    blocked += 1
+                    for h in holders_here:
+                        holders[h] += 1
+        if blocked > 0:
+            free = max(0, avail - blocked)
+            holder_txt = ", ".join(
+                f"{h} ({cnt} slots)"
+                for h, cnt in sorted(holders.items(), key=lambda kv: (-kv[1], kv[0]))
+            )
+            invig_notes.append(
+                (
+                    blocked,
+                    f"Invigilator '{inv.name}' needs {req_cnt} exam slot(s); "
+                    f"{free} of {avail} available slot(s) remain free "
+                    f"({blocked} booked externally). Blocked by: {holder_txt}.",
+                )
+            )
+    for _cnt, line in sorted(invig_notes, key=lambda kv: (-kv[0], kv[1]))[:5]:
+        notes.append(line)
+
+    return tuple(notes)
+
+
 def _solve_rooms_for_schedule(
     data: ExamImportData,
     chosen_time: list[tuple[int, int]],
@@ -682,7 +791,14 @@ def solve_exams_joint(
 
     status = solver.StatusName(code)
     if status == "INFEASIBLE":
-        return ExamSolveResult("INFEASIBLE", (), runtime_ms, None, (_INFEASIBLE_MSG,), seed)
+        return ExamSolveResult(
+            "INFEASIBLE",
+            (),
+            runtime_ms,
+            None,
+            (_INFEASIBLE_MSG, *_exam_external_blocker_diagnostics(data)),
+            seed,
+        )
     if status not in {"OPTIMAL", "FEASIBLE"}:
         return ExamSolveResult("UNKNOWN", (), runtime_ms, None, (_TIMEOUT_MSG,), seed)
 
@@ -925,7 +1041,7 @@ def solve_exams(
             (),
             int((monotonic() - started) * 1000),
             None,
-            (_INFEASIBLE_MSG,),
+            (_INFEASIBLE_MSG, *_exam_external_blocker_diagnostics(data)),
             seed,
         )
     if status_a not in {"OPTIMAL", "FEASIBLE"}:

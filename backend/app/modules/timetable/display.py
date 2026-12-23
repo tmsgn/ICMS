@@ -37,6 +37,8 @@ RULE_LABELS: dict[str, str] = {
     "band": "Outside allowed teaching band",
     "pair": "Lab pair must stay together",
     "lab_mix": "Only one lab allowed per half-day",
+    "parallel_lab": "Parallel labs must run at the same time",
+    "section_reserved": "Overlaps section reserved slot",
     "external_room_clash": "Room booked by another faculty",
     "external_teacher_clash": "Instructor booked by another faculty",
     "external_invigilator_clash": "Invigilator booked by another faculty",
@@ -110,8 +112,8 @@ def format_time_range(data: ImportData | None, start_min: int, end_min: int) -> 
             e_lbl = block_label(data, end_blk)
             if start_blk == end_blk:
                 return f"{s_lbl} EC"
-            s_part = s_lbl.split("-")[0]
-            e_part = e_lbl.split("-")[-1]
+            s_part = re.split(r"[-–]", s_lbl)[0].strip()
+            e_part = re.split(r"[-–]", e_lbl)[-1].strip()
             return f"{s_part}-{e_part} EC"
     start_pair = DEFAULT_ETHIOPIAN_BY_START.get(start_min)
     end_pair = DEFAULT_ETHIOPIAN_BY_START.get(end_min - 60)
@@ -474,6 +476,13 @@ def enrich_class_placement(placement: Placement, data: ImportData | None) -> dic
         "session_type": session_type,
         "group": group,
         "pair_key": (session.pair_key or None) if session else None,
+        "parallel_lab_key": (session.parallel_lab_key or None) if session else None,
+        "teacher_roles": (
+            {name: role for name, role in session.teacher_roles}
+            if (session and session.teacher_roles)
+            else {}
+        ),
+        "instructor_attends_lab": bool(session.instructor_attends_lab) if session else True,
         "is_combined": bool(session and len(session.section_codes) > 1),
         "sections": sections,
         "teachers": teachers,
