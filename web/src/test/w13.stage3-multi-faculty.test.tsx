@@ -2,7 +2,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   OfficerGridResponse,
@@ -16,6 +16,7 @@ import { ExamHallsPanel, formatRoomTypeLabel } from "../components/exam/ExamHall
 import { GenerateVersionsPage } from "../pages/GenerateVersionsPage";
 import { TermsImportsPage } from "../pages/TermsImportsPage";
 import { TimetableSettingsPage } from "../pages/TimetableSettingsPage";
+import { VersionViewerPage } from "../pages/VersionViewerPage";
 
 function wrap(ui: React.ReactElement, initialEntries: string[] = ["/"]) {
   const qc = new QueryClient({
@@ -483,5 +484,169 @@ describe("W13: Stage 3 multi-faculty, custom rooms, Saturday/band settings, rese
     expect(within(diagBox).getByText(/Faculty of Electrical Engineering/)).toBeInTheDocument();
     expect(within(diagBox).getByText(/Dr\. Sample Gamma/)).toBeInTheDocument();
     expect(within(diagBox).getByText(/Faculty of Chemical Engineering/)).toBeInTheDocument();
+  });
+
+  it("VersionViewerPage Move period dropdown strictly uses API grid blocks without leaking Computing P1..P10 or 3:50-4:30", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/timetable/versions/77/resources")) {
+        return new Response(
+          JSON.stringify({
+            version_id: 77,
+            term_id: 12,
+            sections: [
+              {
+                key: "EE-Y1-S1",
+                code: "EE-Y1-S1",
+                display_name: "EE Y1 S1",
+                department: "EE",
+                program: "BSc EE",
+                year: 1,
+                home_rooms: ["EE-101"],
+                reserved_slots: [],
+              },
+            ],
+            teachers: [],
+            rooms: [
+              {
+                key: "EE-101",
+                code: "EE-101",
+                display_name: "Power Lab",
+                building: "Block E",
+                room_type: "high_voltage_lab",
+                room_types: ["high_voltage_lab"],
+                capacity: 40,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/versions/77/grid")) {
+        return new Response(
+          JSON.stringify({
+            version_id: 77,
+            term_id: 12,
+            term_name: "EE Term",
+            version_number: 1,
+            status: "draft",
+            manually_edited: false,
+            kind: "section",
+            key: "EE-Y1-S1",
+            label: "EE Y1 S1",
+            days: ["Monday", "Tuesday", "Wednesday", "Thursday"],
+            day_numbers: [1, 2, 3, 4],
+            rows: [
+              [
+                { type: "time", code: "M1", label: "2:00-2:55" },
+                {
+                  type: "session",
+                  day: 1,
+                  start_block: "M1",
+                  rowspan: 1,
+                  colspan: 1,
+                  entries: [
+                    {
+                      session_code: "EE101-LEC",
+                      occurrence: 0,
+                      day: 1,
+                      day_name: "Monday",
+                      start: 480,
+                      end: 535,
+                      start_block: "M1",
+                      end_block: "M1",
+                      start_label: "2:00-2:55",
+                      end_label: "2:00-2:55",
+                      rowspan: 1,
+                      course_code: "EE101",
+                      course_name: "Circuit Analysis",
+                      session_type: "Lec",
+                      group: null,
+                      teachers: [],
+                      sections: ["EE Y1 S1"],
+                      section_codes: ["EE-Y1-S1"],
+                      room: "EE-101",
+                      room_display: "Power Lab",
+                      lines: ["Circuit Analysis", "Lec"],
+                      manually_edited: false,
+                    },
+                  ],
+                },
+                { type: "empty", day: 2, start_block: "M1" },
+                { type: "empty", day: 3, start_block: "M1" },
+                { type: "empty", day: 4, start_block: "M1" },
+              ],
+              [
+                { type: "time", code: "M2", label: "3:00-3:55" },
+                { type: "empty", day: 1, start_block: "M2" },
+                { type: "empty", day: 2, start_block: "M2" },
+                { type: "empty", day: 3, start_block: "M2" },
+                { type: "empty", day: 4, start_block: "M2" },
+              ],
+              [
+                { type: "time", code: "M3", label: "4:00-4:55" },
+                { type: "empty", day: 1, start_block: "M3" },
+                { type: "empty", day: 2, start_block: "M3" },
+                { type: "empty", day: 3, start_block: "M3" },
+                { type: "empty", day: 4, start_block: "M3" },
+              ],
+            ],
+            cells: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/versions/77")) {
+        return new Response(
+          JSON.stringify({
+            id: 77,
+            term_id: 12,
+            schedule_type: "class",
+            version_number: 1,
+            status: "draft",
+            seed: 1,
+            solver_status: "OPTIMAL",
+            objective_value: 0,
+            manually_edited: false,
+            published_at: null,
+            metrics: {},
+            placements: [
+              {
+                session_code: "EE101-LEC",
+                occurrence: 0,
+                day: 1,
+                start: 480,
+                end: 535,
+                room_code: "EE-101",
+                course_name: "Circuit Analysis",
+                session_type: "Lec",
+              },
+            ],
+            violations: [],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    wrap(
+      <Routes>
+        <Route path="/staff/timetable/versions/:versionId" element={<VersionViewerPage />} />
+      </Routes>,
+      ["/staff/timetable/versions/77"]
+    );
+
+    await screen.findByText("Circuit Analysis");
+    const periodSelect = screen.getByLabelText(/target start period/i) as HTMLSelectElement;
+    const optionTexts = Array.from(periodSelect.options).map((o) => o.textContent);
+    expect(optionTexts).toEqual([
+      "M1 (2:00-2:55)",
+      "M2 (3:00-3:55)",
+      "M3 (4:00-4:55)",
+    ]);
+    expect(periodSelect.innerHTML).not.toContain("3:50-4:30");
+    expect(periodSelect.innerHTML).not.toContain("P1");
+    expect(periodSelect.innerHTML).not.toContain("P10");
   });
 });

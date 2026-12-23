@@ -145,6 +145,14 @@ const SAMPLE_GRID = {
       { type: "empty" },
     ],
     [{ type: "lunch", colspan: 6, label: "Lunch break", time: "6:30-7:30" }],
+    [
+      { type: "time", code: "P6", label: "7:35-8:25" },
+      { type: "empty" },
+      { type: "empty" },
+      { type: "empty" },
+      { type: "empty" },
+      { type: "empty" },
+    ],
   ],
   cells: [],
 };

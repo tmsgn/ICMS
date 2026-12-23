@@ -491,19 +491,8 @@ export function VersionViewerPage() {
 
   const movePeriodOptions = useMemo(() => {
     const fromGrid = extractGridTimeLabels(gridQuery.data);
-    if (fromGrid.length === 0) {
-      return BDU_TEACHING_BLOCKS.map((b) => ({ code: b.code, label: b.ethiopianLabel }));
-    }
-    const apiByCode = new Map(fromGrid.map((t) => [t.code, t.label]));
-    const merged = BDU_TEACHING_BLOCKS.map((b) => ({
-      code: b.code,
-      label: apiByCode.get(b.code) ?? b.ethiopianLabel,
-    }));
-    const known = new Set(merged.map((m) => m.code));
-    for (const t of fromGrid) {
-      if (!known.has(t.code)) merged.push(t);
-    }
-    return merged;
+    if (fromGrid.length > 0) return fromGrid;
+    return BDU_TEACHING_BLOCKS.map((b) => ({ code: b.code, label: b.ethiopianLabel }));
   }, [gridQuery.data]);
 
   const applyMoveMutation = useMutation({
