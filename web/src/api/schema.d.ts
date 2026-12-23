@@ -1285,7 +1285,7 @@ export interface components {
             random_seed?: number | null;
             /**
              * Exam Duration Minutes
-             * @default 180
+             * @default 90
              */
             exam_duration_minutes: number;
             /**

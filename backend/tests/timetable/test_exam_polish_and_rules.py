@@ -1042,19 +1042,23 @@ def test_stage0_mid_exam_90m_default_and_saturday_allowed_sunday_blocked(env) ->
     assert not parsed_sun.ok
     assert any("sunday" in e.message.lower() for e in parsed_sun.errors)
 
-    # 5. BDU flat-sheet validator defaults to 90 min, allows Saturday, flags Sunday
+    # 5. BDU flat-sheet validator defaults to 90 min, allows Saturday, flags Sunday once (no duplicate)
     flat_blob = _bdu_flat_sheet_bytes(
         [
             ["CS", 2, "I", "A", "CS201", "Databases", "12/3/2019", "2:30", "LH-1"],
             ["CS", 3, "I", "A", "CS301", "Algorithms", "12/3/2019", "4:00", "LH-1"],
             ["CS", 2, "I", "A", "CS202", "Networks", "13/3/2019", "2:30", "LH-1"],
+            ["CS", 2, "I", "A", "CS203", "OS", "13/3/2019", "2:30", ""],
         ]
     )
     res_flat = analyze_bdu_flat_exam_sheet(flat_blob, term_sections=[sec, sec2], term_rooms=[room])
     assert res_flat["exam_duration_minutes"] == 90
     assert not any(v["kind"] == "room_time_overlap" for v in res_flat["violations"])
+    sun_viols = [v for v in res_flat["violations"] if v["kind"] == "sunday_exam"]
     sun_issues = [i for i in res_flat["issues"] if i["kind"] == "sunday_exam"]
-    assert len(sun_issues) == 1 and sun_issues[0]["severity"] == "error"
+    # Checked Sunday row (row 4) appears ONLY in violations; unchecked Sunday row (row 5, blank room) ONLY in issues
+    assert len(sun_viols) == 1 and sun_viols[0]["rows"] == [4]
+    assert len(sun_issues) == 1 and sun_issues[0]["row"] == 5 and sun_issues[0]["severity"] == "error"
     assert res_flat["ok"] is False
 
     # 6. from-offerings/confirm default exam days contain no Sunday

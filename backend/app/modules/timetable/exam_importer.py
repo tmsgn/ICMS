@@ -1601,7 +1601,9 @@ def analyze_bdu_flat_exam_sheet(
                 )
             else:
                 valid_months[ed.month] += 1
-                if ethiopian_weekday(ed) == "Sunday":
+                if ethiopian_weekday(ed) == "Sunday" and not (
+                    item["slot_code"] and item["room_code"] != "UNKNOWN"
+                ):
                     add_issue(
                         "error",
                         item["row"],
@@ -1789,6 +1791,12 @@ def analyze_bdu_flat_exam_sheet(
                 return (
                     f"{r0['sec_display']} has {len(refs)} exams on {r0['day_label']} "
                     f"({names}); at most one exam per section per day is allowed."
+                )
+            if v_kind == "sunday_exam" and refs:
+                r0 = refs[0]
+                return (
+                    f"Date '{r0['day_label']}' falls on a Sunday ({_human_exam_ref(r0)}); "
+                    "Sunday exams are not allowed (Saturday is allowed)."
                 )
             # Fallback sanitizer: strip internal exam/slot/room/section codes
             msg = raw_msg

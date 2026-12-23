@@ -3904,7 +3904,7 @@
             "maximum": 360.0,
             "minimum": 30.0,
             "title": "Exam Duration Minutes",
-            "default": 180
+            "default": 90
           },
           "w_exam_room_stability": {
             "type": "integer",

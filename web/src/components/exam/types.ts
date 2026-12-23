@@ -46,7 +46,7 @@ export const FINAL_EXAM_PRESET_SLOTS: ExamSlotDraft[] = [
 
 export const EMPTY_DRAFT: ExamSetupDraft = {
   exam_days: [],
-  slots: FINAL_EXAM_PRESET_SLOTS.map((s) => ({ ...s })),
+  slots: MID_EXAM_PRESET_SLOTS.map((s) => ({ ...s })),
   invigilators: [],
   exams: [],
 };
@@ -63,7 +63,7 @@ export function setupResponseToDraft(res: ExamSetupResponse): ExamSetupDraft {
             start_time: s.start_time ?? "",
             duration_minutes: s.duration_minutes != null ? String(s.duration_minutes) : "",
           }))
-        : FINAL_EXAM_PRESET_SLOTS.map((s) => ({ ...s })),
+        : MID_EXAM_PRESET_SLOTS.map((s) => ({ ...s })),
     invigilators: res.invigilators.map((i) => ({
       name: i.name,
       available_days: [...i.available_days],

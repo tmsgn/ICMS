@@ -1,4 +1,4 @@
-"""Independent exam placement validator (18 rule kinds). Never reads solver variables."""
+"""Independent exam placement validator (19 rule kinds). Never reads solver variables."""
 
 from __future__ import annotations
 

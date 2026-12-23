@@ -1491,7 +1491,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                 min={15}
                                 max={480}
                                 className="input mono"
-                                placeholder="180"
+                                placeholder="90"
                                 value={slot.duration_minutes}
                                 onChange={(e) => {
                                   const val = e.target.value;
