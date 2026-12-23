@@ -531,6 +531,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
               {terms.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
+                  {t.faculty_name || t.faculty_code ? ` — ${t.faculty_name || t.faculty_code}` : ""}
                 </option>
               ))}
             </select>

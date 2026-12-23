@@ -58,6 +58,7 @@ def _seed_published_template(db_url: str) -> None:
     os.environ["DATABASE_URL"] = db_url
     from io import BytesIO
     from app.core.db import SessionLocal
+    from app.core.faculties import get_or_create_default_faculty
     from app.modules.timetable.importer import read_workbook
     from app.modules.timetable.importers import upsert_import_data_into_term
     from app.modules.timetable.models import (
@@ -83,7 +84,13 @@ def _seed_published_template(db_url: str) -> None:
 
     db = SessionLocal()
     try:
-        term = TTTerm(name="BDU A11y Term", academic_year="2019 EC", semester="Semester I")
+        faculty = get_or_create_default_faculty(db)
+        term = TTTerm(
+            name="BDU A11y Term",
+            academic_year="2019 EC",
+            semester="Semester I",
+            faculty_id=faculty.id,
+        )
         db.add(term)
         db.commit()
         db.refresh(term)

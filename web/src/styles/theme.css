@@ -932,6 +932,15 @@ a:hover {
   color: var(--text-muted);
 }
 
+.topbar-faculty-badge {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: middle;
+}
+
 .content {
   padding: 28px 32px 48px;
   max-width: 1440px;
@@ -1891,9 +1900,10 @@ a:hover {
 
 .public-picker-fields {
   display: grid;
-  grid-template-columns: minmax(180px, 240px) minmax(200px, 280px);
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 12px;
   flex: 1;
+  min-width: 0;
 }
 
 .section-chips {
@@ -3034,6 +3044,10 @@ a:hover {
   }
 
   .topbar-role {
+    display: none;
+  }
+
+  .topbar-faculty-badge {
     display: none;
   }
 }

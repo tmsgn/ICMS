@@ -312,7 +312,9 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
               >
                 {terms.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.name} ({t.academic_year || t.semester || "Term"})
+                    {t.name}
+                    {t.faculty_name || t.faculty_code ? ` — ${t.faculty_name || t.faculty_code}` : ""} (
+                    {t.academic_year || t.semester || "Term"})
                   </option>
                 ))}
               </select>

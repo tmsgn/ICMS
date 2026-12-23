@@ -3,19 +3,24 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
+  Building2,
   CalendarPlus,
   CheckCircle2,
   Download,
   FileSpreadsheet,
   History,
+  Plus,
   Upload,
+  X,
 } from "lucide-react";
 import {
   api,
   ApiError,
+  FacultySummary,
   TermImportPreviewResponse,
   TermSummary,
 } from "../api/client";
+import { useOptionalAuth } from "../auth/AuthContext";
 import { EmptyState, FileDropzone, useDocumentTitle } from "../components/ui";
 import { formatLocalDateTime } from "../utils/datetime";
 import { triggerBlobDownload } from "../utils/download";
@@ -50,7 +55,22 @@ export function TermsImportsPage() {
   useDocumentTitle("Terms & Imports");
 
   const queryClient = useQueryClient();
+  const auth = useOptionalAuth();
+  const user = auth?.user ?? null;
+  const isAdmin = user?.role === "admin";
+  const isOfficer = user?.role === "timetable_officer";
+
   const [selectedTermId, setSelectedTermId] = useState<number | null>(() => getSavedTermId());
+  const [filterFacultyId, setFilterFacultyId] = useState<number | null>(null);
+  const [createFacultyId, setCreateFacultyId] = useState<number | null>(null);
+
+  // Add Faculty modal state (admin only)
+  const [showAddFaculty, setShowAddFaculty] = useState(false);
+  const [newFacultyCode, setNewFacultyCode] = useState("");
+  const [newFacultyName, setNewFacultyName] = useState("");
+  const [newFacultyShortName, setNewFacultyShortName] = useState("");
+  const [facultyModalError, setFacultyModalError] = useState<string | null>(null);
+  const [facultySuccess, setFacultySuccess] = useState<string | null>(null);
 
   // Create term form state
   const [name, setName] = useState("");
@@ -67,9 +87,38 @@ export function TermsImportsPage() {
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [templateError, setTemplateError] = useState<string | null>(null);
 
+  const facultiesQuery = useQuery({
+    queryKey: ["timetable", "faculties"],
+    queryFn: () => api.listFaculties(),
+    enabled: Boolean(isAdmin || isOfficer),
+    retry: false,
+  });
+
+  const faculties = facultiesQuery.data ?? [];
+
+  useEffect(() => {
+    if (!isAdmin || faculties.length === 0) return;
+    if (!createFacultyId || !faculties.some((f) => f.id === createFacultyId)) {
+      setCreateFacultyId(faculties[0].id);
+    }
+  }, [isAdmin, faculties, createFacultyId]);
+
+  useEffect(() => {
+    if (!showAddFaculty) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowAddFaculty(false);
+        setFacultyModalError(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showAddFaculty]);
+
   const termsQuery = useQuery({
-    queryKey: ["timetable", "terms"],
-    queryFn: () => api.listTerms(),
+    queryKey: ["timetable", "terms", isAdmin ? filterFacultyId : null],
+    queryFn: () => api.listTerms(isAdmin && filterFacultyId ? filterFacultyId : undefined),
+    retry: false,
   });
 
   useEffect(() => {
@@ -96,6 +145,32 @@ export function TermsImportsPage() {
     setImportSuccess(null);
   };
 
+  const createFacultyMutation = useMutation({
+    mutationFn: () =>
+      api.createFaculty({
+        code: newFacultyCode.trim().toUpperCase(),
+        name: newFacultyName.trim(),
+        short_name: newFacultyShortName.trim() || null,
+      }),
+    onSuccess: (created: FacultySummary) => {
+      setFacultyModalError(null);
+      setNewFacultyCode("");
+      setNewFacultyName("");
+      setNewFacultyShortName("");
+      setShowAddFaculty(false);
+      queryClient.setQueryData<FacultySummary[]>(["timetable", "faculties"], (prev) => {
+        const list = prev ?? [];
+        return list.some((f) => f.id === created.id) ? list : [...list, created];
+      });
+      setCreateFacultyId(created.id);
+      setFacultySuccess(`Added faculty ${created.name} (${created.code}).`);
+      queryClient.invalidateQueries({ queryKey: ["timetable", "faculties"] });
+    },
+    onError: (err: unknown) => {
+      setFacultyModalError(err instanceof ApiError ? err.message : "Could not create faculty.");
+    },
+  });
+
   const createTermMutation = useMutation({
     mutationFn: () =>
       api.createTerm({
@@ -103,6 +178,7 @@ export function TermsImportsPage() {
         academic_year: academicYear.trim(),
         semester: semester.trim(),
         working_days: workingDays,
+        ...(isAdmin && createFacultyId ? { faculty_id: createFacultyId } : {}),
       }),
     onSuccess: (created: TermSummary) => {
       setCreateError(null);
@@ -233,8 +309,26 @@ export function TermsImportsPage() {
     cancelMutation.mutate({ termId: preview.term_id, batchId: preview.batch_id });
   };
 
+  const handleAddFacultySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFacultyCode.trim() || !newFacultyName.trim()) {
+      setFacultyModalError("Faculty code and name are required.");
+      return;
+    }
+    createFacultyMutation.mutate();
+  };
+
   const terms = termsQuery.data ?? [];
   const activeTerm = terms.find((t) => t.id === selectedTermId) ?? null;
+  const officerFacultyLabel =
+    user?.faculty_name || user?.faculty_code || faculties[0]?.name || faculties[0]?.code || "";
+  const isUnscoped403 =
+    (termsQuery.isError &&
+      termsQuery.error instanceof ApiError &&
+      termsQuery.error.status === 403) ||
+    (facultiesQuery.isError &&
+      facultiesQuery.error instanceof ApiError &&
+      facultiesQuery.error.status === 403);
 
   return (
     <div>
@@ -246,6 +340,19 @@ export function TermsImportsPage() {
           </p>
         </div>
         <div className="row">
+          {isAdmin && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setFacultyModalError(null);
+                setShowAddFaculty(true);
+              }}
+            >
+              <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
+              <span>Add Faculty</span>
+            </button>
+          )}
           <button type="button" className="btn btn-sm" onClick={handleDownloadTemplate}>
             <Download size={15} strokeWidth={1.5} aria-hidden="true" />
             <span>Download Blank Excel Template (.xlsx)</span>
@@ -257,6 +364,23 @@ export function TermsImportsPage() {
           )}
         </div>
       </div>
+
+      {isUnscoped403 && (
+        <div className="alert alert-error" role="alert" data-testid="faculty-access-error">
+          <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+          <div className="alert-body">
+            No faculty is assigned to your account. Ask an administrator to assign your faculty
+            before managing academic terms.
+          </div>
+        </div>
+      )}
+
+      {facultySuccess && (
+        <div className="alert alert-success" role="status">
+          <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
+          <div className="alert-body">{facultySuccess}</div>
+        </div>
+      )}
 
       {templateError && (
         <div className="alert alert-error" role="alert">
@@ -744,16 +868,39 @@ export function TermsImportsPage() {
               </h2>
             </div>
 
+            {isAdmin && faculties.length > 0 && (
+              <div className="field" style={{ marginBottom: 14 }}>
+                <label htmlFor="terms-faculty-filter">Filter by Faculty</label>
+                <select
+                  id="terms-faculty-filter"
+                  className="select"
+                  value={filterFacultyId ?? ""}
+                  onChange={(e) => {
+                    const val = e.target.value ? Number(e.target.value) : null;
+                    setFilterFacultyId(val);
+                    setPreview(null);
+                  }}
+                >
+                  <option value="">All faculties</option>
+                  {faculties.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {termsQuery.isLoading && (
               <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading terms…</p>
             )}
-            {termsQuery.isError && (
+            {termsQuery.isError && !isUnscoped403 && (
               <div className="alert alert-error" role="alert">
                 <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
                 <div className="alert-body">Failed to load terms.</div>
               </div>
             )}
-            {!termsQuery.isLoading && terms.length === 0 && (
+            {!termsQuery.isLoading && !termsQuery.isError && terms.length === 0 && (
               <EmptyState
                 icon={<CalendarPlus size={18} strokeWidth={1.5} />}
                 title="No academic terms yet"
@@ -766,13 +913,21 @@ export function TermsImportsPage() {
                 {terms.map((t) => {
                   const isActive = t.id === selectedTermId;
                   const daysStr = formatWorkingDays(t.working_days);
+                  const facultyLabel = t.faculty_name || t.faculty_code;
                   return (
                     <div
                       key={t.id}
                       className={`term-row${isActive ? " term-row-active" : ""}`}
                     >
                       <div className="term-row-info">
-                        <div className="term-row-name">{t.name}</div>
+                        <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                          <div className="term-row-name">{t.name}</div>
+                          {facultyLabel && (
+                            <span className="badge badge-neutral" title={t.faculty_code}>
+                              {facultyLabel}
+                            </span>
+                          )}
+                        </div>
                         <div className="term-row-meta">
                           {[t.academic_year, t.semester, daysStr].filter(Boolean).join(" · ")}
                         </div>
@@ -822,6 +977,47 @@ export function TermsImportsPage() {
             )}
 
             <form onSubmit={handleCreateSubmit} className="stack" style={{ gap: 14 }}>
+              {isAdmin && (
+                <div className="field">
+                  <label htmlFor="term-faculty">Faculty</label>
+                  <select
+                    id="term-faculty"
+                    className="select"
+                    value={createFacultyId ?? ""}
+                    onChange={(e) =>
+                      setCreateFacultyId(e.target.value ? Number(e.target.value) : null)
+                    }
+                    disabled={faculties.length === 0}
+                  >
+                    {faculties.length === 0 ? (
+                      <option value="">No faculties available</option>
+                    ) : (
+                      faculties.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name} ({f.code})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              )}
+
+              {isOfficer && officerFacultyLabel && (
+                <div className="field">
+                  <span
+                    style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", fontWeight: 500 }}
+                  >
+                    Faculty
+                  </span>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className="badge badge-neutral" data-testid="officer-term-faculty-badge">
+                      <Building2 size={13} strokeWidth={1.5} aria-hidden="true" />
+                      <span>{officerFacultyLabel}</span>
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div className="field">
                 <label htmlFor="term-name">Term Name</label>
                 <input
@@ -881,7 +1077,7 @@ export function TermsImportsPage() {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={createTermMutation.isPending}
+                disabled={createTermMutation.isPending || isUnscoped403}
                 style={{ width: "100%" }}
               >
                 <CalendarPlus size={15} strokeWidth={1.5} aria-hidden="true" />
@@ -891,6 +1087,116 @@ export function TermsImportsPage() {
           </section>
         </div>
       </div>
+
+      {isAdmin && showAddFaculty && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-faculty-modal-title"
+          data-testid="add-faculty-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowAddFaculty(false);
+              setFacultyModalError(null);
+            }
+          }}
+        >
+          <div className="modal-panel" style={{ maxWidth: 480 }}>
+            <div className="modal-header">
+              <div>
+                <h2 id="add-faculty-modal-title" className="card-title">
+                  Add Faculty
+                </h2>
+                <p className="card-desc">
+                  Create a new faculty to isolate its terms, departments, and published schedules
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                aria-label="Close Add Faculty modal"
+                onClick={() => {
+                  setShowAddFaculty(false);
+                  setFacultyModalError(null);
+                }}
+              >
+                <X size={16} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddFacultySubmit}>
+              <div className="modal-body">
+                {facultyModalError && (
+                  <div className="alert alert-error" role="alert">
+                    <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <div className="alert-body">{facultyModalError}</div>
+                  </div>
+                )}
+
+                <div className="field">
+                  <label htmlFor="faculty-code">Faculty Code</label>
+                  <input
+                    id="faculty-code"
+                    className="input mono"
+                    autoComplete="off"
+                    placeholder="e.g. ENGINEERING"
+                    value={newFacultyCode}
+                    onChange={(e) => setNewFacultyCode(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="faculty-name">Faculty Name</label>
+                  <input
+                    id="faculty-name"
+                    className="input"
+                    autoComplete="off"
+                    placeholder="e.g. Faculty of Engineering"
+                    value={newFacultyName}
+                    onChange={(e) => setNewFacultyName(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="faculty-short-name">Short Name (optional)</label>
+                  <input
+                    id="faculty-short-name"
+                    className="input"
+                    autoComplete="off"
+                    placeholder="e.g. Engineering"
+                    value={newFacultyShortName}
+                    onChange={(e) => setNewFacultyShortName(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setShowAddFaculty(false);
+                    setFacultyModalError(null);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={createFacultyMutation.isPending}
+                >
+                  <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{createFacultyMutation.isPending ? "Creating…" : "Create Faculty"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

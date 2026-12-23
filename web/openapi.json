@@ -333,13 +333,14 @@
         ]
       }
     },
-    "/timetable/terms": {
+    "/timetable/faculties": {
       "get": {
         "tags": [
           "timetable"
         ],
-        "summary": "List Terms",
-        "operationId": "list_terms_timetable_terms_get",
+        "summary": "List Faculties",
+        "description": "List active faculties (all for admin; own faculty only for timetable_officer).",
+        "operationId": "list_faculties_timetable_faculties_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -351,7 +352,7 @@
                     "type": "object"
                   },
                   "type": "array",
-                  "title": "Response List Terms Timetable Terms Get"
+                  "title": "Response List Faculties Timetable Faculties Get"
                 }
               }
             }
@@ -367,13 +368,14 @@
         "tags": [
           "timetable"
         ],
-        "summary": "Create Term",
-        "operationId": "create_term_timetable_terms_post",
+        "summary": "Create Faculty",
+        "description": "Create a new faculty (admin only).",
+        "operationId": "create_faculty_timetable_faculties_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateTermRequest"
+                "$ref": "#/components/schemas/CreateFacultyRequest"
               }
             }
           },
@@ -387,7 +389,7 @@
                 "schema": {
                   "additionalProperties": true,
                   "type": "object",
-                  "title": "Response Create Term Timetable Terms Post"
+                  "title": "Response Create Faculty Timetable Faculties Post"
                 }
               }
             }
@@ -408,6 +410,111 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/timetable/terms": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Create Term",
+        "operationId": "create_term_timetable_terms_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTermRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Create Term Timetable Terms Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "List Terms",
+        "operationId": "list_terms_timetable_terms_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "faculty_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Faculty Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Terms Timetable Terms Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/timetable/terms/{term_id}/settings": {
@@ -2895,6 +3002,60 @@
         }
       }
     },
+    "/public/timetable/faculties": {
+      "get": {
+        "tags": [
+          "public-timetable"
+        ],
+        "summary": "List Public Faculties",
+        "description": "List active faculties that have at least one published class timetable.",
+        "operationId": "list_public_faculties_public_timetable_faculties_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Public Faculties Public Timetable Faculties Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/public/timetable/exams/faculties": {
+      "get": {
+        "tags": [
+          "public-timetable"
+        ],
+        "summary": "List Public Exam Faculties",
+        "description": "List active faculties that have at least one published exam schedule.",
+        "operationId": "list_public_exam_faculties_public_timetable_exams_faculties_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Public Exam Faculties Public Timetable Exams Faculties Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/public/timetable/departments": {
       "get": {
         "tags": [
@@ -2918,6 +3079,22 @@
                 }
               ],
               "title": "Term Id"
+            }
+          },
+          {
+            "name": "faculty_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Faculty Code"
             }
           }
         ],
@@ -2992,6 +3169,22 @@
               ],
               "title": "Term Id"
             }
+          },
+          {
+            "name": "faculty_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Faculty Code"
+            }
           }
         ],
         "responses": {
@@ -3043,6 +3236,22 @@
                 }
               ],
               "title": "Term Id"
+            }
+          },
+          {
+            "name": "faculty_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Faculty Code"
             }
           }
         ],
@@ -3116,6 +3325,22 @@
                 }
               ],
               "title": "Term Id"
+            }
+          },
+          {
+            "name": "faculty_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Faculty Code"
             }
           }
         ],
@@ -3229,6 +3454,40 @@
         ],
         "title": "Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post"
       },
+      "CreateFacultyRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "short_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "CreateFacultyRequest"
+      },
       "CreateTermRequest": {
         "properties": {
           "name": {
@@ -3258,6 +3517,17 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Default Settings"
+          },
+          "faculty_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Faculty Id"
           }
         },
         "type": "object",
@@ -3673,6 +3943,39 @@
           "role": {
             "type": "string",
             "title": "Role"
+          },
+          "faculty_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Faculty Id"
+          },
+          "faculty_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Faculty Code"
+          },
+          "faculty_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Faculty Name"
           }
         },
         "type": "object",

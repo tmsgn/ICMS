@@ -10,13 +10,41 @@ import { formatLocalDate } from "../utils/datetime";
 export function PublicTimetablePage() {
   useDocumentTitle("Published Class Timetable");
 
+  const [selectedFacultyCode, setSelectedFacultyCode] = useState<string>("");
   const [selectedDeptCode, setSelectedDeptCode] = useState<string>("");
   const [selectedSectionCode, setSelectedSectionCode] = useState<string>("");
   const [forceWeekOnMobile, setForceWeekOnMobile] = useState(false);
 
+  const facultiesQuery = useQuery({
+    queryKey: ["public", "timetable", "faculties"],
+    queryFn: () => api.listPublicFaculties(),
+    retry: false,
+  });
+
+  const faculties = facultiesQuery.data ?? [];
+  const hasFaculties = faculties.length > 0;
+  const effectiveFacultyCode = hasFaculties
+    ? faculties.some((f) => f.code === selectedFacultyCode)
+      ? selectedFacultyCode
+      : faculties[0].code
+    : undefined;
+
+  useEffect(() => {
+    if (faculties.length === 0) return;
+    if (!selectedFacultyCode || !faculties.some((f) => f.code === selectedFacultyCode)) {
+      setSelectedFacultyCode(faculties[0].code);
+      setSelectedDeptCode("");
+      setSelectedSectionCode("");
+    }
+  }, [faculties, selectedFacultyCode]);
+
+  const deptsEnabled =
+    facultiesQuery.isError || (facultiesQuery.isSuccess && (!hasFaculties || Boolean(effectiveFacultyCode)));
+
   const deptsQuery = useQuery({
-    queryKey: ["public", "timetable", "departments"],
-    queryFn: () => api.listPublicDepartments(),
+    queryKey: ["public", "timetable", "departments", effectiveFacultyCode ?? null],
+    queryFn: () => api.listPublicDepartments(effectiveFacultyCode),
+    enabled: deptsEnabled,
     retry: false,
   });
 
@@ -44,16 +72,31 @@ export function PublicTimetablePage() {
   }, [activeDept, selectedSectionCode]);
 
   const sectionQuery = useQuery({
-    queryKey: ["public", "timetable", "section", selectedDeptCode, selectedSectionCode],
-    queryFn: () => api.getPublicSectionTimetable(selectedDeptCode, selectedSectionCode),
+    queryKey: [
+      "public",
+      "timetable",
+      "section",
+      effectiveFacultyCode ?? null,
+      selectedDeptCode,
+      selectedSectionCode,
+    ],
+    queryFn: () =>
+      api.getPublicSectionTimetable(selectedDeptCode, selectedSectionCode, effectiveFacultyCode),
     enabled: Boolean(selectedDeptCode && selectedSectionCode),
     retry: false,
   });
 
+  const isLoadingList = facultiesQuery.isLoading || (deptsEnabled && deptsQuery.isLoading);
   const isUnpublished404 =
     deptsQuery.isError &&
     deptsQuery.error instanceof ApiError &&
     deptsQuery.error.status === 404;
+  const isEmptyPublished =
+    !isLoadingList &&
+    !deptsQuery.isError &&
+    facultiesQuery.isSuccess &&
+    faculties.length === 0 &&
+    departments.length === 0;
 
   const printAction = (
     <button
@@ -78,13 +121,13 @@ export function PublicTimetablePage() {
         </div>
       </div>
 
-      {deptsQuery.isLoading && (
+      {isLoadingList && (
         <div className="card">
           <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading published departments…</p>
         </div>
       )}
 
-      {isUnpublished404 && (
+      {(isUnpublished404 || isEmptyPublished) && (
         <EmptyState
           testId="public-empty-state"
           icon={<CalendarOff size={18} strokeWidth={1.5} />}
@@ -101,16 +144,42 @@ export function PublicTimetablePage() {
         </div>
       )}
 
-      {!deptsQuery.isLoading && departments.length > 0 && (
+      {!isLoadingList && (hasFaculties || departments.length > 0) && (
         <>
-          <section className="public-picker-bar no-print" aria-label="Department and Section Picker">
+          <section
+            className="public-picker-bar no-print"
+            aria-label={hasFaculties ? "Faculty, Department, and Section Picker" : "Department and Section Picker"}
+          >
             <div className="public-picker-fields">
+              {hasFaculties && (
+                <div className="field">
+                  <label htmlFor="public-faculty">Faculty</label>
+                  <select
+                    id="public-faculty"
+                    className="select"
+                    value={effectiveFacultyCode ?? ""}
+                    onChange={(e) => {
+                      setSelectedFacultyCode(e.target.value);
+                      setSelectedDeptCode("");
+                      setSelectedSectionCode("");
+                    }}
+                  >
+                    {faculties.map((f) => (
+                      <option key={f.code} value={f.code}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className="field">
                 <label htmlFor="public-department">Department</label>
                 <select
                   id="public-department"
                   className="select"
                   value={selectedDeptCode}
+                  disabled={departments.length === 0}
                   onChange={(e) => {
                     const code = e.target.value;
                     setSelectedDeptCode(code);
@@ -133,6 +202,7 @@ export function PublicTimetablePage() {
                   id="public-section"
                   className="select"
                   value={selectedSectionCode}
+                  disabled={sections.length === 0}
                   onChange={(e) => setSelectedSectionCode(e.target.value)}
                 >
                   {sections.map((s) => (
@@ -186,6 +256,9 @@ export function PublicTimetablePage() {
               <div className="card-header">
                 <div>
                   <h2 className="card-title">
+                    {sectionQuery.data.faculty?.name && (
+                      <span>{sectionQuery.data.faculty.name} · </span>
+                    )}
                     {sectionQuery.data.department.name} — {sectionQuery.data.section.display_name}
                   </h2>
                   <p className="card-desc">

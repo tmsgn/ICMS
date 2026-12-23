@@ -148,6 +148,30 @@ export interface AuthUser {
   id: number;
   username: string;
   role: UserRole;
+  faculty_id?: number | null;
+  faculty_code?: string | null;
+  faculty_name?: string | null;
+}
+
+export interface FacultySummary {
+  id: number;
+  code: string;
+  name: string;
+  short_name: string | null;
+  is_active: boolean;
+}
+
+export interface PublicFacultyInfo {
+  code: string;
+  name: string;
+  short_name: string | null;
+}
+
+export interface PublicFacultySummary {
+  code: string;
+  name: string;
+  short_name: string | null;
+  departments_count: number;
 }
 
 export interface LoginResponse {
@@ -162,6 +186,9 @@ export interface TermSummary {
   academic_year: string;
   semester: string;
   working_days: number[];
+  faculty_id?: number;
+  faculty_code?: string;
+  faculty_name?: string;
 }
 
 export interface TermSettings {
@@ -713,6 +740,7 @@ export interface PublicSectionExams {
   term_name: string;
   academic_year: string;
   semester: string;
+  faculty?: PublicFacultyInfo;
   department: { code: string; name: string };
   section: { code: string; display_name: string; program: string; year: number };
   exams: PublicExamRow[];
@@ -723,6 +751,7 @@ export interface PublicDepartment {
   id: number;
   code: string;
   name: string;
+  faculty?: PublicFacultyInfo;
   sections: Array<{
     code: string;
     display_name: string;
@@ -742,11 +771,23 @@ export interface PublicGridCell {
 
 export interface PublicSectionTimetable {
   term_name: string;
+  faculty?: PublicFacultyInfo;
   department: { code: string; name: string };
   section: { code: string; display_name: string; program: string; year: number };
   days: string[];
   rows: PublicGridCell[][];
   published_at: string | null;
+}
+
+function buildQuery(params: Record<string, string | number | null | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== "") {
+      qs.set(k, String(v));
+    }
+  }
+  const s = qs.toString();
+  return s ? `?${s}` : "";
 }
 
 export const api = {
@@ -759,13 +800,20 @@ export const api = {
 
   me: () => apiRequest<AuthUser>("/auth/me"),
 
-  listTerms: () => apiRequest<TermSummary[]>("/timetable/terms"),
+  listFaculties: () => apiRequest<FacultySummary[]>("/timetable/faculties"),
+
+  createFaculty: (payload: { code: string; name: string; short_name?: string | null }) =>
+    apiRequest<FacultySummary>("/timetable/faculties", { method: "POST", body: payload }),
+
+  listTerms: (facultyId?: number | null) =>
+    apiRequest<TermSummary[]>(`/timetable/terms${buildQuery({ faculty_id: facultyId })}`),
 
   createTerm: (payload: {
     name: string;
     academic_year: string;
     semester: string;
     working_days?: number[];
+    faculty_id?: number | null;
   }) => apiRequest<TermSummary>("/timetable/terms", { method: "POST", body: payload }),
 
   downloadTemplate: () =>
@@ -1111,27 +1159,43 @@ export const api = {
     ),
 
   // Public unauthenticated endpoints
-  listPublicDepartments: (termId?: number) =>
+  listPublicFaculties: () =>
+    apiRequest<PublicFacultySummary[]>("/public/timetable/faculties", { auth: false }),
+
+  listPublicExamFaculties: () =>
+    apiRequest<PublicFacultySummary[]>("/public/timetable/exams/faculties", { auth: false }),
+
+  listPublicDepartments: (facultyCode?: string, termId?: number) =>
     apiRequest<PublicDepartment[]>(
-      `/public/timetable/departments${termId ? `?term_id=${termId}` : ""}`,
+      `/public/timetable/departments${buildQuery({ faculty_code: facultyCode, term_id: termId })}`,
       { auth: false }
     ),
 
-  getPublicSectionTimetable: (departmentCode: string, sectionCode: string, termId?: number) =>
+  getPublicSectionTimetable: (
+    departmentCode: string,
+    sectionCode: string,
+    facultyCode?: string,
+    termId?: number
+  ) =>
     apiRequest<PublicSectionTimetable>(
-      `/public/timetable/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${termId ? `?term_id=${termId}` : ""}`,
+      `/public/timetable/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${buildQuery({ faculty_code: facultyCode, term_id: termId })}`,
       { auth: false }
     ),
 
-  listPublicExamDepartments: (termId?: number) =>
+  listPublicExamDepartments: (facultyCode?: string, termId?: number) =>
     apiRequest<PublicDepartment[]>(
-      `/public/timetable/exams/departments${termId ? `?term_id=${termId}` : ""}`,
+      `/public/timetable/exams/departments${buildQuery({ faculty_code: facultyCode, term_id: termId })}`,
       { auth: false }
     ),
 
-  getPublicSectionExams: (departmentCode: string, sectionCode: string, termId?: number) =>
+  getPublicSectionExams: (
+    departmentCode: string,
+    sectionCode: string,
+    facultyCode?: string,
+    termId?: number
+  ) =>
     apiRequest<PublicSectionExams>(
-      `/public/timetable/exams/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${termId ? `?term_id=${termId}` : ""}`,
+      `/public/timetable/exams/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${buildQuery({ faculty_code: facultyCode, term_id: termId })}`,
       { auth: false }
     ),
 };

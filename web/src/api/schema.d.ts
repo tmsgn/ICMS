@@ -123,6 +123,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/timetable/faculties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Faculties
+         * @description List active faculties (all for admin; own faculty only for timetable_officer).
+         */
+        get: operations["list_faculties_timetable_faculties_get"];
+        put?: never;
+        /**
+         * Create Faculty
+         * @description Create a new faculty (admin only).
+         */
+        post: operations["create_faculty_timetable_faculties_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/timetable/terms": {
         parameters: {
             query?: never;
@@ -873,6 +897,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/timetable/faculties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Public Faculties
+         * @description List active faculties that have at least one published class timetable.
+         */
+        get: operations["list_public_faculties_public_timetable_faculties_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/timetable/exams/faculties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Public Exam Faculties
+         * @description List active faculties that have at least one published exam schedule.
+         */
+        get: operations["list_public_exam_faculties_public_timetable_exams_faculties_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/timetable/departments": {
         parameters: {
             query?: never;
@@ -994,6 +1058,15 @@ export interface components {
             /** File */
             file: string;
         };
+        /** CreateFacultyRequest */
+        CreateFacultyRequest: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Short Name */
+            short_name?: string | null;
+        };
         /** CreateTermRequest */
         CreateTermRequest: {
             /** Name */
@@ -1014,6 +1087,8 @@ export interface components {
             default_settings?: {
                 [key: string]: unknown;
             };
+            /** Faculty Id */
+            faculty_id?: number | null;
         };
         /** ExamInvigilatorIn */
         ExamInvigilatorIn: {
@@ -1162,6 +1237,12 @@ export interface components {
             username: string;
             /** Role */
             role: string;
+            /** Faculty Id */
+            faculty_id?: number | null;
+            /** Faculty Code */
+            faculty_code?: string | null;
+            /** Faculty Name */
+            faculty_name?: string | null;
         };
         /** MoveRequest */
         MoveRequest: {
@@ -1598,7 +1679,7 @@ export interface operations {
             };
         };
     };
-    list_terms_timetable_terms_get: {
+    list_faculties_timetable_faculties_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1616,6 +1697,74 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
+                };
+            };
+        };
+    };
+    create_faculty_timetable_faculties_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFacultyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_terms_timetable_terms_get: {
+        parameters: {
+            query?: {
+                faculty_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3109,10 +3258,55 @@ export interface operations {
             };
         };
     };
+    list_public_faculties_public_timetable_faculties_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+        };
+    };
+    list_public_exam_faculties_public_timetable_exams_faculties_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+        };
+    };
     list_public_departments_public_timetable_departments_get: {
         parameters: {
             query?: {
                 term_id?: number | null;
+                faculty_code?: string | null;
             };
             header?: never;
             path?: never;
@@ -3146,6 +3340,7 @@ export interface operations {
         parameters: {
             query?: {
                 term_id?: number | null;
+                faculty_code?: string | null;
             };
             header?: never;
             path: {
@@ -3182,6 +3377,7 @@ export interface operations {
         parameters: {
             query?: {
                 term_id?: number | null;
+                faculty_code?: string | null;
             };
             header?: never;
             path?: never;
@@ -3215,6 +3411,7 @@ export interface operations {
         parameters: {
             query?: {
                 term_id?: number | null;
+                faculty_code?: string | null;
             };
             header?: never;
             path: {
