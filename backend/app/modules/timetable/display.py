@@ -37,6 +37,9 @@ RULE_LABELS: dict[str, str] = {
     "band": "Outside allowed teaching band",
     "pair": "Lab pair must stay together",
     "lab_mix": "Only one lab allowed per half-day",
+    "external_room_clash": "Room booked by another faculty",
+    "external_teacher_clash": "Instructor booked by another faculty",
+    "external_invigilator_clash": "Invigilator booked by another faculty",
     # Exam validator (additional kinds)
     "unknown_exam": "Unknown exam",
     "unknown_section": "Unknown section",

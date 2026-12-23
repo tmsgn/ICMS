@@ -85,6 +85,21 @@ class ExamPlacement:
 
 
 @dataclass(frozen=True)
+class ExamExternalBooking:
+    """One exam slot or time window occupied by another faculty's published schedule."""
+
+    resource_kind: str  # "room" | "invigilator"
+    resource_key: str  # local room code or invigilator name (normalized key)
+    day: str  # Ethiopian date or day label
+    start_minute: int  # -1 when untimed (slot_code match only)
+    end_minute: int  # -1 when untimed (slot_code match only)
+    slot_code: str = ""
+    holder_faculty: str = ""
+    schedule_type: str = "exam"  # "class" | "exam"
+    label: str = ""
+
+
+@dataclass(frozen=True)
 class ExamImportData:
     settings: ExamSettings
     slots: tuple[ExamSlot, ...]
@@ -92,6 +107,7 @@ class ExamImportData:
     sections: dict[str, ExamSection]
     invigilators: dict[str, ExamInvigilator]
     exams: tuple[ExamItem, ...]
+    external_bookings: tuple[ExamExternalBooking, ...] = ()
 
 
 @dataclass(frozen=True)

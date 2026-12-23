@@ -2,6 +2,7 @@
 
 from .adjust import ExamAdjustResult, move_exam, swap_exams
 from .models import (
+    ExamExternalBooking,
     ExamImportData,
     ExamImportResult,
     ExamInvigilator,
@@ -24,6 +25,7 @@ from .validator import EXAM_VALIDATOR_KINDS, validate_exams
 __all__ = [
     "EXAM_VALIDATOR_KINDS",
     "ExamAdjustResult",
+    "ExamExternalBooking",
     "ExamImportData",
     "ExamImportResult",
     "ExamInvigilator",

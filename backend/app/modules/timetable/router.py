@@ -39,6 +39,12 @@ from app.core.imports import (
 from app.core.roles import ROLE_ADMIN, ROLE_TIMETABLE_OFFICER, require_roles
 from app.core.security import CurrentUser
 
+from .campus import (
+    canonical_room_code,
+    compute_preview_lecturer_match_candidates,
+    get_or_create_campus_lecturer_exact,
+    get_or_create_campus_room,
+)
 from .display import (
     enrich_class_placement,
     format_exam_move_success,
@@ -96,6 +102,7 @@ from .importer import read_workbook
 from .importers import compute_workbook_settings_changes, upsert_import_data_into_term
 from .layout import block_label, build_day_grid, room_display, section_display
 from .models import (
+    TTCampusLecturer,
     TTExam,
     TTExamInvigilator,
     TTExamPlacement,
@@ -109,6 +116,7 @@ from .models import (
     TTViolation,
 )
 from .repository import (
+    CrossFacultyConflictError,
     bump_version_revision,
     get_next_redo_row,
     get_next_undo_row,
@@ -279,6 +287,16 @@ class CreateTermRequest(BaseModel):
 class GenerateRequest(BaseModel):
     time_limit_seconds: int | None = None
     random_seed: int | None = None
+
+
+class LecturerResolutionItem(BaseModel):
+    action: Literal["link", "create_new"]
+    campus_lecturer_id: int | None = None
+
+
+class ConfirmImportRequest(BaseModel):
+    allow_delete: bool = False
+    lecturer_resolutions: dict[str, LecturerResolutionItem] | None = None
 
 
 class TermSettingsPayload(BaseModel):
@@ -866,6 +884,17 @@ async def preview_term_workbook(
         if parsed.ok and parsed.data is not None
         else []
     )
+    lecturer_match_candidates = (
+        compute_preview_lecturer_match_candidates(
+            db,
+            [
+                (t.name, getattr(t, "staff_id", None))
+                for t in parsed.data.teachers.values()
+            ],
+        )
+        if parsed.ok and parsed.data is not None
+        else []
+    )
     counts = {
         "errors": len(errors),
         "warnings": len(warnings),
@@ -883,7 +912,12 @@ async def preview_term_workbook(
         uploaded_by=user.id,
         status="preview",
         counts={**counts, "term_id": term_id},
-        preview_payload={"term_id": term_id, "ok": parsed.ok, "workbook_hex": raw.hex()},
+        preview_payload={
+            "term_id": term_id,
+            "ok": parsed.ok,
+            "workbook_hex": raw.hex(),
+            "lecturer_match_candidates": lecturer_match_candidates,
+        },
         expires_at=_utcnow() + timedelta(minutes=core_settings.IMPORT_PREVIEW_TTL_MINUTES),
     )
     db.add(batch)
@@ -899,6 +933,7 @@ async def preview_term_workbook(
         "errors": errors,
         "warnings": warnings,
         "settings_changes": settings_changes,
+        "lecturer_match_candidates": lecturer_match_candidates,
         "looks_like_exam_sheet": looks_like_exam,
     }
 
@@ -908,6 +943,7 @@ def confirm_term_workbook(
     term_id: int,
     batch_id: int,
     allow_delete: bool = Query(default=False),
+    body: ConfirmImportRequest | None = None,
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -936,13 +972,60 @@ def confirm_term_workbook(
     if not parsed.ok or parsed.data is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workbook is invalid.")
 
+    pending_candidates: list[dict[str, Any]] = (
+        list(payload["lecturer_match_candidates"])
+        if "lecturer_match_candidates" in payload
+        else compute_preview_lecturer_match_candidates(
+            db,
+            [
+                (t.name, getattr(t, "staff_id", None))
+                for t in parsed.data.teachers.values()
+            ],
+        )
+    )
+    raw_resolutions = (body.lecturer_resolutions or {}) if body is not None else {}
+    resolutions_norm: dict[str, dict[str, Any]] = {}
+    for raw_name, item in raw_resolutions.items():
+        if item.action == "link":
+            if item.campus_lecturer_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Resolution for '{raw_name}' with action='link' requires campus_lecturer_id.",
+                )
+            if db.get(TTCampusLecturer, item.campus_lecturer_id) is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Campus lecturer {item.campus_lecturer_id} not found for '{raw_name}'.",
+                )
+        resolutions_norm[raw_name.strip().casefold()] = {
+            "action": item.action,
+            "campus_lecturer_id": item.campus_lecturer_id,
+        }
+
+    unresolved = [
+        str(c["incoming_name"])
+        for c in pending_candidates
+        if str(c["incoming_name"]).strip().casefold() not in resolutions_norm
+    ]
+    if unresolved:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Unresolved similar lecturer match(es) must be confirmed before importing: "
+                + ", ".join(unresolved)
+                + ". Provide lecturer_resolutions with action 'link' or 'create_new'."
+            ),
+        )
+
+    effective_allow_delete = allow_delete or (body.allow_delete if body is not None else False)
     applied = upsert_import_data_into_term(
         db,
         term,
         parsed.data,
         import_batch_id=batch.id,
-        allow_delete=allow_delete,
+        allow_delete=effective_allow_delete,
         provided_settings_keys=parsed.provided_settings_keys,
+        lecturer_resolutions=resolutions_norm or None,
     )
     merged_counts = {**_public_batch_counts(batch.counts), **applied}
     batch.status = "committed"
@@ -2385,10 +2468,23 @@ def publish_version_endpoint(
         version = publish_version(db, version_id, actor_id=user.id)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CrossFacultyConflictError as exc:
+        kinds = list(dict.fromkeys(v.kind for v in exc.report.violations))
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": str(exc),
+                "violation_kinds": kinds,
+                "rule_labels": [rule_label(k) for k in kinds],
+                "violations": [
+                    format_violation(v.kind, v.message, None, schedule_type=exc.schedule_type)
+                    for v in exc.report.violations
+                ],
+            },
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
-    bump_version_revision(version)
     log_audit(
         db,
         actor_id=user.id,
@@ -2398,6 +2494,7 @@ def publish_version_endpoint(
         details={"term_id": version.term_id, "version_number": version.version_number},
     )
     db.commit()
+    _invalidate_bind_cache(db)
     return {
         "id": version.id,
         "status": version.status,
@@ -2431,6 +2528,7 @@ def unpublish_version_endpoint(
         details={"term_id": version.term_id, "version_number": version.version_number},
     )
     db.commit()
+    _invalidate_bind_cache(db)
     return {
         "id": version.id,
         "status": version.status,
@@ -3237,14 +3335,20 @@ def setup_term_exams(
         k = normalize_key(inv.name)
         submitted_invig_keys.add(k)
         obj = existing_invigs.get(k)
+        campus_lec = get_or_create_campus_lecturer_exact(db, name=inv.name)
         if obj is None:
             obj = TTExamInvigilator(
-                term_id=term_id, name=inv.name, available_days=list(inv.available_days)
+                term_id=term_id,
+                name=inv.name,
+                available_days=list(inv.available_days),
+                campus_lecturer_id=campus_lec.id,
             )
             db.add(obj)
             existing_invigs[k] = obj
         else:
             obj.available_days = list(inv.available_days)
+            if obj.campus_lecturer_id is None:
+                obj.campus_lecturer_id = campus_lec.id
     db.flush()
 
     sections_by_code = {
@@ -3787,6 +3891,8 @@ def _serialize_room(room: TTRoom) -> dict[str, Any]:
     return {
         "id": room.id,
         "code": room.code,
+        "canonical_code": canonical_room_code(room.code),
+        "campus_room_id": room.campus_room_id,
         "building": room.building,
         "capacity": room.capacity,
         "room_type": room.room_type,
@@ -3828,6 +3934,14 @@ def upsert_term_room(
     room = next((r for r in existing_rooms if normalize_key(r.code) == target_key), None)
     clean_type = payload.room_type.strip() or "lecture_hall"
     is_lab = clean_type.casefold() == "lab"
+    campus_room = get_or_create_campus_room(
+        db,
+        code=clean_code,
+        display_name=payload.display_name.strip(),
+        building=payload.building.strip(),
+        capacity=payload.capacity,
+        room_type=clean_type,
+    )
     if room is None:
         room = TTRoom(
             term_id=term_id,
@@ -3837,6 +3951,7 @@ def upsert_term_room(
             room_type=clean_type,
             display_name=payload.display_name.strip(),
             is_lab=is_lab,
+            campus_room_id=campus_room.id,
         )
         db.add(room)
         db.flush()
@@ -3846,6 +3961,7 @@ def upsert_term_room(
         room.room_type = clean_type
         room.display_name = payload.display_name.strip()
         room.is_lab = is_lab
+        room.campus_room_id = campus_room.id
         db.flush()
 
     log_audit(

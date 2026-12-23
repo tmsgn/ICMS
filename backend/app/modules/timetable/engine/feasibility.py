@@ -268,6 +268,14 @@ class _ScheduleIndex:
         self.teacher_week_minutes: dict[str, int] = defaultdict(int)
         self.other_session_days: dict[str, set[int]] = defaultdict(set)
         self.section_half_labs: dict[tuple[str, int, int], set[str]] = defaultdict(set)
+        self.external_room_slots: dict[tuple[str, int], list[object]] = defaultdict(list)
+        self.external_teacher_slots: dict[tuple[str, int], list[object]] = defaultdict(list)
+        for b in getattr(data, "external_bookings", ()):
+            ek = (normalize_key(b.resource_key), int(b.day))
+            if b.resource_kind == "room":
+                self.external_room_slots[ek].append(b)
+            elif b.resource_kind == "teacher":
+                self.external_teacher_slots[ek].append(b)
 
         # Metric indices over ALL placements (for fast delta computation)
         self.all_group_day_pos: dict[tuple[str, int], Counter[int]] = defaultdict(Counter)
@@ -536,6 +544,15 @@ def _check_unit_slot(
                     )
                     colliders.add((o_place.session_code, o_place.occurrence))
 
+            for b in index.external_teacher_slots.get((tk, day), ()):
+                if _overlap(start, end, b.start, b.end):
+                    stype = "Exam" if b.schedule_type == "exam" else "Class"
+                    add(
+                        "external_teacher_clash",
+                        f"Instructor {teacher.name} is booked by {b.holder_faculty} ({stype}) "
+                        f"on {day_name(b.day)}, {_hhmm(b.start)}-{_hhmm(b.end)}.",
+                    )
+
         # 3. Student group clash (merge identical per-group clashes for the same section & course)
         clashed_by_occ: dict[tuple[str, int], tuple[Session, list[str]]] = {}
         for grp in occupied_group_keys(session):
@@ -665,6 +682,17 @@ def _check_room_for_unit(
                             f"Room {room.code} is occupied by {index._course_name(o_sess)} then.",
                         )
                     )
+        for b in index.external_room_slots.get((rk, day), ()):
+            if _overlap(start, end, b.start, b.end) and "external_room_clash" not in seen_kinds:
+                seen_kinds.add("external_room_clash")
+                stype = "Exam" if b.schedule_type == "exam" else "Class"
+                reasons.append(
+                    BlockingReason(
+                        "external_room_clash",
+                        f"Room {room.code} is booked by {b.holder_faculty} ({stype}) "
+                        f"on {day_name(b.day)}, {_hhmm(b.start)}-{_hhmm(b.end)}.",
+                    )
+                )
 
     return reasons, colliders
 
@@ -926,6 +954,9 @@ def compute_feasible_moves(
                         continue
                     if _overlap(s_min, e_min, os_, oe_):
                         return True
+                for b in index.external_teacher_slots.get((tk, target_day), ()):
+                    if _overlap(s_min, e_min, b.start, b.end):
+                        return True
             for grp in occupied_group_keys(sess):
                 gk = normalize_key(grp)
                 for os_, oe_, op_, _osess in index.group_slots.get((gk, target_day), ()):
@@ -937,6 +968,9 @@ def compute_feasible_moves(
                 if (normalize_key(op_.session_code), op_.occurrence) == other_ref:
                     continue
                 if _overlap(s_min, e_min, os_, oe_):
+                    return True
+            for b in index.external_room_slots.get((target_room_k, target_day), ()):
+                if _overlap(s_min, e_min, b.start, b.end):
                     return True
             return False
 
@@ -1087,6 +1121,7 @@ def compute_feasible_moves(
             valid_rooms: list[ValidRoomOption] = []
             room_colliders: set[tuple[str, int]] = set()
             sample_room_clash_msg: str | None = None
+            sample_ext_room_msg: str | None = None
 
             if not slot_reasons:
                 if not compatible_rooms:
@@ -1111,6 +1146,17 @@ def compute_feasible_moves(
                                             f"(e.g. {room.code} has {index._course_name(o_sess)})."
                                         )
                                     break
+                            if not clashed:
+                                for b in index.external_room_slots.get((rk, day), ()):
+                                    if _overlap(u_start, u_end, b.start, b.end):
+                                        clashed = True
+                                        if sample_ext_room_msg is None:
+                                            stype = "Exam" if b.schedule_type == "exam" else "Class"
+                                            sample_ext_room_msg = (
+                                                f"Room {room.code} is booked by {b.holder_faculty} ({stype}) "
+                                                f"on {day_name(b.day)}, {_hhmm(b.start)}-{_hhmm(b.end)}."
+                                            )
+                                        break
                             if clashed:
                                 break
                         if not clashed:
@@ -1151,12 +1197,26 @@ def compute_feasible_moves(
                                 )
                             )
                     if not valid_rooms:
-                        slot_reasons.append(
-                            BlockingReason(
-                                "room_clash",
-                                sample_room_clash_msg or "All compatible rooms are booked then.",
+                        if sample_ext_room_msg is not None and sample_room_clash_msg is None:
+                            slot_reasons.append(
+                                BlockingReason("external_room_clash", sample_ext_room_msg)
                             )
-                        )
+                        else:
+                            if sample_room_clash_msg is not None:
+                                slot_reasons.append(
+                                    BlockingReason("room_clash", sample_room_clash_msg)
+                                )
+                            if sample_ext_room_msg is not None:
+                                slot_reasons.append(
+                                    BlockingReason("external_room_clash", sample_ext_room_msg)
+                                )
+                            if sample_room_clash_msg is None and sample_ext_room_msg is None:
+                                slot_reasons.append(
+                                    BlockingReason(
+                                        "room_clash",
+                                        "All compatible rooms are booked then.",
+                                    )
+                                )
 
             is_valid = len(slot_reasons) == 0 and len(valid_rooms) > 0
             if is_valid and not is_current:

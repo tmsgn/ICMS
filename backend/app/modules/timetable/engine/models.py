@@ -155,6 +155,20 @@ class Placement:
 
 
 @dataclass(frozen=True)
+class ExternalBooking:
+    """One slot occupied by another faculty's published schedule."""
+
+    resource_kind: str  # "room" | "teacher"
+    resource_key: str  # local room code or teacher name (normalized key)
+    day: int  # 1 = Monday .. 6 = Saturday
+    start: int  # minutes since midnight
+    end: int
+    holder_faculty: str
+    schedule_type: str  # "class" | "exam"
+    label: str = ""
+
+
+@dataclass(frozen=True)
 class ImportData:
     settings: Settings
     time_blocks: tuple[TimeBlock, ...]
@@ -163,6 +177,7 @@ class ImportData:
     sections: dict[str, Section]
     courses: dict[str, Course]
     sessions: tuple[Session, ...]
+    external_bookings: tuple[ExternalBooking, ...] = ()
 
     @property
     def teaching_blocks(self) -> tuple[TimeBlock, ...]:

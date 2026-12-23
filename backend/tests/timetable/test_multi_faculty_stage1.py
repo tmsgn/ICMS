@@ -630,7 +630,41 @@ def test_public_faculty_filtering_and_exports_include_faculty_name(mf_env) -> No
     _, off_b_h = mf_env["off_b"]
 
     # Import template, generate & publish class + exam schedules for BOTH faculties
-    def _build_and_publish(headers: dict[str, str], label: str) -> tuple[int, int, int]:
+    # Use distinct rooms/teachers for the second faculty so Stage 2 cross-faculty
+    # conflict protection does not reject identical simultaneous bookings in 2019/I.
+    def _prefixed_template(prefix: str) -> bytes:
+        raw = template_bytes()
+        if not prefix:
+            return raw
+        wb = load_workbook(BytesIO(raw))
+        ws_rooms = wb["Rooms"]
+        for r in range(2, ws_rooms.max_row + 1):
+            val = ws_rooms.cell(r, 1).value
+            if val:
+                ws_rooms.cell(r, 1).value = f"{prefix}-{val}"
+        ws_teachers = wb["Teachers"]
+        alt_names = ["Synthetic One", "Synthetic Two", "Synthetic Three"]
+        name_map: dict[str, str] = {}
+        for r in range(2, ws_teachers.max_row + 1):
+            val = ws_teachers.cell(r, 1).value
+            if val:
+                old = str(val).strip()
+                idx = r - 2
+                new = alt_names[idx] if idx < len(alt_names) else f"FacultyB Teacher{idx}"
+                name_map[old] = new
+                ws_teachers.cell(r, 1).value = new
+        ws_sessions = wb["Sessions"]
+        for r in range(2, ws_sessions.max_row + 1):
+            val = ws_sessions.cell(r, 10).value
+            if val:
+                parts = [p.strip() for p in str(val).split(",") if p.strip()]
+                ws_sessions.cell(r, 10).value = ", ".join(name_map.get(p, p) for p in parts)
+        out = BytesIO()
+        wb.save(out)
+        wb.close()
+        return out.getvalue()
+
+    def _build_and_publish(headers: dict[str, str], label: str, *, prefix: str = "") -> tuple[int, int, int]:
         tid = client.post(
             "/timetable/terms",
             headers=headers,
@@ -639,12 +673,12 @@ def test_public_faculty_filtering_and_exports_include_faculty_name(mf_env) -> No
         files = {
             "file": (
                 "t.xlsx",
-                template_bytes(),
+                _prefixed_template(prefix),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )
         }
         bid = client.post(f"/timetable/terms/{tid}/import/preview", headers=headers, files=files).json()["batch_id"]
-        client.post(f"/timetable/terms/{tid}/import/{bid}/confirm", headers=headers)
+        assert client.post(f"/timetable/terms/{tid}/import/{bid}/confirm", headers=headers).status_code == 200
         gj = client.post(
             f"/timetable/terms/{tid}/generate",
             headers=headers,
@@ -666,7 +700,7 @@ def test_public_faculty_filtering_and_exports_include_faculty_name(mf_env) -> No
         return tid, cls_vid, ex_vid
 
     _ta, cls_a, ex_a = _build_and_publish(off_a_h, "Term")
-    _tb, cls_b, ex_b = _build_and_publish(off_b_h, "Term")
+    _tb, cls_b, ex_b = _build_and_publish(off_b_h, "Term", prefix="ENG")
 
     # Drafts are NOT listed in public faculties
     assert client.get("/public/timetable/faculties").json() == []

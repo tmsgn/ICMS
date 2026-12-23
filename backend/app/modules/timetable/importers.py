@@ -18,10 +18,16 @@ from app.core.faculties import get_or_create_default_faculty
 from app.core.imports import ImportBatch, ImportIssue, register_importer
 from app.core.roles import ROLE_ADMIN, ROLE_TIMETABLE_OFFICER
 
+from .campus import (
+    create_new_campus_lecturer,
+    get_or_create_campus_lecturer_exact,
+    get_or_create_campus_room,
+)
 from .engine.keys import normalize_key
 from .engine.models import ImportData
 from .importer import read_workbook
 from .models import (
+    TTCampusLecturer,
     TTCourse,
     TTOffering,
     TTRoom,
@@ -156,6 +162,7 @@ def upsert_import_data_into_term(
     import_batch_id: int | None = None,
     allow_delete: bool = False,
     provided_settings_keys: frozenset[str] | None = None,
+    lecturer_resolutions: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, int]:
     """Upsert a parsed ``ImportData`` into ``term`` (updates & adds; no deletes unless allow_delete).
 
@@ -249,6 +256,15 @@ def upsert_import_data_into_term(
         features = list(room.features)
         is_lab = "lab" in room.room_type.casefold()
         has_proj = any(f.casefold() == "projector" for f in features)
+        campus_room = get_or_create_campus_room(
+            db,
+            code=room.code,
+            display_name=room.display_name,
+            building=room.building,
+            capacity=room.capacity,
+            room_type=room.room_type,
+            features=features,
+        )
         row = existing_rooms.get(key)
         if row is None:
             row = TTRoom(
@@ -261,6 +277,7 @@ def upsert_import_data_into_term(
                 is_lab=is_lab,
                 has_projector=has_proj,
                 features=features,
+                campus_room_id=campus_room.id,
                 import_batch_id=import_batch_id,
             )
             db.add(row)
@@ -273,6 +290,7 @@ def upsert_import_data_into_term(
             row.is_lab = is_lab
             row.has_projector = has_proj
             row.features = features
+            row.campus_room_id = campus_room.id
             row.import_batch_id = import_batch_id
         counts["rooms"] += 1
     db.flush()
@@ -350,6 +368,9 @@ def upsert_import_data_into_term(
         counts["courses"] += 1
 
     # 5. Teachers
+    res_map: dict[str, dict[str, Any]] = {
+        str(k).strip().casefold(): v for k, v in (lecturer_resolutions or {}).items()
+    }
     existing_teachers = {
         normalize_key(t.name): t
         for t in db.scalars(select(TTTeacher).where(TTTeacher.term_id == term.id))
@@ -359,6 +380,23 @@ def upsert_import_data_into_term(
         key = normalize_key(teacher.name)
         seen_teacher_keys.add(key)
         row = existing_teachers.get(key)
+        t_staff_id = getattr(teacher, "staff_id", None) or (row.staff_id if row is not None else None)
+        res = res_map.get(teacher.name.strip().casefold())
+        campus_lec: TTCampusLecturer | None = None
+        if res is not None:
+            action = str(res.get("action") or "").strip()
+            if action == "link":
+                cid = res.get("campus_lecturer_id")
+                if cid is not None:
+                    campus_lec = db.get(TTCampusLecturer, int(cid))
+            elif action == "create_new":
+                campus_lec = create_new_campus_lecturer(
+                    db, name=teacher.name, title=teacher.title, staff_id=t_staff_id
+                )
+        if campus_lec is None:
+            campus_lec = get_or_create_campus_lecturer_exact(
+                db, name=teacher.name, title=teacher.title, staff_id=t_staff_id
+            )
         if row is None:
             row = TTTeacher(
                 term_id=term.id,
@@ -370,6 +408,7 @@ def upsert_import_data_into_term(
                 available_to_minute=teacher.available_to,
                 max_minutes_per_day=teacher.max_minutes_per_day,
                 max_minutes_per_week=teacher.max_minutes_per_week,
+                campus_lecturer_id=campus_lec.id,
                 import_batch_id=import_batch_id,
             )
             db.add(row)
@@ -381,6 +420,7 @@ def upsert_import_data_into_term(
             row.available_to_minute = teacher.available_to
             row.max_minutes_per_day = teacher.max_minutes_per_day
             row.max_minutes_per_week = teacher.max_minutes_per_week
+            row.campus_lecturer_id = campus_lec.id
             row.import_batch_id = import_batch_id
         counts["teachers"] += 1
     db.flush()
@@ -653,6 +693,9 @@ class TimetableTeachersImporter:
             obj = (
                 by_staff.get(normalize_key(row["staff_id"])) if row.get("staff_id") else None
             ) or by_name.get(normalize_key(row["name"]))
+            campus_lec = get_or_create_campus_lecturer_exact(
+                db, name=row["name"], title=row["title"], staff_id=row.get("staff_id")
+            )
             if obj is None:
                 obj = TTTeacher(
                     term_id=term.id,
@@ -660,6 +703,7 @@ class TimetableTeachersImporter:
                     name=row["name"],
                     title=row["title"],
                     available_days=[1, 2, 3, 4, 5],
+                    campus_lecturer_id=campus_lec.id,
                     import_batch_id=batch.id,
                 )
                 db.add(obj)
@@ -670,6 +714,7 @@ class TimetableTeachersImporter:
                 obj.title = row["title"]
                 if row.get("staff_id"):
                     obj.staff_id = row["staff_id"]
+                obj.campus_lecturer_id = campus_lec.id
                 obj.import_batch_id = batch.id
                 updated += 1
             seen_ids.add(obj.id)
@@ -732,6 +777,14 @@ class TimetableRoomsImporter:
             is_lab = "lab" in row["room_type"].casefold()
             has_proj = any(f.casefold() == "projector" for f in row["features"])
             obj = existing.get(k)
+            campus_room = get_or_create_campus_room(
+                db,
+                code=row["code"],
+                building=row["building"],
+                capacity=row["capacity"],
+                room_type=row["room_type"],
+                features=row["features"],
+            )
             if obj is None:
                 db.add(
                     TTRoom(
@@ -743,6 +796,7 @@ class TimetableRoomsImporter:
                         is_lab=is_lab,
                         has_projector=has_proj,
                         features=row["features"],
+                        campus_room_id=campus_room.id,
                         import_batch_id=batch.id,
                     )
                 )
@@ -754,6 +808,7 @@ class TimetableRoomsImporter:
                 obj.is_lab = is_lab
                 obj.has_projector = has_proj
                 obj.features = row["features"]
+                obj.campus_room_id = campus_room.id
                 obj.import_batch_id = batch.id
                 updated += 1
         if allow_delete:

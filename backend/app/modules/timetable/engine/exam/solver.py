@@ -52,6 +52,7 @@ from ortools.sat.python import cp_model
 from ..keys import normalize_key
 from ..seeding import draw_seed
 from .models import (
+    ExamExternalBooking,
     ExamImportData,
     ExamPlacement,
     ExamRoom,
@@ -61,6 +62,7 @@ from .models import (
     exam_day_positions,
     slot_time_window,
 )
+from .validator import _booking_overlaps_slot, _canonical_exam_day_key
 
 _TIMEOUT_MSG = (
     "Exam solver reached its time limit before finding a valid schedule. "
@@ -103,6 +105,39 @@ def _solve_exam_with_cancel(
     finally:
         done.set()
         watcher.join(timeout=1.0)
+
+
+def _index_exam_external_bookings(
+    data: ExamImportData,
+) -> tuple[
+    dict[tuple[str, str], list[ExamExternalBooking]],
+    dict[tuple[str, str], list[ExamExternalBooking]],
+]:
+    room_ext: dict[tuple[str, str], list[ExamExternalBooking]] = defaultdict(list)
+    invig_ext: dict[tuple[str, str], list[ExamExternalBooking]] = defaultdict(list)
+    for b in getattr(data, "external_bookings", ()):
+        key = (normalize_key(b.resource_key), _canonical_exam_day_key(b.day))
+        if b.resource_kind == "room":
+            room_ext[key].append(b)
+        elif b.resource_kind == "invigilator":
+            invig_ext[key].append(b)
+    return room_ext, invig_ext
+
+
+def _is_ext_blocked(
+    ext_map: dict[tuple[str, str], list[ExamExternalBooking]],
+    resource_key: str,
+    day_label: str,
+    slot: ExamSlot,
+    default_dur: int,
+) -> bool:
+    if not ext_map:
+        return False
+    key = (normalize_key(resource_key), _canonical_exam_day_key(day_label))
+    for b in ext_map.get(key, ()):
+        if _booking_overlaps_slot(b, slot, default_dur):
+            return True
+    return False
 
 
 def _overlapping_cliques(slots: tuple[ExamSlot, ...], default_dur: int) -> list[tuple[int, ...]]:
@@ -307,21 +342,31 @@ def _solve_rooms_for_schedule(
     cancel_event: threading.Event | None,
 ) -> tuple[str, list[str] | None, float]:
     """Stage B: assign optimal rooms given fixed (day_idx, slot_idx) per exam."""
+    days = data.settings.exam_days
     slots = data.slots
     default_dur = int(data.settings.exam_duration_minutes)
     cliques = _overlapping_cliques(slots, default_dur)
+    room_ext, _invig_ext = (
+        _index_exam_external_bookings(data)
+        if getattr(data, "external_bookings", ())
+        else ({}, {})
+    )
     model = cp_model.CpModel()
     room_vars: list[dict[str, cp_model.IntVar]] = []
     sec_exam_indices: dict[str, list[int]] = defaultdict(list)
 
     for e_idx, exam in enumerate(data.exams):
         req_cap = exam_req_caps[e_idx]
+        d_idx, s_idx = chosen_time[e_idx]
         for sec in exam.section_codes:
             sec_exam_indices[normalize_key(sec)].append(e_idx)
         r_map: dict[str, cp_model.IntVar] = {}
         for room in rooms:
-            if room.capacity >= req_cap:
-                r_map[room.code] = model.NewBoolVar(f"er_{e_idx}_{room.code}")
+            if room.capacity < req_cap:
+                continue
+            if room_ext and _is_ext_blocked(room_ext, room.code, days[d_idx], slots[s_idx], default_dur):
+                continue
+            r_map[room.code] = model.NewBoolVar(f"er_{e_idx}_{room.code}")
         if not r_map:
             return "INFEASIBLE", None, 0.0
         model.AddExactlyOne(list(r_map.values()))
@@ -435,6 +480,9 @@ def solve_exams_joint(
             seed,
         )
 
+    has_ext = bool(getattr(data, "external_bookings", ()))
+    room_ext, invig_ext = _index_exam_external_bookings(data) if has_ext else ({}, {})
+
     model = cp_model.CpModel()
     time_vars: list[dict[tuple[int, int], cp_model.IntVar]] = []
     assign_vars: list[dict[tuple[int, int, str], cp_model.IntVar]] = []
@@ -448,10 +496,25 @@ def solve_exams_joint(
         x_map: dict[tuple[int, int, str], cp_model.IntVar] = {}
         for d_idx in allowed_days_all[e_idx]:
             for s_idx in allowed_slots_all[e_idx]:
+                if invig_ext and any(
+                    _is_ext_blocked(invig_ext, inv_name, days[d_idx], slots[s_idx], default_dur)
+                    for inv_name in exam.invigilators
+                ):
+                    continue
+                avail_rooms_here = [
+                    room
+                    for room in fitting_rooms_all[e_idx]
+                    if not (
+                        room_ext
+                        and _is_ext_blocked(room_ext, room.code, days[d_idx], slots[s_idx], default_dur)
+                    )
+                ]
+                if not avail_rooms_here:
+                    continue
                 tv = model.NewBoolVar(f"jt_{e_idx}_{d_idx}_{s_idx}")
                 t_map[(d_idx, s_idx)] = tv
                 r_vars_here: list[cp_model.IntVar] = []
-                for room in fitting_rooms_all[e_idx]:
+                for room in avail_rooms_here:
                     xv = model.NewBoolVar(f"jx_{e_idx}_{d_idx}_{s_idx}_{room.code}")
                     x_map[(d_idx, s_idx, room.code)] = xv
                     r_vars_here.append(xv)
@@ -463,6 +526,18 @@ def solve_exams_joint(
                     sec_day_vars[(normalize_key(sec), d_idx)].append(tv)
                 for inv_name in exam.invigilators:
                     invig_slot_vars[(normalize_key(inv_name), d_idx, s_idx)].append(tv)
+        if not t_map:
+            return ExamSolveResult(
+                "INFEASIBLE",
+                (),
+                int((monotonic() - started) * 1000),
+                None,
+                (
+                    f"Exam '{exam.code}' ({exam.course_name}) has no available "
+                    "(day, slot, room) after excluding other faculties' published bookings.",
+                ),
+                seed,
+            )
         model.AddExactlyOne(list(t_map.values()))
         time_vars.append(t_map)
         assign_vars.append(x_map)
@@ -644,21 +719,48 @@ def solve_exams(
             seed,
         )
 
+    has_ext = bool(getattr(data, "external_bookings", ()))
+    room_ext, invig_ext = _index_exam_external_bookings(data) if has_ext else ({}, {})
+
     model = cp_model.CpModel()
     time_vars: list[dict[tuple[int, int], cp_model.IntVar]] = []
     sec_day_vars: dict[tuple[str, int], list[cp_model.IntVar]] = defaultdict(list)
     invig_slot_vars: dict[tuple[str, int, int], list[cp_model.IntVar]] = defaultdict(list)
 
     for e_idx, exam in enumerate(data.exams):
+        req_cap = exam_req_caps[e_idx]
         t_map: dict[tuple[int, int], cp_model.IntVar] = {}
         for d_idx in allowed_days_all[e_idx]:
             for s_idx in allowed_slots_all[e_idx]:
+                if invig_ext and any(
+                    _is_ext_blocked(invig_ext, inv_name, days[d_idx], slots[s_idx], default_dur)
+                    for inv_name in exam.invigilators
+                ):
+                    continue
+                if room_ext and not any(
+                    r.capacity >= req_cap
+                    and not _is_ext_blocked(room_ext, r.code, days[d_idx], slots[s_idx], default_dur)
+                    for r in rooms
+                ):
+                    continue
                 tv = model.NewBoolVar(f"et_{e_idx}_{d_idx}_{s_idx}")
                 t_map[(d_idx, s_idx)] = tv
                 for sec in exam.section_codes:
                     sec_day_vars[(normalize_key(sec), d_idx)].append(tv)
                 for inv_name in exam.invigilators:
                     invig_slot_vars[(normalize_key(inv_name), d_idx, s_idx)].append(tv)
+        if not t_map:
+            return ExamSolveResult(
+                "INFEASIBLE",
+                (),
+                int((monotonic() - started) * 1000),
+                None,
+                (
+                    f"Exam '{exam.code}' ({exam.course_name}) has no available "
+                    "(day, slot, room) after excluding other faculties' published bookings.",
+                ),
+                seed,
+            )
         model.AddExactlyOne(list(t_map.values()))
         time_vars.append(t_map)
 
@@ -687,7 +789,19 @@ def solve_exams(
     for d_idx in range(len(days)):
         for clique in cliques:
             for thresh in cap_thresholds:
-                avail_rooms = sum(1 for r in rooms if r.capacity >= thresh)
+                if room_ext:
+                    # Necessary bound: count rooms available in at least one slot of the clique
+                    avail_rooms = sum(
+                        1
+                        for r in rooms
+                        if r.capacity >= thresh
+                        and any(
+                            not _is_ext_blocked(room_ext, r.code, days[d_idx], slots[s_idx], default_dur)
+                            for s_idx in clique
+                        )
+                    )
+                else:
+                    avail_rooms = sum(1 for r in rooms if r.capacity >= thresh)
                 demanding = [
                     time_vars[e_idx][(d_idx, s_idx)]
                     for e_idx in range(len(data.exams))

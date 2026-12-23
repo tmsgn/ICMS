@@ -278,10 +278,24 @@ def _teacher_allows(
     return teacher is not None and teacher_allows(teacher, day, start, end)
 
 
+def _index_external_bookings(data: ImportData):
+    room_ext: dict[tuple[str, int], list[object]] = defaultdict(list)
+    teacher_ext: dict[tuple[str, int], list[object]] = defaultdict(list)
+    for b in getattr(data, "external_bookings", ()):
+        key = (normalize_key(b.resource_key), int(b.day))
+        if b.resource_kind == "room":
+            room_ext[key].append(b)
+        elif b.resource_kind == "teacher":
+            teacher_ext[key].append(b)
+    return room_ext, teacher_ext
+
+
 def _build_tasks(data: ImportData) -> tuple[list[_Task], list[str]]:
     tasks: list[_Task] = []
     diagnostics: list[str] = []
     blocks = data.time_blocks
+    has_ext = bool(getattr(data, "external_bookings", ()))
+    room_ext, teacher_ext = _index_external_bookings(data) if has_ext else ({}, {})
     for session in data.sessions:
         starts = window_starts(blocks, session.consecutive_periods)
         if data.settings.band_mode:
@@ -294,6 +308,7 @@ def _build_tasks(data: ImportData) -> tuple[list[_Task], list[str]]:
             ]
         for occurrence in range(session.weekly_frequency):
             choices: list[_Choice] = []
+            ext_holders: set[str] = set()
             for day in data.settings.working_days:
                 for start_index in starts:
                     start = blocks[start_index].start
@@ -308,8 +323,29 @@ def _build_tasks(data: ImportData) -> tuple[list[_Task], list[str]]:
                         for name in session.teachers
                     ):
                         continue
+                    if has_ext:
+                        t_blocked = False
+                        for name in session.teachers:
+                            for b in teacher_ext.get((normalize_key(name), day), ()):
+                                if start < b.end and b.start < end:
+                                    t_blocked = True
+                                    ext_holders.add(b.holder_faculty)
+                                    break
+                            if t_blocked:
+                                break
+                        if t_blocked:
+                            continue
                     for room in data.rooms.values():
                         if room_fits(room, session):
+                            if has_ext:
+                                r_blocked = False
+                                for b in room_ext.get((normalize_key(room.code), day), ()):
+                                    if start < b.end and b.start < end:
+                                        r_blocked = True
+                                        ext_holders.add(b.holder_faculty)
+                                        break
+                                if r_blocked:
+                                    continue
                             choices.append(
                                 _Choice(
                                     day=day,
@@ -323,11 +359,16 @@ def _build_tasks(data: ImportData) -> tuple[list[_Task], list[str]]:
                                 )
                             )
             if not choices:
+                holder_note = (
+                    f" External bookings held by: {', '.join(sorted(ext_holders))}."
+                    if ext_holders
+                    else ""
+                )
                 diagnostics.append(
                     f"Session '{session.code}' occurrence {occurrence + 1} has no "
                     "possible day/time/room. Check the teachers' available_days and "
                     "available_from/available_to, the room type/features, and the "
-                    "working-day hours."
+                    f"working-day hours.{holder_note}"
                 )
             tasks.append(_Task(session, occurrence, tuple(choices)))
     return tasks, diagnostics

@@ -97,7 +97,7 @@ def test_exam_engine_has_no_web_db_excel_or_pdf_imports():
 
 
 def test_exam_validator_has_all_19_kinds():
-    assert len(EXAM_VALIDATOR_KINDS) == 19
+    assert len(EXAM_VALIDATOR_KINDS) == 21
     assert "unknown_section" in EXAM_VALIDATOR_KINDS
     assert "unknown_invigilator" in EXAM_VALIDATOR_KINDS
     assert "room_time_overlap" in EXAM_VALIDATOR_KINDS
@@ -106,6 +106,8 @@ def test_exam_validator_has_all_19_kinds():
     assert "fixed_slot" in EXAM_VALIDATOR_KINDS
     assert "sunday_exam" in EXAM_VALIDATOR_KINDS
     assert "min_rest_days" in EXAM_VALIDATOR_KINDS
+    assert "external_room_clash" in EXAM_VALIDATOR_KINDS
+    assert "external_invigilator_clash" in EXAM_VALIDATOR_KINDS
 
 
 def test_small_exam_schedule_solves_with_zero_violations_and_common_course_sync():

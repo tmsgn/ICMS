@@ -32,6 +32,8 @@ KINDS = (
     "band",
     "pair",
     "lab_mix",
+    "external_room_clash",
+    "external_teacher_clash",
 )
 
 
@@ -364,7 +366,50 @@ def validate(data: ImportData, placements: tuple[Placement, ...]) -> ValidationR
 
     _check_pairs(data, valid, add)
     _check_lab_mix(data, valid, add)
+    _check_external_bookings(data, valid, add)
     return ValidationReport(tuple(violations))
+
+
+def _check_external_bookings(
+    data: ImportData, valid: list[tuple[Placement, object]], add
+) -> None:
+    """Check placements against other faculties' published class/exam bookings."""
+    bookings = getattr(data, "external_bookings", ())
+    if not bookings:
+        return
+    room_ext: dict[tuple[str, int], list[object]] = defaultdict(list)
+    teacher_ext: dict[tuple[str, int], list[object]] = defaultdict(list)
+    for b in bookings:
+        key = (normalize_key(b.resource_key), int(b.day))
+        if b.resource_kind == "room":
+            room_ext[key].append(b)
+        elif b.resource_kind == "teacher":
+            teacher_ext[key].append(b)
+
+    for placement, session in valid:
+        rk = normalize_key(placement.room_code)
+        room = data.rooms.get(rk)
+        room_display = room.code if room is not None else placement.room_code
+        for b in room_ext.get((rk, placement.day), ()):
+            if _overlap(placement.start, placement.end, b.start, b.end):
+                stype = "Exam" if b.schedule_type == "exam" else "Class"
+                add(
+                    "external_room_clash",
+                    f"Room {room_display} is booked by {b.holder_faculty} ({stype}) "
+                    f"on {day_name(b.day)}, {_hhmm(b.start)}-{_hhmm(b.end)}.",
+                )
+        for t_name in session.teachers:  # type: ignore[attr-defined]
+            tk = normalize_key(t_name)
+            teacher = data.teachers.get(tk)
+            t_display = teacher.name if teacher is not None else t_name
+            for b in teacher_ext.get((tk, placement.day), ()):
+                if _overlap(placement.start, placement.end, b.start, b.end):
+                    stype = "Exam" if b.schedule_type == "exam" else "Class"
+                    add(
+                        "external_teacher_clash",
+                        f"Instructor {t_display} is booked by {b.holder_faculty} ({stype}) "
+                        f"on {day_name(b.day)}, {_hhmm(b.start)}-{_hhmm(b.end)}.",
+                    )
 
 
 def _check_pairs(data: ImportData, valid: list[tuple[Placement, object]], add) -> None:

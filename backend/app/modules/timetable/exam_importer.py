@@ -16,6 +16,7 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from .campus import get_or_create_campus_lecturer_exact
 from .display import rule_label
 from .engine.ethiopian import (
     ETHIOPIAN_MONTHS_EN,
@@ -760,14 +761,18 @@ def upsert_exam_workbook_into_term(
         k = normalize_key(inv["name"])
         seen_invigs.add(k)
         obj = existing_invigs.get(k)
+        campus_lec = get_or_create_campus_lecturer_exact(db, name=inv["name"])
         if obj is None:
             obj = TTExamInvigilator(
                 term_id=term.id,
                 name=inv["name"],
                 available_days=list(inv.get("available_days") or []),
+                campus_lecturer_id=campus_lec.id,
             )
             db.add(obj)
             existing_invigs[k] = obj
+        elif obj.campus_lecturer_id is None:
+            obj.campus_lecturer_id = campus_lec.id
     db.flush()
 
     sections_by_code = {
