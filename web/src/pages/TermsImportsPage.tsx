@@ -17,6 +17,8 @@ import {
   api,
   ApiError,
   FacultySummary,
+  LecturerMatchCandidateItem,
+  LecturerResolutionsMap,
   TermImportPreviewResponse,
   TermSummary,
 } from "../api/client";
@@ -51,6 +53,26 @@ function formatSettingValue(key: string, value: unknown): string {
   return String(value);
 }
 
+function formatCandidateDisplayName(cand: LecturerMatchCandidateItem): string {
+  const title = (cand.title || "").trim();
+  const name = (cand.canonical_name || "").trim();
+  if (!title) return name;
+  if (name.toLowerCase().startsWith(title.toLowerCase())) return name;
+  return `${title} ${name}`;
+}
+
+function formatCandidateScore(score: number): string {
+  if (!Number.isFinite(score)) return "";
+  const pct = score <= 1 ? Math.round(score * 100) : Math.round(score);
+  return `${pct}% match`;
+}
+
+function formatCandidateReason(reason: string): string {
+  const cleaned = (reason || "").trim().replace(/_/g, " ");
+  if (!cleaned) return "";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
 export function TermsImportsPage() {
   useDocumentTitle("Terms & Imports");
 
@@ -83,6 +105,7 @@ export function TermsImportsPage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<TermImportPreviewResponse | null>(null);
   const [allowDelete, setAllowDelete] = useState(false);
+  const [lecturerResolutions, setLecturerResolutions] = useState<LecturerResolutionsMap>({});
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [templateError, setTemplateError] = useState<string | null>(null);
@@ -141,6 +164,7 @@ export function TermsImportsPage() {
     setSelectedTermId(id);
     setSavedTermId(id);
     setPreview(null);
+    setLecturerResolutions({});
     setImportError(null);
     setImportSuccess(null);
   };
@@ -199,6 +223,7 @@ export function TermsImportsPage() {
     onSuccess: (data) => {
       setImportError(null);
       setImportSuccess(null);
+      setLecturerResolutions({});
       setPreview(data);
       queryClient.invalidateQueries({
         queryKey: ["timetable", "terms", data.term_id, "import-batches"],
@@ -206,6 +231,7 @@ export function TermsImportsPage() {
     },
     onError: (err: unknown) => {
       setPreview(null);
+      setLecturerResolutions({});
       setImportError(err instanceof ApiError ? err.message : "Failed to preview workbook.");
     },
   });
@@ -215,14 +241,17 @@ export function TermsImportsPage() {
       termId,
       batchId,
       del,
+      resolutions,
     }: {
       termId: number;
       batchId: number;
       del: boolean;
-    }) => api.confirmTermWorkbook(termId, batchId, del),
+      resolutions?: LecturerResolutionsMap;
+    }) => api.confirmTermWorkbook(termId, batchId, del, resolutions),
     onSuccess: (res) => {
       setImportError(null);
       setPreview(null);
+      setLecturerResolutions({});
       setSelectedFile(null);
       const summary = Object.entries(res.counts)
         .filter(([k]) => k !== "term_id")
@@ -246,6 +275,7 @@ export function TermsImportsPage() {
       api.cancelTermWorkbook(termId, batchId),
     onSuccess: (res) => {
       setPreview(null);
+      setLecturerResolutions({});
       setSelectedFile(null);
       setImportError(null);
       setImportSuccess(`Preview batch #${res.batch_id} cancelled.`);
@@ -258,6 +288,7 @@ export function TermsImportsPage() {
     },
     onError: () => {
       setPreview(null);
+      setLecturerResolutions({});
       setSelectedFile(null);
     },
   });
@@ -320,6 +351,16 @@ export function TermsImportsPage() {
 
   const terms = termsQuery.data ?? [];
   const activeTerm = terms.find((t) => t.id === selectedTermId) ?? null;
+  const matchGroups = preview?.lecturer_match_candidates ?? [];
+  const hasMatchCandidates = matchGroups.length > 0;
+  const resolvedMatchCount = matchGroups.filter((g) => {
+    const res = lecturerResolutions[g.incoming_name];
+    if (!res) return false;
+    if (res.action === "create_new") return true;
+    return res.action === "link" && typeof res.campus_lecturer_id === "number";
+  }).length;
+  const unresolvedMatchCount = matchGroups.length - resolvedMatchCount;
+  const hasUnresolvedMatches = unresolvedMatchCount > 0;
   const officerFacultyLabel =
     user?.faculty_name || user?.faculty_code || faculties[0]?.name || faculties[0]?.code || "";
   const isUnscoped403 =
@@ -714,18 +755,264 @@ export function TermsImportsPage() {
                   </div>
                 )}
 
-                <div className="row" style={{ justifyContent: "space-between", marginTop: 16 }}>
-                  <label className="check-chip">
-                    <input
-                      type="checkbox"
-                      checked={allowDelete}
-                      onChange={(e) => setAllowDelete(e.target.checked)}
-                    />
-                    <span>
-                      Remove records missing from this workbook (re-imports update and add by
-                      default)
-                    </span>
-                  </label>
+                {hasMatchCandidates && (
+                  <section
+                    aria-labelledby="lecturer-match-heading"
+                    data-testid="lecturer-match-panel"
+                    style={{
+                      marginBottom: 16,
+                      padding: 16,
+                      borderRadius: "var(--radius-md)",
+                      border: `1px solid ${hasUnresolvedMatches ? "var(--warning-border)" : "var(--success-border)"}`,
+                      background: hasUnresolvedMatches ? "var(--warning-soft)" : "var(--success-soft)",
+                    }}
+                  >
+                    <div
+                      className="row"
+                      style={{
+                        justifyContent: "space-between",
+                        alignItems: "flex-start",
+                        gap: 12,
+                        marginBottom: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div>
+                        <h4
+                          id="lecturer-match-heading"
+                          style={{
+                            margin: 0,
+                            fontSize: "0.9375rem",
+                            fontWeight: 600,
+                            color: "var(--text)",
+                          }}
+                        >
+                          Confirm similar lecturer matches (required)
+                        </h4>
+                        <p
+                          style={{
+                            margin: "4px 0 0",
+                            fontSize: "0.8125rem",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          Similar lecturers already exist in the campus directory. Nothing is
+                          auto-merged — choose whether to link each incoming lecturer to an existing
+                          record or create a separate lecturer.
+                        </p>
+                      </div>
+                      <span
+                        className={`badge ${hasUnresolvedMatches ? "badge-warning" : "badge-success"}`}
+                        data-testid="lecturer-match-progress"
+                      >
+                        {resolvedMatchCount} of {matchGroups.length} resolved
+                      </span>
+                    </div>
+
+                    <div className="stack" style={{ gap: 12, marginTop: 12 }}>
+                      {matchGroups.map((group, groupIdx) => {
+                        const current = lecturerResolutions[group.incoming_name];
+                        const isResolved =
+                          current?.action === "create_new" ||
+                          (current?.action === "link" &&
+                            typeof current.campus_lecturer_id === "number");
+                        const radioGroupName = `lecturer-match-${groupIdx}`;
+                        return (
+                          <fieldset
+                            key={group.incoming_name}
+                            data-testid={`lecturer-match-group-${groupIdx}`}
+                            style={{
+                              margin: 0,
+                              padding: "12px 14px",
+                              borderRadius: "var(--radius-sm)",
+                              border: `1px solid ${isResolved ? "var(--border-strong)" : "var(--warning-border)"}`,
+                              background: "var(--bg-surface)",
+                            }}
+                          >
+                            <legend
+                              style={{
+                                padding: "0 6px",
+                                fontSize: "0.875rem",
+                                fontWeight: 600,
+                                color: "var(--text)",
+                              }}
+                            >
+                              <span>{group.incoming_name}</span>
+                              {group.staff_id && (
+                                <span
+                                  className="mono badge badge-neutral"
+                                  style={{ marginLeft: 8, fontWeight: 500 }}
+                                >
+                                  Staff ID: {group.staff_id}
+                                </span>
+                              )}
+                            </legend>
+
+                            <div className="stack" style={{ gap: 8, marginTop: 4 }}>
+                              {group.candidates.map((cand) => {
+                                const selected =
+                                  current?.action === "link" &&
+                                  current.campus_lecturer_id === cand.campus_lecturer_id;
+                                const displayName = formatCandidateDisplayName(cand);
+                                const facultiesText = cand.faculties.join(", ");
+                                const reasonLabel = formatCandidateReason(cand.reason);
+                                const scoreLabel = formatCandidateScore(cand.score);
+                                return (
+                                  <label
+                                    key={cand.campus_lecturer_id}
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "flex-start",
+                                      gap: 10,
+                                      padding: "8px 10px",
+                                      borderRadius: "var(--radius-sm)",
+                                      border: `1px solid ${selected ? "var(--brand-border)" : "var(--border)"}`,
+                                      background: selected ? "var(--brand-soft)" : "var(--bg-subtle)",
+                                      cursor: "pointer",
+                                      color: "var(--text)",
+                                    }}
+                                  >
+                                    <input
+                                      type="radio"
+                                      name={radioGroupName}
+                                      checked={selected}
+                                      onChange={() =>
+                                        setLecturerResolutions((prev) => ({
+                                          ...prev,
+                                          [group.incoming_name]: {
+                                            action: "link",
+                                            campus_lecturer_id: cand.campus_lecturer_id,
+                                          },
+                                        }))
+                                      }
+                                      style={{
+                                        marginTop: 3,
+                                        accentColor: "var(--brand)",
+                                        flexShrink: 0,
+                                      }}
+                                    />
+                                    <span
+                                      style={{
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        gap: 4,
+                                        minWidth: 0,
+                                      }}
+                                    >
+                                      <span style={{ fontSize: "0.84rem", fontWeight: 500 }}>
+                                        Link to existing campus lecturer:{" "}
+                                        <strong>{displayName}</strong>
+                                        {facultiesText ? ` (${facultiesText})` : ""}
+                                      </span>
+                                      <span
+                                        style={{
+                                          display: "flex",
+                                          flexWrap: "wrap",
+                                          alignItems: "center",
+                                          gap: 6,
+                                          fontSize: "0.75rem",
+                                          color: "var(--text-secondary)",
+                                        }}
+                                      >
+                                        {cand.staff_id && (
+                                          <span className="mono badge badge-neutral">
+                                            ID: {cand.staff_id}
+                                          </span>
+                                        )}
+                                        {(reasonLabel || scoreLabel) && (
+                                          <span className="badge badge-warning">
+                                            {[reasonLabel, scoreLabel].filter(Boolean).join(" · ")}
+                                          </span>
+                                        )}
+                                      </span>
+                                    </span>
+                                  </label>
+                                );
+                              })}
+
+                              <label
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 10,
+                                  padding: "8px 10px",
+                                  borderRadius: "var(--radius-sm)",
+                                  border: `1px solid ${
+                                    current?.action === "create_new"
+                                      ? "var(--brand-border)"
+                                      : "var(--border)"
+                                  }`,
+                                  background:
+                                    current?.action === "create_new"
+                                      ? "var(--brand-soft)"
+                                      : "var(--bg-subtle)",
+                                  cursor: "pointer",
+                                  color: "var(--text)",
+                                }}
+                              >
+                                <input
+                                  type="radio"
+                                  name={radioGroupName}
+                                  checked={current?.action === "create_new"}
+                                  onChange={() =>
+                                    setLecturerResolutions((prev) => ({
+                                      ...prev,
+                                      [group.incoming_name]: { action: "create_new" },
+                                    }))
+                                  }
+                                  style={{ accentColor: "var(--brand)", flexShrink: 0 }}
+                                />
+                                <span style={{ fontSize: "0.84rem", fontWeight: 500 }}>
+                                  Create as separate lecturer
+                                </span>
+                              </label>
+                            </div>
+                          </fieldset>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                <div
+                  className="row"
+                  style={{
+                    justifyContent: "space-between",
+                    alignItems: "flex-end",
+                    marginTop: 16,
+                    gap: 12,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div className="stack" style={{ gap: 8 }}>
+                    <label className="check-chip">
+                      <input
+                        type="checkbox"
+                        checked={allowDelete}
+                        onChange={(e) => setAllowDelete(e.target.checked)}
+                      />
+                      <span>
+                        Remove records missing from this workbook (re-imports update and add by
+                        default)
+                      </span>
+                    </label>
+                    {preview.ok && hasUnresolvedMatches && (
+                      <p
+                        role="status"
+                        data-testid="lecturer-match-helper"
+                        style={{
+                          margin: 0,
+                          fontSize: "0.8125rem",
+                          color: "var(--warning)",
+                          fontWeight: 500,
+                        }}
+                      >
+                        Confirm Import is disabled until all {unresolvedMatchCount} remaining
+                        similar lecturer match{unresolvedMatchCount === 1 ? " is" : "es are"}{" "}
+                        resolved above.
+                      </p>
+                    )}
+                  </div>
 
                   <div className="row">
                     <button
@@ -739,12 +1026,13 @@ export function TermsImportsPage() {
                     <button
                       type="button"
                       className="btn btn-primary"
-                      disabled={!preview.ok || confirmMutation.isPending}
+                      disabled={!preview.ok || confirmMutation.isPending || hasUnresolvedMatches}
                       onClick={() =>
                         confirmMutation.mutate({
                           termId: preview.term_id,
                           batchId: preview.batch_id,
                           del: allowDelete,
+                          resolutions: hasMatchCandidates ? lecturerResolutions : undefined,
                         })
                       }
                     >
@@ -879,6 +1167,7 @@ export function TermsImportsPage() {
                     const val = e.target.value ? Number(e.target.value) : null;
                     setFilterFacultyId(val);
                     setPreview(null);
+                    setLecturerResolutions({});
                   }}
                 >
                   <option value="">All faculties</option>

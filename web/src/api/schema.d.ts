@@ -1058,6 +1058,18 @@ export interface components {
             /** File */
             file: string;
         };
+        /** ConfirmImportRequest */
+        ConfirmImportRequest: {
+            /**
+             * Allow Delete
+             * @default false
+             */
+            allow_delete: boolean;
+            /** Lecturer Resolutions */
+            lecturer_resolutions?: {
+                [key: string]: components["schemas"]["LecturerResolutionItem"];
+            } | null;
+        };
         /** CreateFacultyRequest */
         CreateFacultyRequest: {
             /** Code */
@@ -1207,6 +1219,16 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** LecturerResolutionItem */
+        LecturerResolutionItem: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "link" | "create_new";
+            /** Campus Lecturer Id */
+            campus_lecturer_id?: number | null;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -1952,7 +1974,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ConfirmImportRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

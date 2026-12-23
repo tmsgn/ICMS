@@ -239,6 +239,29 @@ export interface ImportSettingChange {
   new_value: unknown;
 }
 
+export interface LecturerMatchCandidateItem {
+  campus_lecturer_id: number;
+  canonical_name: string;
+  title: string;
+  staff_id: string | null;
+  faculties: string[];
+  score: number;
+  reason: string;
+}
+
+export interface LecturerMatchGroup {
+  incoming_name: string;
+  staff_id: string | null;
+  candidates: LecturerMatchCandidateItem[];
+}
+
+export interface LecturerResolution {
+  action: "link" | "create_new";
+  campus_lecturer_id?: number;
+}
+
+export type LecturerResolutionsMap = Record<string, LecturerResolution>;
+
 export interface TermImportPreviewResponse {
   batch_id: number;
   term_id: number;
@@ -259,6 +282,7 @@ export interface TermImportPreviewResponse {
   duplicates?: Array<{ row: number; key: string; message: string }>;
   changed_values?: Array<{ row: number; changes: Record<string, { old: unknown; new: unknown }> }>;
   looks_like_exam_sheet?: boolean;
+  lecturer_match_candidates?: LecturerMatchGroup[];
 }
 
 export interface ImportBatchItem {
@@ -531,6 +555,8 @@ export interface TermRoom {
   capacity: number;
   room_type: string;
   display_name: string;
+  canonical_code?: string;
+  campus_room_id?: number | null;
 }
 
 export interface TermRoomUpsertPayload {
@@ -828,10 +854,23 @@ export const api = {
     });
   },
 
-  confirmTermWorkbook: (termId: number, batchId: number, allowDelete = false) =>
+  confirmTermWorkbook: (
+    termId: number,
+    batchId: number,
+    allowDelete = false,
+    lecturerResolutions?: LecturerResolutionsMap
+  ) =>
     apiRequest<{ batch_id: number; term_id: number; status: string; counts: Record<string, number> }>(
       `/timetable/terms/${termId}/import/${batchId}/confirm?allow_delete=${allowDelete}`,
-      { method: "POST" }
+      lecturerResolutions !== undefined
+        ? {
+            method: "POST",
+            body: {
+              allow_delete: allowDelete,
+              lecturer_resolutions: lecturerResolutions,
+            },
+          }
+        : { method: "POST" }
     ),
 
   cancelTermWorkbook: (termId: number, batchId: number) =>

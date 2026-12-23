@@ -76,6 +76,9 @@ const FALLBACK_RULE_LABELS: Record<string, string> = {
   teacher_clash: "Instructor double-booked",
   room_clash: "Room double-booked",
   group_clash: "Student group clash",
+  external_room_clash: "Room booked by another faculty",
+  external_teacher_clash: "Instructor booked by another faculty",
+  external_invigilator_clash: "Invigilator booked by another faculty",
   lunch: "Overlaps lunch break",
   lunch_overlap: "Overlaps lunch break",
   day: "Invalid teaching day",
@@ -225,6 +228,7 @@ export function VersionViewerPage() {
   const [actionBanner, setActionBanner] = useState<{
     kind: "success" | "error";
     text: string;
+    violations?: ViolationItem[];
   } | null>(null);
   const [examExportFormat, setExamExportFormat] = useState<"pdf" | "excel" | null>(null);
   const [examSearch, setExamSearch] = useState("");
@@ -659,10 +663,15 @@ export function VersionViewerPage() {
       refreshAllVersionData();
     },
     onError: (err) => {
+      const info = extractRejectInfo(err);
       setActionBanner({
         kind: "error",
-        text: err instanceof ApiError ? err.message : "Could not publish version.",
+        text: err instanceof ApiError ? info.message : "Could not publish version.",
+        violations: info.violations.length > 0 ? info.violations : undefined,
       });
+      if (err instanceof ApiError && err.status === 409) {
+        refreshAllVersionData();
+      }
     },
   });
 
@@ -1034,13 +1043,33 @@ export function VersionViewerPage() {
         <div
           className={`alert ${actionBanner.kind === "success" ? "alert-success" : "alert-error"}`}
           role={actionBanner.kind === "error" ? "alert" : "status"}
+          data-testid={actionBanner.kind === "error" ? "action-error-banner" : "action-success-banner"}
         >
           {actionBanner.kind === "success" ? (
             <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
           ) : (
             <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
           )}
-          <div className="alert-body">{actionBanner.text}</div>
+          <div className="alert-body">
+            {actionBanner.violations && actionBanner.violations.length > 0 ? (
+              <>
+                <strong>{actionBanner.text}</strong>
+                <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                  {actionBanner.violations.map((v, idx) => (
+                    <li key={`${v.kind}-${idx}`} style={{ marginBottom: 4 }}>
+                      <span className="badge badge-danger" style={{ marginRight: 6 }}>
+                        {getRuleLabel(v.kind, v.rule_label)}
+                      </span>
+                      <code className="rule-id-muted">({v.kind})</code>{" "}
+                      <span>{v.display_message || v.message}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              actionBanner.text
+            )}
+          </div>
         </div>
       )}
 

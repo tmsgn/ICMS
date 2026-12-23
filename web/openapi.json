@@ -773,6 +773,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ConfirmImportRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3454,6 +3471,31 @@
         ],
         "title": "Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post"
       },
+      "ConfirmImportRequest": {
+        "properties": {
+          "allow_delete": {
+            "type": "boolean",
+            "title": "Allow Delete",
+            "default": false
+          },
+          "lecturer_resolutions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/LecturerResolutionItem"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lecturer Resolutions"
+          }
+        },
+        "type": "object",
+        "title": "ConfirmImportRequest"
+      },
       "CreateFacultyRequest": {
         "properties": {
           "code": {
@@ -3887,6 +3929,34 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "LecturerResolutionItem": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "link",
+              "create_new"
+            ],
+            "title": "Action"
+          },
+          "campus_lecturer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campus Lecturer Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "LecturerResolutionItem"
       },
       "LoginRequest": {
         "properties": {

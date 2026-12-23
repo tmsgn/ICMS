@@ -26,6 +26,9 @@ export interface ExamMoveModalProps {
 const FALLBACK_EXAM_RULE_LABELS: Record<string, string> = {
   room_clash: "Room double-booked",
   room_time_overlap: "Room time overlap",
+  external_room_clash: "Room booked by another faculty",
+  external_teacher_clash: "Instructor booked by another faculty",
+  external_invigilator_clash: "Invigilator booked by another faculty",
   room: "Unknown room",
   room_capacity: "Room capacity too small",
   invigilator_clash: "Invigilator double-booked",
