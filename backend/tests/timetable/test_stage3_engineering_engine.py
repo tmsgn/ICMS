@@ -987,3 +987,56 @@ def test_exam_solver_global_infeasible_names_external_blocking_faculties() -> No
         assert "Civil Engineering" in joined
         assert "Inv Shared" in joined
         assert "Mechanical Engineering" in joined
+
+
+def test_exam_solver_global_infeasible_ethiopian_date_external_diagnostics() -> None:
+    """Ethiopian-formatted exam dates must match canonical eth: keys in blocker diagnostics."""
+    from app.modules.timetable.engine.exam import (
+        ExamExternalBooking,
+        ExamImportData,
+        ExamInvigilator,
+        ExamItem,
+        ExamRoom,
+        ExamSection,
+        ExamSettings,
+        ExamSlot,
+        solve_exams,
+        solve_exams_joint,
+    )
+
+    # Term uses "10/5/2019", external booking uses equivalent "10/05/2019"
+    # (both canonicalize to "eth:2019-5-10"; raw normalize_key would NOT match!).
+    data = ExamImportData(
+        settings=ExamSettings("Eth Exam Blocked", ("10/5/2019",), solver_time_limit_seconds=5, exam_duration_minutes=90),
+        slots=(
+            ExamSlot("S1", "Morning", 0, 2, start_minute=510, duration_minutes=90),
+            ExamSlot("S2", "Afternoon", 1, 3, start_minute=840, duration_minutes=90),
+        ),
+        rooms={
+            normalize_key("EH1"): ExamRoom("EH1", "Main", 60, 2),
+            normalize_key("EH2"): ExamRoom("EH2", "Main", 60, 3),
+        },
+        sections={
+            normalize_key("EE-2A"): ExamSection("EE-2A", "Electrical", 2, 40, "EE 2A", 2),
+            normalize_key("EE-2B"): ExamSection("EE-2B", "Electrical", 2, 40, "EE 2B", 3),
+        },
+        invigilators={
+            normalize_key("Inv Eth"): ExamInvigilator("Inv Eth", ("10/5/2019",), 2),
+        },
+        exams=(
+            ExamItem("EX1", "EE201", "Signals", ("EE-2A",), "", ("Inv Eth",), 40, 2),
+            ExamItem("EX2", "EE202", "Control", ("EE-2B",), "", ("Inv Eth",), 40, 3),
+        ),
+        external_bookings=(
+            ExamExternalBooking("room", "EH1", "10/05/2019", 510, 600, "S1", "Civil Engineering", "exam", "Statics"),
+            ExamExternalBooking("invigilator", "Inv Eth", "10/05/2019", 510, 600, "S1", "Chemical Engineering", "exam", "Kinetics"),
+        ),
+    )
+    for fn in (solve_exams, solve_exams_joint):
+        res = fn(data)
+        assert res.status == "INFEASIBLE"
+        joined = "\n".join(res.diagnostics)
+        assert "EH1" in joined, joined
+        assert "Civil Engineering" in joined, joined
+        assert "Inv Eth" in joined, joined
+        assert "Chemical Engineering" in joined, joined

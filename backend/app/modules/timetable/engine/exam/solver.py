@@ -370,7 +370,7 @@ def _exam_external_blocker_diagnostics(data: ExamImportData) -> tuple[str, ...]:
         blocked = 0
         holders: dict[str, int] = defaultdict(int)
         for d in exam_days:
-            dk = normalize_key(d)
+            dk = _canonical_exam_day_key(d)
             bookings = room_ext.get((r_key, dk), ())
             if not bookings:
                 continue
@@ -412,15 +412,15 @@ def _exam_external_blocker_diagnostics(data: ExamImportData) -> tuple[str, ...]:
         if inv is None:
             continue
         allowed_day_keys = (
-            {normalize_key(d) for d in inv.available_days}
+            {_canonical_exam_day_key(d) for d in inv.available_days}
             if inv.available_days
-            else {normalize_key(d) for d in exam_days}
+            else {_canonical_exam_day_key(d) for d in exam_days}
         )
         avail = 0
         blocked = 0
         holders: dict[str, int] = defaultdict(int)
         for d in exam_days:
-            dk = normalize_key(d)
+            dk = _canonical_exam_day_key(d)
             if dk not in allowed_day_keys:
                 continue
             bookings = invig_ext.get((i_key, dk), ())
