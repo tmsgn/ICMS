@@ -192,6 +192,7 @@ export interface TermSummary {
 }
 
 export interface TermSettings {
+  working_days?: number[];
   solver_time_limit_seconds: number;
   w_gap: number;
   w_day_length: number;
@@ -201,6 +202,8 @@ export interface TermSettings {
   w_afternoon: number;
   w_start: number;
   band_mode: boolean;
+  allow_single_period_in_band_mode?: boolean;
+  allow_cross_band_sessions?: boolean;
   one_lab_per_half_day: boolean;
   random_seed: number | null;
   exam_duration_minutes?: number;
@@ -344,6 +347,13 @@ export interface VersionSummary {
   metrics?: VersionSummaryMetrics;
 }
 
+export interface ReservedSlotInfo {
+  day: number;
+  start: number;
+  end: number;
+  label: string;
+}
+
 export interface VersionResourcesResponse {
   version_id: number;
   term_id: number;
@@ -354,6 +364,8 @@ export interface VersionResourcesResponse {
     department: string;
     program: string;
     year: number;
+    home_rooms?: string[];
+    reserved_slots?: ReservedSlotInfo[];
   }>;
   teachers: Array<{
     key: string;
@@ -366,6 +378,7 @@ export interface VersionResourcesResponse {
     display_name: string;
     building: string;
     room_type: string;
+    room_types?: string[];
     capacity: number;
   }>;
 }
@@ -387,6 +400,9 @@ export interface OfficerGridEntry {
   session_type: string;
   group: string | null;
   pair_key?: string | null;
+  parallel_lab_key?: string | null;
+  teacher_roles?: Record<string, string>;
+  instructor_attends_lab?: boolean;
   is_lab_pair?: boolean;
   is_combined?: boolean;
   teachers: string[];
@@ -399,7 +415,7 @@ export interface OfficerGridEntry {
 }
 
 export interface OfficerGridCell {
-  type: "time" | "empty" | "lunch" | "session";
+  type: "time" | "empty" | "lunch" | "reserved" | "session";
   code?: string;
   label?: string;
   time?: string;
@@ -554,6 +570,7 @@ export interface TermRoom {
   building: string;
   capacity: number;
   room_type: string;
+  room_types?: string[];
   display_name: string;
   canonical_code?: string;
   campus_room_id?: number | null;
@@ -564,6 +581,7 @@ export interface TermRoomUpsertPayload {
   building?: string;
   capacity: number;
   room_type?: string;
+  room_types?: string[] | null;
   display_name?: string;
 }
 
@@ -787,9 +805,11 @@ export interface PublicDepartment {
 }
 
 export interface PublicGridCell {
-  type: "time" | "empty" | "lunch" | "session";
+  type: "time" | "empty" | "lunch" | "reserved" | "session";
   label?: string;
   time?: string;
+  day?: number;
+  start_block?: string;
   rowspan?: number;
   colspan?: number;
   lines?: string[];

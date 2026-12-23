@@ -1326,6 +1326,8 @@ export interface components {
              * @default lecture_hall
              */
             room_type: string;
+            /** Room Types */
+            room_types?: string[] | null;
             /**
              * Display Name
              * @default
@@ -1334,6 +1336,8 @@ export interface components {
         };
         /** TermSettingsPayload */
         TermSettingsPayload: {
+            /** Working Days */
+            working_days?: number[];
             /**
              * Solver Time Limit Seconds
              * @default 120
@@ -1379,6 +1383,16 @@ export interface components {
              * @default false
              */
             band_mode: boolean;
+            /**
+             * Allow Single Period In Band Mode
+             * @default true
+             */
+            allow_single_period_in_band_mode: boolean;
+            /**
+             * Allow Cross Band Sessions
+             * @default false
+             */
+            allow_cross_band_sessions: boolean;
             /**
              * One Lab Per Half Day
              * @default true
@@ -1426,6 +1440,8 @@ export interface components {
         };
         /** TermSettingsUpdateRequest */
         TermSettingsUpdateRequest: {
+            /** Working Days */
+            working_days?: number[] | null;
             /** Solver Time Limit Seconds */
             solver_time_limit_seconds?: number | null;
             /** W Gap */
@@ -1444,6 +1460,10 @@ export interface components {
             w_start?: number | null;
             /** Band Mode */
             band_mode?: boolean | null;
+            /** Allow Single Period In Band Mode */
+            allow_single_period_in_band_mode?: boolean | null;
+            /** Allow Cross Band Sessions */
+            allow_cross_band_sessions?: boolean | null;
             /** One Lab Per Half Day */
             one_lab_per_half_day?: boolean | null;
             /** Random Seed */

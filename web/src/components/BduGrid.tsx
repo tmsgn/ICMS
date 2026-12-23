@@ -56,7 +56,30 @@ export const BDU_DAYS: Array<{ num: number; name: string }> = [
   { num: 3, name: "Wednesday" },
   { num: 4, name: "Thursday" },
   { num: 5, name: "Friday" },
+  { num: 6, name: "Saturday" },
 ];
+
+export interface GridTimeLabel {
+  code: string;
+  label: string;
+}
+
+/** Extract period codes and time labels strictly from the API grid response. */
+export function extractGridTimeLabels(grid?: OfficerGridResponse | null): GridTimeLabel[] {
+  if (!grid) return [];
+  const result: GridTimeLabel[] = [];
+  const seen = new Set<string>();
+  for (const row of grid.rows) {
+    const timeCell = row.find((c) => c.type === "time");
+    if (!timeCell) continue;
+    const code = (timeCell.code || "").trim();
+    const label = (timeCell.label || timeCell.time || code).trim();
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+    result.push({ code, label });
+  }
+  return result;
+}
 
 export function blockCodeForStartMinute(startMin: number): string {
   const found = BDU_TEACHING_BLOCKS.find((b) => b.startMin === startMin);
@@ -67,18 +90,40 @@ export function entryKey(p: { session_code: string; occurrence: number }): strin
   return `${p.session_code}#${p.occurrence}`;
 }
 
+function isPracticalSessionType(raw: string): boolean {
+  return /\bprac\b|\bpractical\b/i.test(raw);
+}
+
 function sessionToneClass(typeOrLines: string | string[]): string {
   const text = Array.isArray(typeOrLines) ? typeOrLines.join(" ").toLowerCase() : typeOrLines.toLowerCase();
-  if (/\blab\b/.test(text)) return "bdu-cell-lab";
+  if (/\blab\b|\bprac\b|\bpractical\b/.test(text)) return "bdu-cell-lab";
   if (/\btut\b|\btutorial\b/.test(text) && !/\blec\b/.test(text)) return "bdu-cell-tut";
   return "bdu-cell-lec";
 }
 
 function agendaToneClass(lines: string[]): string {
   const text = lines.join(" ").toLowerCase();
-  if (/\blab\b/.test(text)) return "agenda-card-lab";
+  if (/\blab\b|\bprac\b|\bpractical\b/.test(text)) return "agenda-card-lab";
   if (/\btut\b|\btutorial\b/.test(text) && !/\blec\b/.test(text)) return "agenda-card-tut";
   return "";
+}
+
+function formatTeacherWithRole(name: string, roles?: Record<string, string>): string {
+  if (!roles) return name;
+  const rawRole = roles[name];
+  if (!rawRole) return name;
+  const norm = rawRole.trim().toLowerCase();
+  if (norm === "ta") return `${name} (TA)`;
+  if (norm === "instructor" || norm === "main" || norm === "lecturer") return name;
+  const pretty = rawRole
+    .trim()
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+  return pretty ? `${name} (${pretty})` : name;
+}
+
+function hasReservedCells(rows: Array<Array<{ type: string }>>): boolean {
+  return rows.some((row) => row.some((c) => c.type === "reserved"));
 }
 
 export function formatReasonLine(ruleLabel: string | undefined, detail: string): string {
@@ -100,7 +145,13 @@ export function formatMoreRooms(validCount: number): string {
   return extra === 1 ? " · 1 more room" : ` · ${extra} more rooms`;
 }
 
-export function GridLegend({ showDragHint = false }: { showDragHint?: boolean }) {
+export function GridLegend({
+  showDragHint = false,
+  showReserved = false,
+}: {
+  showDragHint?: boolean;
+  showReserved?: boolean;
+}) {
   return (
     <div className="grid-legend no-print" aria-label="Session type legend">
       <span className="legend-item">
@@ -113,8 +164,20 @@ export function GridLegend({ showDragHint = false }: { showDragHint?: boolean })
       </span>
       <span className="legend-item">
         <span className="legend-swatch" style={{ background: "var(--lab-border)" }} />
-        Lab
+        Lab / Prac
       </span>
+      {showReserved && (
+        <span className="legend-item">
+          <span
+            className="legend-swatch"
+            style={{
+              background: "var(--reserved-bg)",
+              border: "1px solid var(--reserved-border)",
+            }}
+          />
+          Reserved
+        </span>
+      )}
       {showDragHint && (
         <span className="legend-item" style={{ marginLeft: "auto" }}>
           Drag a session to see valid (green), swap (amber), and hatched blocked slots, or use{" "}
@@ -189,11 +252,26 @@ function DraggableSessionCard({
       </div>
 
       <div className="cell-tags">
-        {entry.session_type && <span className="cell-tag">{entry.session_type}</span>}
+        {entry.session_type && (
+          <span
+            className={`cell-tag${isPracticalSessionType(entry.session_type) ? " cell-tag-prac" : ""}`}
+          >
+            {entry.session_type}
+          </span>
+        )}
         {entry.group && <span className="cell-tag">{entry.group}</span>}
         {entry.is_lab_pair && (
           <span className="cell-unit-pill" title="Moves G1 and G2 labs together">
             G1/G2 Pair
+          </span>
+        )}
+        {entry.parallel_lab_key && (
+          <span
+            className="cell-unit-pill"
+            title={`Synchronized parallel lab group: ${entry.parallel_lab_key}`}
+            data-testid={`parallel-lab-pill-${entry.session_code}-${entry.occurrence}`}
+          >
+            Parallel
           </span>
         )}
         {entry.is_combined && (
@@ -205,7 +283,14 @@ function DraggableSessionCard({
       </div>
 
       {gridKind !== "teacher" && entry.teachers.length > 0 && (
-        <div className="cell-meta">{entry.teachers.join(", ")}</div>
+        <div className="cell-meta">
+          {entry.teachers.map((t) => formatTeacherWithRole(t, entry.teacher_roles)).join(", ")}
+          {entry.instructor_attends_lab === false &&
+            entry.teacher_roles &&
+            Object.values(entry.teacher_roles).some((r) => r.trim().toLowerCase() === "ta") && (
+              <span className="cell-role-note"> · TA-led</span>
+            )}
+        </div>
       )}
       {gridKind !== "section" && entry.sections.length > 0 && (
         <div className="cell-meta">{entry.sections.join(", ")}</div>
@@ -633,9 +718,15 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
     return uniq.size;
   }, [feasibility]);
 
+  const showReserved = useMemo(() => hasReservedCells(grid.rows), [grid.rows]);
+  const isSixDay = grid.days.length >= 6;
+
   const tableContent = (
     <div className="bdu-grid-wrap">
-      <table className="bdu-grid" aria-label={`${grid.label} Timetable`}>
+      <table
+        className={`bdu-grid${isSixDay ? " bdu-grid-6day" : ""}`}
+        aria-label={`${grid.label} Timetable`}
+      >
         <thead>
           <tr>
             <th className="bdu-time-col">Time (EC)</th>
@@ -665,6 +756,22 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
                     return (
                       <td key={cIdx} colSpan={cell.colspan ?? grid.days.length + 1}>
                         {text}
+                      </td>
+                    );
+                  }
+                  if (cell.type === "reserved") {
+                    const resLabel = cell.label || cell.lines?.[0] || "Reserved";
+                    return (
+                      <td
+                        key={cIdx}
+                        rowSpan={cell.rowspan ?? 1}
+                        colSpan={cell.colspan ?? 1}
+                        className="bdu-cell-reserved"
+                        aria-label={`Reserved slot: ${resLabel}`}
+                        data-testid={`reserved-cell-${cell.day ?? "d"}-${cell.start_block ?? rIdx}`}
+                      >
+                        <div className="reserved-cell-label">{resLabel}</div>
+                        <div className="reserved-cell-tag">Reserved</div>
                       </td>
                     );
                   }
@@ -743,7 +850,7 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
   if (!interactive) {
     return (
       <div>
-        <GridLegend />
+        <GridLegend showReserved={showReserved} />
         {tableContent}
       </div>
     );
@@ -763,7 +870,7 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
       }}
     >
       <div>
-        <GridLegend showDragHint={!locked} />
+        <GridLegend showDragHint={!locked} showReserved={showReserved} />
 
         {/* Live Drag Inspector HUD (moves to top when hovering bottom rows P8-P10 so it never covers target) */}
         {activeEntry && (
@@ -910,6 +1017,7 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
 interface DayAgendaItem {
   timeRange: string;
   isLunch?: boolean;
+  isReserved?: boolean;
   lines: string[];
   rowIndex: number;
 }
@@ -933,7 +1041,7 @@ function extractPublicDayAgenda(timetable: PublicSectionTimetable): Record<strin
     if (lunchCell) {
       for (const d of days) {
         result[d].push({
-          timeRange: lunchCell.time || "6:30-7:30",
+          timeRange: lunchCell.time || "",
           isLunch: true,
           lines: [lunchCell.label || "Lunch break"],
           rowIndex: rIdx,
@@ -958,7 +1066,7 @@ function extractPublicDayAgenda(timetable: PublicSectionTimetable): Record<strin
         }
       }
 
-      if (cell.type === "session") {
+      if (cell.type === "session" || cell.type === "reserved") {
         const startLabel = rowTimeLabels[rIdx] || "";
         const endLabel =
           rowTimeLabels[Math.min(rowTimeLabels.length - 1, rIdx + rowspan - 1)] || startLabel;
@@ -967,20 +1075,32 @@ function extractPublicDayAgenda(timetable: PublicSectionTimetable): Record<strin
         const timeRange =
           rowspan > 1 && startPart && endPart ? `${startPart}-${endPart}` : startLabel;
 
-        const rawLines = cell.lines ?? [];
-        const groups: string[][] = [[]];
-        for (const line of rawLines) {
-          if (line === "") {
-            groups.push([]);
-          } else {
-            groups[groups.length - 1].push(line);
+        if (cell.type === "reserved") {
+          const resLabel = cell.label || cell.lines?.[0] || "Reserved";
+          for (let cc = dayCol; cc < Math.min(days.length, dayCol + colspan); cc++) {
+            result[days[cc]].push({
+              timeRange,
+              isReserved: true,
+              lines: [resLabel],
+              rowIndex: rIdx,
+            });
           }
-        }
-        for (let cc = dayCol; cc < Math.min(days.length, dayCol + colspan); cc++) {
-          const dayName = days[cc];
-          for (const g of groups) {
-            if (g.length > 0) {
-              result[dayName].push({ timeRange, lines: g, rowIndex: rIdx });
+        } else {
+          const rawLines = cell.lines ?? [];
+          const groups: string[][] = [[]];
+          for (const line of rawLines) {
+            if (line === "") {
+              groups.push([]);
+            } else {
+              groups[groups.length - 1].push(line);
+            }
+          }
+          for (let cc = dayCol; cc < Math.min(days.length, dayCol + colspan); cc++) {
+            const dayName = days[cc];
+            for (const g of groups) {
+              if (g.length > 0) {
+                result[dayName].push({ timeRange, lines: g, rowIndex: rIdx });
+              }
             }
           }
         }
@@ -1051,8 +1171,23 @@ export function BduPublicDayAgenda({ timetable }: { timetable: PublicSectionTime
             if (item.isLunch) {
               return (
                 <div key={`lunch-${idx}`} className="agenda-card agenda-card-lunch">
-                  <span className="mono">{item.timeRange}</span> — {item.lines[0]}
+                  {item.timeRange ? (
+                    <>
+                      <span className="mono">{item.timeRange}</span> — {item.lines[0]}
+                    </>
+                  ) : (
+                    item.lines[0]
+                  )}
                 </div>
+              );
+            }
+            if (item.isReserved) {
+              return (
+                <article key={`res-${idx}`} className="agenda-card agenda-card-reserved">
+                  <div className="agenda-time">{item.timeRange} EC</div>
+                  <div className="cell-course">{item.lines[0]}</div>
+                  <div className="reserved-cell-tag">Reserved</div>
+                </article>
               );
             }
             return (
@@ -1074,11 +1209,16 @@ export function BduPublicDayAgenda({ timetable }: { timetable: PublicSectionTime
 }
 
 export function BduPublicGrid({ timetable }: { timetable: PublicSectionTimetable }) {
+  const showReserved = useMemo(() => hasReservedCells(timetable.rows), [timetable.rows]);
+  const isSixDay = timetable.days.length >= 6;
   return (
     <div>
-      <GridLegend />
+      <GridLegend showReserved={showReserved} />
       <div className="bdu-grid-wrap">
-        <table className="bdu-grid" aria-label={`${timetable.section.display_name} Timetable`}>
+        <table
+          className={`bdu-grid${isSixDay ? " bdu-grid-6day" : ""}`}
+          aria-label={`${timetable.section.display_name} Timetable`}
+        >
           <thead>
             <tr>
               <th className="bdu-time-col">Time (EC)</th>
@@ -1107,6 +1247,21 @@ export function BduPublicGrid({ timetable }: { timetable: PublicSectionTimetable
                       return (
                         <td key={cIdx} colSpan={cell.colspan ?? timetable.days.length + 1}>
                           {text}
+                        </td>
+                      );
+                    }
+                    if (cell.type === "reserved") {
+                      const resLabel = cell.label || cell.lines?.[0] || "Reserved";
+                      return (
+                        <td
+                          key={cIdx}
+                          rowSpan={cell.rowspan ?? 1}
+                          colSpan={cell.colspan ?? 1}
+                          className="bdu-cell-reserved"
+                          aria-label={`Reserved slot: ${resLabel}`}
+                        >
+                          <div className="reserved-cell-label">{resLabel}</div>
+                          <div className="reserved-cell-tag">Reserved</div>
                         </td>
                       );
                     }

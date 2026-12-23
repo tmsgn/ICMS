@@ -772,9 +772,33 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                       </div>
                     </div>
                     {activeJob?.error_message && (
-                      <div className="alert alert-error" style={{ marginTop: 12, marginBottom: 0 }}>
+                      <div
+                        className="alert alert-error"
+                        role="alert"
+                        style={{ marginTop: 12, marginBottom: 0 }}
+                      >
                         <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
                         <div className="alert-body">{activeJob.error_message}</div>
+                      </div>
+                    )}
+                    {activeJob?.diagnostics && activeJob.diagnostics.length > 0 && (
+                      <div
+                        className="alert alert-error diagnostics-alert"
+                        role="alert"
+                        data-testid="exam-job-diagnostics-list"
+                        style={{ marginTop: 12, marginBottom: 0 }}
+                      >
+                        <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                        <div className="alert-body">
+                          <strong style={{ display: "block", marginBottom: 6 }}>
+                            Blocking issues / solver diagnostics ({activeJob.diagnostics.length})
+                          </strong>
+                          <ul className="diagnostics-list">
+                            {activeJob.diagnostics.map((d, idx) => (
+                              <li key={idx}>{d}</li>
+                            ))}
+                          </ul>
+                        </div>
                       </div>
                     )}
                   </div>

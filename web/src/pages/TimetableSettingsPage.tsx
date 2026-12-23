@@ -125,7 +125,17 @@ const NUMERIC_SETTINGS: ReadonlyArray<NumericSettingSpec> = [
 
 const SEED_MAX = 2_147_483_646;
 
+const WORKING_DAY_OPTIONS: ReadonlyArray<{ num: number; short: string; label: string }> = [
+  { num: 1, short: "Mon", label: "Monday" },
+  { num: 2, short: "Tue", label: "Tuesday" },
+  { num: 3, short: "Wed", label: "Wednesday" },
+  { num: 4, short: "Thu", label: "Thursday" },
+  { num: 5, short: "Fri", label: "Friday" },
+  { num: 6, short: "Sat", label: "Saturday" },
+];
+
 type FormDraft = {
+  working_days: number[];
   solver_time_limit_seconds: string;
   w_gap: string;
   w_day_length: string;
@@ -135,6 +145,8 @@ type FormDraft = {
   w_afternoon: string;
   w_start: string;
   band_mode: boolean;
+  allow_single_period_in_band_mode: boolean;
+  allow_cross_band_sessions: boolean;
   one_lab_per_half_day: boolean;
   random_seed: string;
   exam_duration_minutes: string;
@@ -146,7 +158,12 @@ type FormDraft = {
 };
 
 function toDraft(s: TermSettings): FormDraft {
+  const days =
+    Array.isArray(s.working_days) && s.working_days.length > 0
+      ? [...new Set(s.working_days.map(Number).filter((d) => d >= 1 && d <= 6))].sort((a, b) => a - b)
+      : [1, 2, 3, 4, 5];
   return {
+    working_days: days,
     solver_time_limit_seconds: String(s.solver_time_limit_seconds),
     w_gap: String(s.w_gap),
     w_day_length: String(s.w_day_length),
@@ -156,6 +173,8 @@ function toDraft(s: TermSettings): FormDraft {
     w_afternoon: String(s.w_afternoon),
     w_start: String(s.w_start),
     band_mode: s.band_mode,
+    allow_single_period_in_band_mode: s.allow_single_period_in_band_mode ?? true,
+    allow_cross_band_sessions: s.allow_cross_band_sessions ?? false,
     one_lab_per_half_day: s.one_lab_per_half_day,
     random_seed: s.random_seed === null ? "" : String(s.random_seed),
     exam_duration_minutes: String(s.exam_duration_minutes ?? 90),
@@ -169,6 +188,9 @@ function toDraft(s: TermSettings): FormDraft {
 
 function validateDraft(draft: FormDraft): Record<string, string> {
   const errs: Record<string, string> = {};
+  if (!draft.working_days || draft.working_days.length === 0) {
+    errs.working_days = "Select at least one working day (Mon–Sat).";
+  }
   for (const spec of NUMERIC_SETTINGS) {
     const raw = draft[spec.key].trim();
     if (raw === "" || !/^-?\d+$/.test(raw)) {
@@ -266,6 +288,7 @@ export function TimetableSettingsPage() {
     setBanner(null);
     const seedRaw = draft.random_seed.trim();
     saveMutation.mutate({
+      working_days: [...draft.working_days].sort((a, b) => a - b),
       solver_time_limit_seconds: Number(draft.solver_time_limit_seconds),
       w_gap: Number(draft.w_gap),
       w_day_length: Number(draft.w_day_length),
@@ -275,6 +298,8 @@ export function TimetableSettingsPage() {
       w_afternoon: Number(draft.w_afternoon),
       w_start: Number(draft.w_start),
       band_mode: draft.band_mode,
+      allow_single_period_in_band_mode: draft.allow_single_period_in_band_mode,
+      allow_cross_band_sessions: draft.allow_cross_band_sessions,
       one_lab_per_half_day: draft.one_lab_per_half_day,
       random_seed: seedRaw === "" ? null : Number(seedRaw),
       exam_duration_minutes: Number(draft.exam_duration_minutes),
@@ -494,6 +519,66 @@ export function TimetableSettingsPage() {
                 </div>
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 680 }}>
+                  <fieldset
+                    style={{
+                      margin: 0,
+                      padding: "12px 14px",
+                      borderRadius: "var(--radius-md)",
+                      border: `1px solid ${errors.working_days ? "var(--danger)" : "var(--border)"}`,
+                      background: "var(--bg-subtle)",
+                    }}
+                    aria-describedby={errors.working_days ? "setting-working_days-error" : "setting-working_days-help"}
+                  >
+                    <legend
+                      style={{
+                        padding: "0 4px",
+                        fontSize: "0.875rem",
+                        fontWeight: 600,
+                        color: "var(--text)",
+                      }}
+                    >
+                      Working days (Mon–Sat)
+                    </legend>
+                    <div className="row" style={{ gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+                      {WORKING_DAY_OPTIONS.map((d) => {
+                        const checked = draft.working_days.includes(d.num);
+                        return (
+                          <label key={d.num} className="check-chip" htmlFor={`setting-day-${d.num}`}>
+                            <input
+                              id={`setting-day-${d.num}`}
+                              type="checkbox"
+                              checked={checked}
+                              aria-label={d.label}
+                              onChange={() => {
+                                setBanner(null);
+                                const next = checked
+                                  ? draft.working_days.filter((x) => x !== d.num)
+                                  : [...draft.working_days, d.num].sort((a, b) => a - b);
+                                setDraft({ ...draft, working_days: next });
+                              }}
+                            />
+                            <span>{d.short}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <p
+                      id="setting-working_days-help"
+                      style={{ margin: "8px 0 0", fontSize: "0.78rem", color: "var(--text-secondary)" }}
+                    >
+                      Enable Saturday for faculties that schedule classes six days a week. At least one day is required.
+                    </p>
+                    {errors.working_days && (
+                      <p
+                        id="setting-working_days-error"
+                        role="alert"
+                        style={{ margin: "6px 0 0", fontSize: "0.78rem", color: "var(--danger)", fontWeight: 500 }}
+                      >
+                        {errors.working_days}
+                      </p>
+                    )}
+                  </fieldset>
+
                   <label
                     htmlFor="setting-band_mode"
                     style={{
@@ -524,6 +609,74 @@ export function TimetableSettingsPage() {
                       <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
                         Align every class and lab to Bahir Dar University&apos;s 2+3 morning and 2+3
                         afternoon bands (never crossing lunch).
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    htmlFor="setting-allow_single_period_in_band_mode"
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      padding: "12px 14px",
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg-subtle)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      id="setting-allow_single_period_in_band_mode"
+                      type="checkbox"
+                      checked={draft.allow_single_period_in_band_mode}
+                      onChange={(e) => {
+                        setBanner(null);
+                        setDraft({ ...draft, allow_single_period_in_band_mode: e.target.checked });
+                      }}
+                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
+                    />
+                    <span>
+                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
+                        Allow 1-period sessions in band mode
+                      </strong>
+                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                        When enabled, single-period tutorials or lectures may be placed in any valid
+                        period while time-band alignment is active.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    htmlFor="setting-allow_cross_band_sessions"
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      padding: "12px 14px",
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg-subtle)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      id="setting-allow_cross_band_sessions"
+                      type="checkbox"
+                      checked={draft.allow_cross_band_sessions}
+                      onChange={(e) => {
+                        setBanner(null);
+                        setDraft({ ...draft, allow_cross_band_sessions: e.target.checked });
+                      }}
+                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
+                    />
+                    <span>
+                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
+                        Allow sessions to span across bands (never lunch)
+                      </strong>
+                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
+                        Permit multi-period sessions (such as long labs or workshops) to cross the
+                        mid-morning or mid-afternoon band boundary while still never crossing lunch.
                       </span>
                     </span>
                   </label>

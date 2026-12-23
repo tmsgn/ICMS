@@ -4178,6 +4178,20 @@
             "title": "Room Type",
             "default": "lecture_hall"
           },
+          "room_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Types"
+          },
           "display_name": {
             "type": "string",
             "title": "Display Name",
@@ -4193,6 +4207,13 @@
       },
       "TermSettingsPayload": {
         "properties": {
+          "working_days": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Working Days"
+          },
           "solver_time_limit_seconds": {
             "type": "integer",
             "maximum": 600.0,
@@ -4252,6 +4273,16 @@
           "band_mode": {
             "type": "boolean",
             "title": "Band Mode",
+            "default": false
+          },
+          "allow_single_period_in_band_mode": {
+            "type": "boolean",
+            "title": "Allow Single Period In Band Mode",
+            "default": true
+          },
+          "allow_cross_band_sessions": {
+            "type": "boolean",
+            "title": "Allow Cross Band Sessions",
             "default": false
           },
           "one_lab_per_half_day": {
@@ -4337,6 +4368,20 @@
       },
       "TermSettingsUpdateRequest": {
         "properties": {
+          "working_days": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Days"
+          },
           "solver_time_limit_seconds": {
             "anyOf": [
               {
@@ -4451,6 +4496,28 @@
               }
             ],
             "title": "Band Mode"
+          },
+          "allow_single_period_in_band_mode": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Single Period In Band Mode"
+          },
+          "allow_cross_band_sessions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Cross Band Sessions"
           },
           "one_lab_per_half_day": {
             "anyOf": [

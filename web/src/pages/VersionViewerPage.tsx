@@ -42,6 +42,7 @@ import {
   BduOfficerGrid,
   blockCodeForStartMinute,
   entryKey,
+  extractGridTimeLabels,
   formatReasonLine,
 } from "../components/BduGrid";
 import { ExamMoveModal } from "../components/ExamMoveModal";
@@ -94,6 +95,8 @@ const FALLBACK_RULE_LABELS: Record<string, string> = {
   unknown_session: "Unknown course session",
   band: "Outside allowed teaching band",
   pair: "Lab pair must stay together",
+  parallel_lab: "Parallel labs must run at the same time",
+  section_reserved: "Overlaps section reserved slot",
   lab_mix: "Only one lab allowed per half-day",
   invigilator_clash: "Invigilator double-booked",
   invigilator_availability: "Invigilator unavailable",
@@ -474,6 +477,35 @@ export function VersionViewerPage() {
     swapSecondKey,
   ]);
 
+  const moveDayOptions = useMemo(() => {
+    const grid = gridQuery.data;
+    if (grid && grid.days.length > 0) {
+      const nums =
+        grid.day_numbers && grid.day_numbers.length === grid.days.length
+          ? grid.day_numbers
+          : grid.days.map((_, idx) => idx + 1);
+      return grid.days.map((name, idx) => ({ num: nums[idx], name }));
+    }
+    return BDU_DAYS;
+  }, [gridQuery.data]);
+
+  const movePeriodOptions = useMemo(() => {
+    const fromGrid = extractGridTimeLabels(gridQuery.data);
+    if (fromGrid.length === 0) {
+      return BDU_TEACHING_BLOCKS.map((b) => ({ code: b.code, label: b.ethiopianLabel }));
+    }
+    const apiByCode = new Map(fromGrid.map((t) => [t.code, t.label]));
+    const merged = BDU_TEACHING_BLOCKS.map((b) => ({
+      code: b.code,
+      label: apiByCode.get(b.code) ?? b.ethiopianLabel,
+    }));
+    const known = new Set(merged.map((m) => m.code));
+    for (const t of fromGrid) {
+      if (!known.has(t.code)) merged.push(t);
+    }
+    return merged;
+  }, [gridQuery.data]);
+
   const applyMoveMutation = useMutation({
     mutationFn: (vars: {
       session_code: string;
@@ -499,9 +531,9 @@ export function VersionViewerPage() {
     onSuccess: (res, vars) => {
       setAdjustError(null);
       setDropNotice(null);
-      const dName = BDU_DAYS.find((d) => d.num === vars.day)?.name ?? `Day ${vars.day}`;
-      const blk = BDU_TEACHING_BLOCKS.find((b) => b.code === vars.start_block);
-      const timeStr = blk ? `${blk.ethiopianLabel} EC` : vars.start_block;
+      const dName = moveDayOptions.find((d) => d.num === vars.day)?.name ?? `Day ${vars.day}`;
+      const blk = movePeriodOptions.find((b) => b.code === vars.start_block);
+      const timeStr = blk ? `${blk.label} EC` : vars.start_block;
       const msg =
         res.display_message ||
         `Moved session to ${dName}, ${timeStr} in ${vars.room_code} (0 violations).`;
@@ -1339,7 +1371,9 @@ export function VersionViewerPage() {
                             {r.display_name && r.display_name !== r.code
                               ? ` — ${r.display_name}`
                               : ""}{" "}
-                            ({humanizeToken(r.room_type)}, cap {r.capacity})
+                            ({(r.room_types && r.room_types.length > 0 ? r.room_types : [r.room_type])
+                              .map((rt) => humanizeToken(rt))
+                              .join(" / ")}, cap {r.capacity})
                           </option>
                         ))}
                       </select>
@@ -1584,7 +1618,7 @@ export function VersionViewerPage() {
                             disabled={isPublished}
                             onChange={(e) => setMoveDay(Number(e.target.value))}
                           >
-                            {BDU_DAYS.map((d) => (
+                            {moveDayOptions.map((d) => (
                               <option key={d.num} value={d.num}>
                                 {d.name}
                               </option>
@@ -1601,9 +1635,9 @@ export function VersionViewerPage() {
                             disabled={isPublished}
                             onChange={(e) => setMoveStartBlock(e.target.value)}
                           >
-                            {BDU_TEACHING_BLOCKS.map((b) => (
+                            {movePeriodOptions.map((b) => (
                               <option key={b.code} value={b.code}>
-                                {b.code} ({b.ethiopianLabel})
+                                {b.code} ({b.label})
                               </option>
                             ))}
                           </select>
