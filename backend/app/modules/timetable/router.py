@@ -514,6 +514,11 @@ def create_term(
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND, detail="Faculty not found."
                 )
+            if not faculty.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot create a term for an inactive faculty.",
+                )
         else:
             faculty = get_or_create_default_faculty(db)
     else:
@@ -528,10 +533,10 @@ def create_term(
                 detail="You do not have permission to create a term for another faculty.",
             )
         faculty = db.get(Faculty, user.faculty_id)
-        if faculty is None:
+        if faculty is None or not faculty.is_active:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Your assigned faculty does not exist.",
+                detail="Your assigned faculty is inactive or missing.",
             )
 
     clean_name = payload.name.strip()

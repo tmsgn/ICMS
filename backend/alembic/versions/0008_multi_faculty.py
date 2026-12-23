@@ -168,6 +168,7 @@ def upgrade() -> None:
         op.drop_table("tt_departments")
         op.rename_table("_tt_departments_new", "tt_departments")
         op.create_index("ix_tt_departments_faculty_id", "tt_departments", ["faculty_id"])
+        op.execute(sa.text("PRAGMA foreign_keys=ON"))
     else:
         # PostgreSQL / other SQLAlchemy dialects
         op.add_column("tt_terms", sa.Column("faculty_id", sa.Integer(), nullable=True))
@@ -265,6 +266,7 @@ def downgrade() -> None:
         op.drop_index("ix_tt_terms_faculty_id", table_name="tt_terms")
         op.drop_table("tt_terms")
         op.rename_table("_tt_terms_old", "tt_terms")
+        op.execute(sa.text("PRAGMA foreign_keys=ON"))
     else:
         op.drop_constraint("uq_tt_departments_faculty_code", "tt_departments", type_="unique")
         op.drop_constraint("fk_tt_departments_faculty_id", "tt_departments", type_="foreignkey")

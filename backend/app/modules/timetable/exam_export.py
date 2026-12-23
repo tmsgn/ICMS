@@ -6,6 +6,7 @@ from datetime import date, datetime
 from io import BytesIO
 import re
 from typing import Literal
+from xml.sax.saxutils import escape
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -202,7 +203,7 @@ def export_exam_pdf(
         "ExamSub", fontName="Times-Bold", fontSize=11, leading=14, alignment=1
     )
     org_header = (
-        f"Bahir Dar University — {faculty_name.strip()}"
+        escape(f"Bahir Dar University — {faculty_name.strip()}")
         if faculty_name and faculty_name.strip()
         else None
     )

@@ -739,3 +739,98 @@ def test_public_faculty_filtering_and_exports_include_faculty_name(mf_env) -> No
         assert "Faculty of Engineering" in all_text
     finally:
         wb_ex.close()
+
+
+def test_generic_imports_blocked_for_timetable_officers_and_faculty_name_xml_escaped(mf_env) -> None:
+    """Prevent cross-faculty bypass via /imports/timetable_* and XML crashes in exam PDF headers."""
+    client = mf_env["client"]
+    db = mf_env["db"]
+    eng_fac = mf_env["eng"]
+    _, admin_h = mf_env["admin"]
+    _, off_a_h = mf_env["off_a"]
+    _, off_b_h = mf_env["off_b"]
+    _, unscoped_h = mf_env["unscoped"]
+
+    files = {
+        "file": (
+            "t.xlsx",
+            template_bytes(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    }
+    # Officer A creates a term and exam preview batch on /timetable/terms/{id}/exams/import/preview
+    term_a_id = client.post(
+        "/timetable/terms", headers=off_a_h, json={"name": "Bypass Guard Term"}
+    ).json()["id"]
+    prev_ex = client.post(
+        f"/timetable/terms/{term_a_id}/exams/import/preview", headers=off_a_h, files=files
+    )
+    assert prev_ex.status_code == 200
+    batch_id = prev_ex.json()["batch_id"]
+
+    # ALL 5 generic /imports/timetable_* kinds MUST return 403 for officers (scoped or unscoped)!
+    for kind in (
+        "timetable_workbook",
+        "timetable_courses",
+        "timetable_teachers",
+        "timetable_rooms",
+        "timetable_exam_workbook",
+    ):
+        for label, hdr in (("officer_a", off_a_h), ("officer_b", off_b_h), ("unscoped", unscoped_h)):
+            assert client.get(f"/imports/{kind}/batches", headers=hdr).status_code == 403, (label, kind)
+            assert client.post(f"/imports/{kind}/preview", headers=hdr, files=files).status_code == 403, (label, kind)
+            assert client.post(f"/imports/{kind}/{batch_id}/cancel", headers=hdr).status_code == 403, (label, kind)
+            assert client.post(f"/imports/{kind}/{batch_id}/confirm", headers=hdr).status_code == 403, (label, kind)
+
+    # Admin still retains access to generic /imports/timetable_* listings
+    assert client.get("/imports/timetable_exam_workbook/batches", headers=admin_h).status_code == 200
+
+    # Inactive faculty rejected on POST /timetable/terms (even for admin)
+    eng_fac.is_active = False
+    db.commit()
+    assert (
+        client.post(
+            "/timetable/terms",
+            headers=admin_h,
+            json={"name": "Inactive Fac Term", "faculty_id": eng_fac.id},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post("/timetable/terms", headers=off_b_h, json={"name": "Officer Inactive"}).status_code
+        == 403
+    )
+    eng_fac.is_active = True
+    db.commit()
+
+    # XML special characters in faculty name must not crash ReportLab exam PDF export
+    xml_fac = Faculty(
+        code="COMPUTING_INFO",
+        name="Faculty of Computing & Informatics <BDU>",
+        short_name="C&I",
+        is_active=True,
+    )
+    db.add(xml_fac)
+    db.commit()
+    tid = client.post(
+        "/timetable/terms",
+        headers=admin_h,
+        json={"name": "XML Escape Term", "faculty_id": xml_fac.id},
+    ).json()["id"]
+    bid = client.post(f"/timetable/terms/{tid}/import/preview", headers=admin_h, files=files).json()["batch_id"]
+    client.post(f"/timetable/terms/{tid}/import/{bid}/confirm", headers=admin_h)
+    client.post(f"/timetable/terms/{tid}/exams/from-offerings/confirm", headers=admin_h)
+    ej = client.post(
+        f"/timetable/terms/{tid}/exams/generate",
+        headers=admin_h,
+        json={"time_limit_seconds": 10, "random_seed": 1},
+    ).json()
+    done_e = _poll_job(client, ej["job_id"], admin_h)
+    assert done_e["status"] == "done"
+    ex_pdf = client.get(
+        f"/timetable/versions/{done_e['version_id']}/export/exam-pdf?layout=bdu", headers=admin_h
+    )
+    assert ex_pdf.status_code == 200
+    with pymupdf.open(stream=ex_pdf.content, filetype="pdf") as doc:
+        txt = doc[0].get_text()
+        assert "Faculty of Computing & Informatics <BDU>" in txt

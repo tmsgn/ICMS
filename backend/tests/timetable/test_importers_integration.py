@@ -159,7 +159,7 @@ def test_courses_teachers_rooms_importers_errors_duplicates_and_reimport(imp_env
     assert len(rooms) == 1 and rooms[0].has_projector is True
 
 
-def test_timetable_import_routes_enforce_timetable_officer_and_admin_only(imp_env) -> None:
+def test_timetable_import_routes_enforce_admin_only_to_prevent_cross_faculty_bypass(imp_env) -> None:
     db, client = imp_env
     raw = template_bytes()
     files = {"file": ("tt.xlsx", raw, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
@@ -182,5 +182,7 @@ def test_timetable_import_routes_enforce_timetable_officer_and_admin_only(imp_en
         db.refresh(u)
         hdr = {"Authorization": f"Bearer {create_access_token(u)}"}
         resp = client.post("/imports/timetable_workbook/preview", headers=hdr, files=files)
-        expected = 200 if role in {ROLE_TIMETABLE_OFFICER, ROLE_ADMIN} else 403
+        # Generic /imports/timetable_* routes are admin-only; timetable_officers must use
+        # faculty-scoped /timetable/terms/{term_id}/import/* and /exams/import/* routes.
+        expected = 200 if role == ROLE_ADMIN else 403
         assert resp.status_code == expected, (role, resp.status_code)

@@ -32,7 +32,7 @@ from .models import (
 )
 from .repository import get_or_create_department
 
-TIMETABLE_IMPORT_ROLES: tuple[str, ...] = (ROLE_TIMETABLE_OFFICER, ROLE_ADMIN)
+TIMETABLE_IMPORT_ROLES: tuple[str, ...] = (ROLE_ADMIN,)
 
 WORKBOOK_SETTING_DEFAULTS: dict[str, Any] = {
     "solver_time_limit_seconds": 120,
