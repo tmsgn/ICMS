@@ -72,6 +72,8 @@ class Teacher:
     max_minutes_per_day: int | None
     max_minutes_per_week: int | None
     row: int
+    # Optional university staff ID; used only for exact campus-lecturer linking.
+    staff_id: str = ""
 
 
 @dataclass(frozen=True)

@@ -348,6 +348,10 @@ def _sort_placements(
     return tuple(placements)
 
 
+# Fallback label when an external booking has no holder faculty name recorded.
+_UNKNOWN_HOLDER = "another faculty"
+
+
 def _exam_external_blocker_diagnostics(data: ExamImportData) -> tuple[str, ...]:
     """Summarize shared halls and invigilators blocked by other faculties on global INFEASIBLE."""
     ext_bookings = getattr(data, "external_bookings", ())
@@ -376,9 +380,9 @@ def _exam_external_blocker_diagnostics(data: ExamImportData) -> tuple[str, ...]:
                 continue
             for sl in slots:
                 holders_here = {
-                    b.holder_faculty
+                    (b.holder_faculty or _UNKNOWN_HOLDER)
                     for b in bookings
-                    if _booking_overlaps_slot(b, sl, default_dur) and b.holder_faculty
+                    if _booking_overlaps_slot(b, sl, default_dur)
                 }
                 if holders_here:
                     blocked += 1
@@ -429,9 +433,9 @@ def _exam_external_blocker_diagnostics(data: ExamImportData) -> tuple[str, ...]:
                 if not bookings:
                     continue
                 holders_here = {
-                    b.holder_faculty
+                    (b.holder_faculty or _UNKNOWN_HOLDER)
                     for b in bookings
-                    if _booking_overlaps_slot(b, sl, default_dur) and b.holder_faculty
+                    if _booking_overlaps_slot(b, sl, default_dur)
                 }
                 if holders_here:
                     blocked += 1

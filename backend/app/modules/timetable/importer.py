@@ -334,13 +334,16 @@ def _parse_settings(
         parsed: list[int] = []
         for part in split_list(raw):
             day = _as_integer(part)
-            if day is None or not 1 <= day <= 7:
+            # Keep consistent with the API (router._validate_working_days):
+            # 1=Monday .. 6=Saturday; Sunday (7) is not a teaching day.
+            if day is None or not 1 <= day <= 6:
                 errors.append(
                     Issue(
                         "Settings",
                         row,
                         "value",
-                        f"Invalid working day {part!r}; use numbers 1-7 separated by commas.",
+                        f"Invalid working day {part!r}; use numbers 1-6 "
+                        "(1=Monday .. 6=Saturday) separated by commas.",
                     )
                 )
             elif day in parsed:
@@ -682,6 +685,7 @@ def _parse_teachers(
     warnings: list[Issue],
 ) -> dict[str, Teacher]:
     teachers: dict[str, Teacher] = {}
+    staff_ids_seen: dict[str, Teacher] = {}
     for reader in _iter_rows("Teachers", rows, headers, errors):
         name = reader.text("name")
         if not name:
@@ -752,10 +756,30 @@ def _parse_teachers(
                 "max_minutes_per_week", required=False
             ),
             row=reader.row,
+            staff_id=_staff_id_text(reader.raw("staff_id")),
         )
+        if teacher.staff_id:
+            sid_key = teacher.staff_id.casefold()
+            first_with_sid = staff_ids_seen.get(sid_key)
+            if first_with_sid is not None:
+                reader.error(
+                    "staff_id",
+                    f"Staff ID '{teacher.staff_id}' is already used by "
+                    f"'{first_with_sid.name}' (row {first_with_sid.row}); "
+                    "each lecturer needs a unique staff_id.",
+                )
+                continue
+            staff_ids_seen[sid_key] = teacher
         teachers[key] = teacher
     _warn_near_duplicate_teachers(teachers, warnings)
     return teachers
+
+
+def _staff_id_text(value: object) -> str:
+    """Return an optional staff ID as text (numeric Excel cells keep no '.0')."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return _text(value)
 
 
 _TEACHER_HONORIFIC_RE = re.compile(

@@ -313,6 +313,8 @@ def _build_tasks(data: ImportData) -> tuple[list[_Task], list[str]]:
         for occurrence in range(session.weekly_frequency):
             choices: list[_Choice] = []
             ext_holders: set[str] = set()
+            ext_blocked_rooms: set[str] = set()
+            ext_blocked_teachers: set[str] = set()
             reserved_blocked = 0
             for day in data.settings.working_days:
                 for start_index in starts:
@@ -340,7 +342,8 @@ def _build_tasks(data: ImportData) -> tuple[list[_Task], list[str]]:
                             for b in teacher_ext.get((normalize_key(name), day), ()):
                                 if start < b.end and b.start < end:
                                     t_blocked = True
-                                    ext_holders.add(b.holder_faculty)
+                                    ext_holders.add(b.holder_faculty or _UNKNOWN_HOLDER)
+                                    ext_blocked_teachers.add(name)
                                     break
                             if t_blocked:
                                 break
@@ -353,7 +356,8 @@ def _build_tasks(data: ImportData) -> tuple[list[_Task], list[str]]:
                                 for b in room_ext.get((normalize_key(room.code), day), ()):
                                     if start < b.end and b.start < end:
                                         r_blocked = True
-                                        ext_holders.add(b.holder_faculty)
+                                        ext_holders.add(b.holder_faculty or _UNKNOWN_HOLDER)
+                                        ext_blocked_rooms.add(room.code)
                                         break
                                 if r_blocked:
                                     continue
@@ -370,10 +374,23 @@ def _build_tasks(data: ImportData) -> tuple[list[_Task], list[str]]:
                                 )
                             )
             if not choices:
+                detail_parts: list[str] = []
+                if ext_blocked_rooms:
+                    detail_parts.append(
+                        f"room(s) {', '.join(sorted(ext_blocked_rooms))}"
+                    )
+                if ext_blocked_teachers:
+                    detail_parts.append(
+                        f"lecturer(s) {', '.join(sorted(ext_blocked_teachers))}"
+                    )
                 holder_note = (
-                    f" External bookings held by: {', '.join(sorted(ext_holders))}."
-                    if ext_holders
-                    else ""
+                    f" External bookings on {' and '.join(detail_parts)} held by: {', '.join(sorted(ext_holders))}."
+                    if ext_holders and detail_parts
+                    else (
+                        f" External bookings held by: {', '.join(sorted(ext_holders))}."
+                        if ext_holders
+                        else ""
+                    )
                 )
                 reserved_note = (
                     f" {reserved_blocked} slot(s) blocked by section reserved slots."
@@ -937,6 +954,10 @@ def _gap_percent(objective: float | None, bound: float | None) -> float | None:
     return abs(objective - bound) / max(abs(objective), 1e-9) * 100.0
 
 
+# Fallback label when an external booking has no holder faculty name recorded.
+_UNKNOWN_HOLDER = "another faculty"
+
+
 def _external_blocker_diagnostics(data: ImportData) -> list[str]:
     """Explain which other faculties occupy shared rooms or lecturers on global INFEASIBLE."""
     ext_bookings = getattr(data, "external_bookings", ())
@@ -972,9 +993,9 @@ def _external_blocker_diagnostics(data: ImportData) -> list[str]:
                 continue
             for blk_idx, blk in teaching:
                 holders_here = {
-                    b.holder_faculty
+                    (b.holder_faculty or _UNKNOWN_HOLDER)
                     for b in bookings
-                    if blk.start < b.end and b.start < blk.end and b.holder_faculty
+                    if blk.start < b.end and b.start < blk.end
                 }
                 if holders_here:
                     blocked_cells.add((int(day), blk_idx))
@@ -1058,9 +1079,9 @@ def _external_blocker_diagnostics(data: ImportData) -> list[str]:
                 if not bookings:
                     continue
                 holders_here = {
-                    b.holder_faculty
+                    (b.holder_faculty or _UNKNOWN_HOLDER)
                     for b in bookings
-                    if blk.start < b.end and b.start < blk.end and b.holder_faculty
+                    if blk.start < b.end and b.start < blk.end
                 }
                 if holders_here:
                     blocked_count += 1

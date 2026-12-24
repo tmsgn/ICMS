@@ -723,33 +723,38 @@ def test_importer_and_db_roundtrip_all_engineering_columns(api_env) -> None:
         # Custom P3 label 3:50-4:40
         wb["TimeBlocks"].cell(row=4, column=6, value="3:50-4:40")
 
+        def _col(ws, name: str) -> int:
+            for c_idx in range(1, ws.max_column + 1):
+                if str(ws.cell(row=1, column=c_idx).value or "").strip().casefold() == name.casefold():
+                    return c_idx
+            new_idx = ws.max_column + 1
+            ws.cell(row=1, column=new_idx, value=name)
+            return new_idx
+
         ws_r = wb["Rooms"]
-        ws_r.cell(row=1, column=7, value="room_types")
-        ws_r.cell(row=2, column=7, value="lecture_hall, project_lab")
+        ws_r.cell(row=2, column=_col(ws_r, "room_types"), value="lecture_hall, project_lab")
         ws_r.append(["LAB-3", "Eng Bld", 40, "project_lab", "GPU", "Lab 3", "project_lab"])
 
         ws_s = wb["Sections"]
-        ws_s.cell(row=1, column=9, value="home_room")
-        ws_s.cell(row=1, column=10, value="reserved_slots")
-        ws_s.cell(row=2, column=9, value="LH-1, LAB-1")
-        ws_s.cell(row=2, column=10, value="1:P1-P2(Lab Prep); 6:P4-P5(Reserved)")
+        ws_s.cell(row=2, column=_col(ws_s, "home_room"), value="LH-1, LAB-1")
+        ws_s.cell(row=2, column=_col(ws_s, "reserved_slots"), value="1:P1-P2(Lab Prep); 6:P4-P5(Reserved)")
 
         ws_t = wb["Teachers"]
         ws_t.append(["Eng TA 001", "Mr.", "1,2,3,4,5,6", None, None, 360, 1200])
 
         ws_ses = wb["Sessions"]
-        ws_ses.cell(row=1, column=15, value="parallel_lab_key")
-        ws_ses.cell(row=1, column=16, value="teacher_roles")
-        ws_ses.cell(row=1, column=17, value="instructor_attends_lab")
+        c_pk = _col(ws_ses, "parallel_lab_key")
+        c_tr = _col(ws_ses, "teacher_roles")
+        c_att = _col(ws_ses, "instructor_attends_lab")
         # Change SE301-LAB-G1 / G2 to parallel rotating labs (different room types OK) with prac + TA!
         ws_ses.cell(row=3, column=4, value="prac")
         ws_ses.cell(row=3, column=10, value="Sara Tesfaye, Eng TA 001")
-        ws_ses.cell(row=3, column=15, value="ROT-1")
-        ws_ses.cell(row=3, column=16, value="Sara Tesfaye:instructor; Eng TA 001:ta")
-        ws_ses.cell(row=3, column=17, value="no")
+        ws_ses.cell(row=3, column=c_pk, value="ROT-1")
+        ws_ses.cell(row=3, column=c_tr, value="Sara Tesfaye:instructor; Eng TA 001:ta")
+        ws_ses.cell(row=3, column=c_att, value="no")
         ws_ses.cell(row=4, column=4, value="prac")
-        ws_ses.cell(row=4, column=15, value="ROT-1")
-        ws_ses.cell(row=4, column=17, value="yes")
+        ws_ses.cell(row=4, column=c_pk, value="ROT-1")
+        ws_ses.cell(row=4, column=c_att, value="yes")
 
     parsed = read_workbook(BytesIO(_wb_bytes(_mod)))
     assert parsed.ok, [e.as_dict() for e in parsed.errors]

@@ -153,8 +153,8 @@ WIDTHS = {
 
 COLUMN_NOTES = {
     "Settings": {
-        "key": "One of: title, working_days, solver_time_limit_seconds, ethiopian_time_labels, band_mode, w_gap, w_day_length, w_home_room, w_extra_room, w_room_switch, w_afternoon, one_lab_per_half_day, w_start, random_seed. Deprecated and ignored: regen_tolerance_percent, regen_min_change_percent (old workbooks still load).",
-        "value": "The setting value. Working days use 1=Monday ... 7=Sunday.",
+        "key": "One of: title, working_days, solver_time_limit_seconds, ethiopian_time_labels, band_mode, allow_single_period_in_band_mode, allow_cross_band_sessions, w_gap, w_day_length, w_home_room, w_extra_room, w_room_switch, w_afternoon, one_lab_per_half_day, w_start, random_seed. Deprecated and ignored: regen_tolerance_percent, regen_min_change_percent (old workbooks still load).",
+        "value": "The setting value. Working days use 1=Monday ... 6=Saturday (Sunday excluded).",
     },
     "TimeBlocks": {
         "code": "Short label shown in the timetable, e.g. P1 or LUNCH.",
@@ -167,7 +167,8 @@ COLUMN_NOTES = {
     "Teachers": {
         "name": "Full teacher name. Must match the Sessions.teachers cell (case-insensitive).",
         "title": "Optional title such as Dr. or Mrs.",
-        "available_days": "Comma list 1-7. Blank means every working day.",
+        "staff_id": "Optional unique university staff ID used for exact cross-faculty lecturer matching (never auto-merged by fuzzy name).",
+        "available_days": "Comma list 1-6 (Mon-Sat). Blank means every working day.",
         "available_from": "Earliest available time. Blank means the whole day. Set both from and to.",
         "available_to": "Latest available time. Blank means the whole day.",
         "max_minutes_per_day": "Optional daily teaching limit in minutes.",
@@ -177,7 +178,8 @@ COLUMN_NOTES = {
         "code": "Unique room code shown in the timetable.",
         "building": "Optional building name.",
         "capacity": "Number of students the room holds.",
-        "room_type": "Room type, e.g. lecture_hall or project_lab. Matched case-insensitively.",
+        "room_type": "Primary room type, e.g. lecture_hall or project_lab. Arbitrary custom strings allowed, matched case-insensitively.",
+        "room_types": "Optional comma list of additional room types supported by a multi-use room (e.g. lecture_hall,computer_lab). Merged with room_type.",
         "features": "Optional comma list, e.g. PROJECTOR,GPU.",
         "display_name": "Optional display name shown on the timetable; falls back to code.",
     },
@@ -191,6 +193,8 @@ COLUMN_NOTES = {
         "group2_enrollment": "Students in group G2. Every section automatically has G1 and G2.",
         "display_name": "Optional display name shown on the timetable; falls back to code.",
         "home_room": "Stage 8 optional. Room code; SOFT home-room preference for all non-lab sessions (never makes a timetable infeasible). Error if unknown; warning if smaller than enrollment or a lab room.",
+        "home_rooms": "Optional comma list of home room codes (merged with home_room). Zero penalty when placed in any listed home room.",
+        "reserved_slots": "Optional semicolon-separated blocked slots for the section, e.g. '1:P1-P2(Lab Prep); 3:P6(Seminar)'.",
     },
     "Courses": {
         "code": "Unique course code.",
@@ -201,7 +205,7 @@ COLUMN_NOTES = {
         "code": "Unique code, at most 32 characters.",
         "course_code": "Must exist in the Courses sheet.",
         "name": "Session name shown in the timetable.",
-        "session_type": "lecture, tutorial, lab or lec_tut (lecture+tutorial block).",
+        "session_type": "lecture, tutorial, lab, prac/practical, or lec_tut (lecture+tutorial block).",
         "weekly_frequency": "How many times per week. More than 1 must use different days.",
         "consecutive_periods": "How many back-to-back teaching blocks. Duration is this x 60 minutes.",
         "scope": "whole_section or group.",
@@ -209,14 +213,18 @@ COLUMN_NOTES = {
         "group": "G1 or G2 when scope=group. Must be blank when scope=whole_section.",
         "teachers": "Comma list of teacher names. All listed teachers are busy at the same time.",
         "min_capacity": "Minimum room capacity required.",
-        "required_room_type": "Must match a room_type in the Rooms sheet.",
+        "required_room_type": "Must match a room_type (or entry in room_types) in the Rooms sheet.",
         "required_features": "Optional comma list of features the room must have.",
         "pair_key": "Stage 8 optional. Non-empty key; exactly 2 sessions share it = a PAIR. Both scope=group, same section(s), DIFFERENT groups (G1/G2), same teachers (set), same required_room_type, weekly_frequency 1 each; consecutive_periods sum must fit the longest half-day. HARD: same day, same half-day, back-to-back, same room.",
+        "parallel_lab_key": "Optional key for simultaneous rotating G1/G2 labs in different rooms. Mutually exclusive with pair_key.",
+        "teacher_roles": "Optional comma/semicolon list mapping listed teachers to roles, e.g. 'Name:instructor, TA Name:ta'.",
+        "instructor_attends_lab": "Optional yes/no (default yes). When no and a TA role is assigned, only TA(s) are hard-booked while the main instructor stays displayed.",
     },
 }
 
 OPTIONAL_COLUMNS = {
     ("Teachers", "title"),
+    ("Teachers", "staff_id"),
     ("Teachers", "available_days"),
     ("Teachers", "available_from"),
     ("Teachers", "available_to"),
@@ -224,24 +232,33 @@ OPTIONAL_COLUMNS = {
     ("Teachers", "max_minutes_per_week"),
     ("Rooms", "features"),
     ("Rooms", "display_name"),
+    ("Rooms", "room_types"),
     ("Courses", "credits"),
     ("Sessions", "required_features"),
     ("Sessions", "pair_key"),
+    ("Sessions", "parallel_lab_key"),
+    ("Sessions", "teacher_roles"),
+    ("Sessions", "instructor_attends_lab"),
     ("Sections", "display_name"),
     ("Sections", "home_room"),
+    ("Sections", "home_rooms"),
+    ("Sections", "reserved_slots"),
     ("TimeBlocks", "band"),
     ("TimeBlocks", "label"),
     ("Settings", "band_mode"),
+    ("Settings", "allow_single_period_in_band_mode"),
+    ("Settings", "allow_cross_band_sessions"),
 }
 CONDITIONAL_COLUMNS = {("Sessions", "group")}
 
-# Stage 7 optional columns appended to each sheet header in the blank template.
+# Optional columns appended to each sheet header in the blank template.
 TEMPLATE_EXTRA: dict[str, list[str]] = {
     "Settings": ["band_mode"],
     "TimeBlocks": ["band", "label"],
-    "Sections": ["display_name", "home_room"],
-    "Rooms": ["display_name"],
-    "Sessions": ["pair_key"],
+    "Teachers": ["staff_id"],
+    "Sections": ["display_name", "home_room", "home_rooms", "reserved_slots"],
+    "Rooms": ["display_name", "room_types"],
+    "Sessions": ["pair_key", "parallel_lab_key", "teacher_roles", "instructor_attends_lab"],
 }
 
 # session_type now also allows lec_tut; backward compatible.

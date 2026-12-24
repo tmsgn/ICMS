@@ -410,7 +410,8 @@ def upsert_import_data_into_term(
         key = normalize_key(teacher.name)
         seen_teacher_keys.add(key)
         row = existing_teachers.get(key)
-        t_staff_id = getattr(teacher, "staff_id", None) or (row.staff_id if row is not None else None)
+        wb_staff_id = (getattr(teacher, "staff_id", "") or "").strip() or None
+        t_staff_id = wb_staff_id or (row.staff_id if row is not None else None)
         res = res_map.get(teacher.name.strip().casefold())
         campus_lec: TTCampusLecturer | None = None
         if res is not None:
@@ -430,7 +431,7 @@ def upsert_import_data_into_term(
         if row is None:
             row = TTTeacher(
                 term_id=term.id,
-                staff_id=None,
+                staff_id=wb_staff_id,
                 name=teacher.name,
                 title=teacher.title,
                 available_days=list(teacher.available_days),
@@ -450,6 +451,8 @@ def upsert_import_data_into_term(
             row.available_to_minute = teacher.available_to
             row.max_minutes_per_day = teacher.max_minutes_per_day
             row.max_minutes_per_week = teacher.max_minutes_per_week
+            if wb_staff_id:
+                row.staff_id = wb_staff_id
             row.campus_lecturer_id = campus_lec.id
             row.import_batch_id = import_batch_id
         counts["teachers"] += 1

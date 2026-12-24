@@ -1,13 +1,13 @@
 # ICMS: Integrated Campus Management System
 
-Final-year project, Faculty of Computing, Bahir Dar University (BDU).
+Final-year project, Bahir Dar University (BDU) — multi-faculty Integrated Campus Management System (ICMS).
 Team: Estifanos Besfat, Temesgen Tarekegn, Yosef Melaku. Advisor: Eline Abebe.
 
 Three modules used by three different offices, linked only by the student ID:
 
 | Module | Office | What it does |
 |---|---|---|
-| timetable | Department / registrar | Generates, reviews and publishes class and exam timetables (OR-Tools CP-SAT) |
+| timetable | Faculty / registrar offices (multi-faculty) | Generates, reviews and publishes class and exam timetables (OR-Tools CP-SAT) with cross-faculty shared room & lecturer conflict prevention |
 | dorm | Dormitory office | Allocates students to block / room / bed and exports the result for the BDU student portal |
 | cafeteria | Cafeteria office + entrance staff | Check-in only. No menu, payment, registration or ordering |
 

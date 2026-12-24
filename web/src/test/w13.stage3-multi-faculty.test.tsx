@@ -215,7 +215,7 @@ describe("W13: Stage 3 multi-faculty, custom rooms, Saturday/band settings, rese
     expect(await screen.findByText(/Solver settings saved/i)).toBeInTheDocument();
   });
 
-  it("BduOfficerGrid & BduPublicGrid render custom API period times, 6-day headers, reserved slots, Prac badges, parallel lab pill, and TA cue", () => {
+  it("BduOfficerGrid & BduPublicGrid render custom API period times, 6-day headers, reserved slots, Prac badges, parallel lab pill, and TA cue", async () => {
     const officerGrid: OfficerGridResponse = {
       version_id: 21,
       term_id: 8,
@@ -337,7 +337,9 @@ describe("W13: Stage 3 multi-faculty, custom rooms, Saturday/band settings, rese
     expect(screen.getByText("3:50-4:40")).toBeInTheDocument();
     expect(screen.getAllByText("Department Seminar").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole("columnheader", { name: "Saturday" })).toBeInTheDocument();
-    expect(within(screen.getByTestId("public-mobile-agenda")).getByText("Department Seminar")).toBeInTheDocument();
+    const agenda = screen.getByTestId("public-mobile-agenda");
+    await userEvent.click(within(agenda).getByRole("tab", { name: "Wed" }));
+    expect(within(agenda).getByText("Department Seminar")).toBeInTheDocument();
   });
 
   it("TermsImportsPage admin Add Faculty modal creates arbitrary faculties", async () => {

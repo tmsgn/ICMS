@@ -471,6 +471,7 @@ def load_term_import_data(
             max_minutes_per_day=t.max_minutes_per_day,
             max_minutes_per_week=t.max_minutes_per_week,
             row=idx,
+            staff_id=t.staff_id or "",
         )
         for idx, t in enumerate(teacher_rows, start=2)
     }

@@ -484,3 +484,43 @@ Review Stage 0 PR on `feat/exam-polish-and-ux` (do not push/merge without approv
   - SQLite & PG16 (`postgres:16-alpine`, `icms_pg_s3`, removed after tests) migration round-trips `0009 -> 0010 -> 0009 -> 0010`: **passed** with data backfill & FK restoration.
   - Full backend `pytest -q` with `TEST_DATABASE_URL` set (PG16): **`365 passed, 0 skipped, 0 failed`** (`821.25s` / `0:13:41`).
   - SQLite suite (pre-#76 tests): **`338 passed, 9 skipped, 0 failed`** (`684.14s`).
+
+---
+
+### Stage 4 — Synthetic Engineering Sample, 5-Faculty Campus E2E, Capacity & Blocker Diagnostics (`feat/multi-faculty-e2e-and-samples`)
+- **Synthetic engineering sample (`docs/sample_data/sample_engineering_synthetic.xlsx`):**
+  - Generated reproducibly by `docs/sample_data/generate_engineering_sample.py` (100% synthetic, zero real names).
+  - Exercises all Stage 3 capabilities: Mon–Sat (`working_days=1,2,3,4,5,6`), `3+2` bands with custom period labels (`3:50-4:40` vs Computing `3:50-4:30`), 1-period session (`allow_single_period_in_band_mode=yes`), cross-band-capable `P8-P9` session (`allow_cross_band_sessions=yes`), parallel rotating G1/G2 labs (`parallel_lab_key`), dual-use multi-type room (`KOREA-LAB`: `computer_lab,lecture_hall`), section `reserved_slots` (`1:P1-P2(Lab Prep)`, `6:P9-P10(Field Review)`), multiple `home_rooms`, `"prac"` session with `teacher_roles` & `instructor_attends_lab=no`, optional `staff_id`, shared canonical room (`NDA 5` → `NDA5`, `CAMPUS-HALL-1`), exact shared service lecturer (`Instructor 005`), and intentionally similar lecturer (`Instructor 1` vs Computing's `Instructor 001`) requiring explicit confirmation.
+- **Stage 3 review non-blocking polish & `staff_id` wiring:**
+  - `backend/app/modules/timetable/importer.py`: rejected `working_days` day `7` (consistent `1..6` with API), wired optional `staff_id` parsing with duplicate check.
+  - `backend/app/modules/timetable/{engine/models.py, importers.py, repository.py, template.py}`: wired optional `staff_id` end-to-end and updated `template.py` with `room_types`, `home_rooms`, `parallel_lab_key`, `reserved_slots`, `teacher_roles`, `instructor_attends_lab`, `staff_id`.
+  - `backend/app/modules/timetable/{engine/solver.py, engine/exam/solver.py}`: added `"another faculty"` fallback when `holder_faculty` is empty; improved zero-choice task diagnostics in `engine/solver.py` to explicitly name blocking `room(s)` and `lecturer(s)` alongside holding faculties.
+  - `web/src/components/BduGrid.tsx`: `sessionToneClass` / `agendaToneClass` now classify strictly by session type token/badge (`Lab`/`Prac`/`Tut`/`Lec`), not words inside a Lecture's title.
+  - `web/src/components/PublicLayout.tsx` & `web/src/pages/LoginPage.tsx`: replaced hardcoded `"Faculty of Computing"` branding with `"Bahir Dar University · Multi-Faculty Timetabling"`.
+  - `web/src/test/w13.stage3-multi-faculty.test.tsx`: made mobile agenda assertion deterministic by clicking the `Wed` tab instead of depending on today's weekday.
+- **5-Faculty Campus E2E Benchmark (PostgreSQL 16, `test_five_faculty_e2e.py`):**
+
+| Faculty | Class Status | Class Solve Time | Placed | Violations | Exam Status | Exam Solve Time | Exam Viol |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| `COMPUTING` | `FEASIBLE` | `37,304.2 ms` | `386` | `0` | `STAGE_OPTIMAL` | `498.5 ms` | `0` |
+| `CIVIL_WR` | `OPTIMAL` | `3,947.4 ms` | `11` | `0` | `STAGE_OPTIMAL` | `752.7 ms` | `0` |
+| `ELECTRICAL` | `OPTIMAL` | `881.0 ms` | `3` | `0` | `STAGE_OPTIMAL` | `875.2 ms` | `0` |
+| `MECHANICAL` | `OPTIMAL` | `998.1 ms` | `3` | `0` | `STAGE_OPTIMAL` | `698.5 ms` | `0` |
+| `CHEMICAL` | `OPTIMAL` | `896.6 ms` | `3` | `0` | `STAGE_OPTIMAL` | `651.3 ms` | `0` |
+
+- **Remaining Free Room Capacity for 5th Faculty (`CHEMICAL`) on Shared Campus Rooms (`NDA5` + `CAMPUSHALL1`):**
+  - **Before solve:** `100` total room-period slots | **`39` externally booked** (`Faculty of Computing`: `33`, `Civil & Water Resources`: `2`, `Electrical Engineering`: `2`, `Mechanical Engineering`: `2`) | **`61` free (`61.0%`)** — `CAMPUS-HALL-1`: `44/50` free (`6` booked), `NDA-5`: `17/50` free (`33` booked).
+  - **After publish:** `100` total room-period slots | `39` externally booked | `61` free (`61.0%`); **0 intra-faculty violations** and **0 cross-faculty room/lecturer/invigilator clashes** across all 5 published class + 5 published exam schedules combined.
+- **Verbatim Blocked-Faculty Saturation Diagnostics (`INFEASIBLE`):**
+  - **Shared room saturation (`SATHALL`):**
+    > `Session 'GA101-L' occurrence 1 has no possible day/time/room. Check the teachers' available_days and available_from/available_to, the room type/features, and the working-day hours. External bookings on room(s) SATHALL held by: Faculty of Alpha, Faculty of Beta.`
+  - **Shared lecturer saturation (`Shared Sat Lecturer`):**
+    > `Session 'SL301-L' occurrence 1 has no possible day/time/room. Check the teachers' available_days and available_from/available_to, the room type/features, and the working-day hours. External bookings on lecturer(s) Shared Sat Lecturer held by: Faculty of Alpha, Faculty of Beta.`
+- **Cross-faculty manual moves:** Class move onto Computing's `NDA-5` slot rejected with `422` (`external_room_clash`, naming `Faculty of Computing`); exam move onto Computing's exam slot rejected (`ok: false`, naming `Faculty of Computing`).
+- **Verification:**
+  - `alembic heads`: **`0010_class_engine_gaps (head)`** (single head).
+  - **PostgreSQL 16** (`postgres:16-alpine`, `icms_pg_s4`, removed after tests): full `pytest -q` with `TEST_DATABASE_URL` set -> `367 passed, 1 failed` (`696.94s`; the 1 failure was `test_importer_and_db_roundtrip_all_engineering_columns` hardcoding column index 10 after `template.py` added `home_rooms` + `reserved_slots`); fixed to look up columns by header name and re-ran `test_stage3_engineering_engine.py` on PG16 -> **`19 passed, 0 skipped, 0 failed`** (`20.31s`; **`368/368`** tests passing on PG16, **`0` skipped**).
+  - **Web Vitest (`npm test`):** **`13 passed (13), 63 passed (63)`**.
+  - **Web build (`npm run build`):** passed (`tsc -b && vite build`, `✓ built in 5.43s`).
+  - **Playwright smoke (`web/e2e/smoke_timetable.py`):** passed (exit 0).
+  - **`axe-core` audit (`web/e2e/a11y_audit.py`):** **`AXE_AUDIT_PASS: 0 critical, 0 serious across all 19 audited states`** (`0` total violations).

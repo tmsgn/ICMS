@@ -94,17 +94,41 @@ function isPracticalSessionType(raw: string): boolean {
   return /\bprac\b|\bpractical\b/i.test(raw);
 }
 
+type SessionTone = "lab" | "tut" | "lec";
+
+const LAB_TYPE_TOKEN_RE = /^(lab|laboratory|prac|practical)$/i;
+const TUT_TYPE_TOKEN_RE = /^(tut|tutorial)$/i;
+const LEC_TYPE_TOKEN_RE = /^(lec|lecture|lec\s*(\+|&|and)\s*tut|lec_tut)$/i;
+
+/**
+ * Classify a session by its type code/badge only (e.g. "Lab", "Prac", "Tut", "Lec").
+ * A string is treated as a session_type; an array is treated as display lines, where
+ * only a line that is exactly a type code counts. Course titles such as
+ * "Practical Physics" or "Lab Safety" therefore never change the tone of a lecture.
+ */
+function sessionTone(typeOrLines: string | string[]): SessionTone {
+  const tokens = (Array.isArray(typeOrLines) ? typeOrLines : [typeOrLines]).map((t) =>
+    (t ?? "").trim(),
+  );
+  for (const token of tokens) {
+    if (LAB_TYPE_TOKEN_RE.test(token)) return "lab";
+    if (TUT_TYPE_TOKEN_RE.test(token)) return "tut";
+    if (LEC_TYPE_TOKEN_RE.test(token)) return "lec";
+  }
+  return "lec";
+}
+
 function sessionToneClass(typeOrLines: string | string[]): string {
-  const text = Array.isArray(typeOrLines) ? typeOrLines.join(" ").toLowerCase() : typeOrLines.toLowerCase();
-  if (/\blab\b|\bprac\b|\bpractical\b/.test(text)) return "bdu-cell-lab";
-  if (/\btut\b|\btutorial\b/.test(text) && !/\blec\b/.test(text)) return "bdu-cell-tut";
+  const tone = sessionTone(typeOrLines);
+  if (tone === "lab") return "bdu-cell-lab";
+  if (tone === "tut") return "bdu-cell-tut";
   return "bdu-cell-lec";
 }
 
 function agendaToneClass(lines: string[]): string {
-  const text = lines.join(" ").toLowerCase();
-  if (/\blab\b|\bprac\b|\bpractical\b/.test(text)) return "agenda-card-lab";
-  if (/\btut\b|\btutorial\b/.test(text) && !/\blec\b/.test(text)) return "agenda-card-tut";
+  const tone = sessionTone(lines);
+  if (tone === "lab") return "agenda-card-lab";
+  if (tone === "tut") return "agenda-card-tut";
   return "";
 }
 
