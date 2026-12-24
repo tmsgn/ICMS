@@ -208,6 +208,179 @@ describe("W12: Stage 2 shared resources, lecturer match confirmation, and cross-
     expect(await screen.findByText(/Import batch #77 committed/i)).toBeInTheDocument();
   });
 
+  it("TermsImportsPage caps matches at 3, formats rank suffix cleanly, and supports bulk exact-link and treat-remaining-as-new actions", async () => {
+    let capturedConfirmBody: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            id: 2,
+            username: "eng_officer",
+            role: "timetable_officer",
+            faculty_id: 2,
+            faculty_code: "ENG",
+            faculty_name: "Faculty of Engineering",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/faculties")) {
+        return new Response(
+          JSON.stringify([{ id: 2, code: "ENG", name: "Faculty of Engineering", short_name: "ENG", is_active: true }]),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 10,
+              name: "2019 Sem I",
+              academic_year: "2019",
+              semester: "I",
+              working_days: [1, 2, 3, 4, 5],
+              faculty_id: 2,
+              faculty_code: "ENG",
+              faculty_name: "Faculty of Engineering",
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/import/batches")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/timetable/terms/10/import/preview") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            batch_id: 88,
+            term_id: 10,
+            ok: true,
+            counts: { errors: 0, warnings: 0, sections: 1, courses: 1, teachers: 2, rooms: 1, offerings: 1 },
+            errors: [],
+            warnings: [],
+            lecturer_match_candidates: [
+              {
+                incoming_name: "Instructor 001",
+                staff_id: "NEW-901",
+                candidates: [
+                  {
+                    campus_lecturer_id: 101,
+                    canonical_name: "Instructor 001",
+                    title: "Lecturer",
+                    staff_id: "OLD-001",
+                    faculties: ["Faculty of Computing"],
+                    score: 0.99,
+                    reason: "exact_name_different_staff_id",
+                  },
+                  {
+                    campus_lecturer_id: 102,
+                    canonical_name: "Instructor 002",
+                    title: "Dr.",
+                    staff_id: null,
+                    faculties: ["Faculty of Computing"],
+                    score: 0.88,
+                    reason: "similar_name",
+                  },
+                  {
+                    campus_lecturer_id: 103,
+                    canonical_name: "Instructor 003",
+                    title: "Lecturer",
+                    staff_id: null,
+                    faculties: ["Faculty of Science"],
+                    score: 0.86,
+                    reason: "similar_name",
+                  },
+                  {
+                    campus_lecturer_id: 104,
+                    canonical_name: "Instructor 004",
+                    title: "Lecturer",
+                    staff_id: null,
+                    faculties: ["Faculty of Science"],
+                    score: 0.84,
+                    reason: "similar_name",
+                  },
+                ],
+              },
+              {
+                incoming_name: "Eng Fuzzy One",
+                staff_id: null,
+                candidates: [
+                  {
+                    campus_lecturer_id: 201,
+                    canonical_name: "Eng Fuzzy Won",
+                    title: "Lecturer",
+                    staff_id: null,
+                    faculties: ["Faculty of Computing"],
+                    score: 0.82,
+                    reason: "similar_name",
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/10/import/88/confirm") && init?.method === "POST") {
+        capturedConfirmBody = init.body ? JSON.parse(String(init.body)) : null;
+        return new Response(
+          JSON.stringify({ batch_id: 88, term_id: 10, status: "committed", counts: { teachers: 2 } }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    wrap(
+      <AuthProvider>
+        <TermsImportsPage />
+      </AuthProvider>
+    );
+
+    const fileInput = await screen.findByLabelText(/Timetable Excel Workbook/i);
+    await user.upload(
+      fileInput,
+      new File(["xlsx"], "eng.xlsx", {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      })
+    );
+    await user.click(screen.getByRole("button", { name: /Upload & Preview/i }));
+
+    const group0 = await screen.findByTestId("lecturer-match-group-0");
+    // 3 candidate radios + 1 "Create as separate lecturer" radio = 4 total (4th candidate capped out!)
+    expect(within(group0).getAllByRole("radio")).toHaveLength(4);
+    expect(within(group0).getByText("Instructor 001 — Lecturer")).toBeInTheDocument();
+    expect(within(group0).queryByText("Lecturer Instructor 001")).not.toBeInTheDocument();
+    expect(within(group0).getByText("Dr. Instructor 002")).toBeInTheDocument();
+    expect(within(group0).queryByText(/Instructor 004/)).not.toBeInTheDocument();
+
+    // Link all exact matches links only group 0, leaving group 1 unresolved
+    await user.click(screen.getByRole("button", { name: /Link all exact matches \(1\)/i }));
+    expect(screen.getByTestId("lecturer-match-progress")).toHaveTextContent("1 of 2 resolved");
+    const confirmBtn = screen.getByRole("button", { name: /Confirm Import/i });
+    expect(confirmBtn).toBeDisabled();
+
+    // Treat all remaining as new resolves group 1 without overwriting group 0
+    await user.click(screen.getByRole("button", { name: /Treat all remaining as new/i }));
+    expect(screen.getByTestId("lecturer-match-progress")).toHaveTextContent("2 of 2 resolved");
+    expect(confirmBtn).toBeEnabled();
+
+    await user.click(confirmBtn);
+    await waitFor(() => {
+      expect(capturedConfirmBody).not.toBeNull();
+    });
+    expect(capturedConfirmBody).toEqual({
+      allow_delete: false,
+      lecturer_resolutions: {
+        "Instructor 001": { action: "link", campus_lecturer_id: 101 },
+        "Eng Fuzzy One": { action: "create_new" },
+      },
+    });
+  });
+
   it("VersionViewerPage displays holding faculty name and plain-language badge when publish returns 409", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);

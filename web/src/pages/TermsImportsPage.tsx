@@ -53,12 +53,45 @@ function formatSettingValue(key: string, value: unknown): string {
   return String(value);
 }
 
+const HONORIFIC_PREFIX_RE = /^(?:dr|prof|mr|mrs|ms|miss|eng|ato|w\/ro|w\/t)\.?$/i;
+
 function formatCandidateDisplayName(cand: LecturerMatchCandidateItem): string {
   const title = (cand.title || "").trim();
   const name = (cand.canonical_name || "").trim();
   if (!title) return name;
-  if (name.toLowerCase().startsWith(title.toLowerCase())) return name;
-  return `${title} ${name}`;
+  const normTitle = title.toLowerCase().replace(/\.$/, "");
+  const normName = name.toLowerCase();
+  if (
+    normName.startsWith(`${normTitle}. `) ||
+    normName.startsWith(`${normTitle} `) ||
+    normName === normTitle
+  ) {
+    return name;
+  }
+  if (HONORIFIC_PREFIX_RE.test(title)) {
+    return `${title} ${name}`;
+  }
+  return `${name} — ${title}`;
+}
+
+function normalizeNameForMatch(value: string): string {
+  return (value || "")
+    .toLowerCase()
+    .replace(/\b(?:dr|prof|mr|mrs|ms|miss|eng|ato|w\/ro|w\/t)\.?\s+/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function isExactCandidateMatch(incomingName: string, cand: LecturerMatchCandidateItem): boolean {
+  if (cand.reason === "exact_name_different_staff_id" || cand.reason === "exact_name") {
+    return true;
+  }
+  if (Number.isFinite(cand.score) && cand.score >= 0.99) {
+    return true;
+  }
+  const incNorm = normalizeNameForMatch(incomingName);
+  const candNorm = normalizeNameForMatch(cand.canonical_name);
+  return Boolean(incNorm && candNorm && incNorm === candNorm);
 }
 
 function formatCandidateScore(score: number): string {
@@ -361,6 +394,52 @@ export function TermsImportsPage() {
   }).length;
   const unresolvedMatchCount = matchGroups.length - resolvedMatchCount;
   const hasUnresolvedMatches = unresolvedMatchCount > 0;
+  const exactMatchGroups = matchGroups
+    .map((group) => {
+      const topExact = group.candidates
+        .slice(0, 3)
+        .find((cand) => isExactCandidateMatch(group.incoming_name, cand));
+      return topExact ? { incomingName: group.incoming_name, campusLecturerId: topExact.campus_lecturer_id } : null;
+    })
+    .filter((entry): entry is { incomingName: string; campusLecturerId: number } => entry !== null);
+
+  const handleLinkAllExact = () => {
+    if (exactMatchGroups.length === 0) return;
+    setLecturerResolutions((prev) => {
+      const next = { ...prev };
+      for (const entry of exactMatchGroups) {
+        const cur = next[entry.incomingName];
+        const alreadyResolved =
+          cur?.action === "create_new" ||
+          (cur?.action === "link" && typeof cur.campus_lecturer_id === "number");
+        if (!alreadyResolved) {
+          next[entry.incomingName] = {
+            action: "link",
+            campus_lecturer_id: entry.campusLecturerId,
+          };
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleTreatRemainingAsNew = () => {
+    if (matchGroups.length === 0) return;
+    setLecturerResolutions((prev) => {
+      const next = { ...prev };
+      for (const g of matchGroups) {
+        const cur = next[g.incoming_name];
+        const alreadyResolved =
+          cur?.action === "create_new" ||
+          (cur?.action === "link" && typeof cur.campus_lecturer_id === "number");
+        if (!alreadyResolved) {
+          next[g.incoming_name] = { action: "create_new" };
+        }
+      }
+      return next;
+    });
+  };
+
   const officerFacultyLabel =
     user?.faculty_name || user?.faculty_code || faculties[0]?.name || faculties[0]?.code || "";
   const isUnscoped403 =
@@ -809,6 +888,30 @@ export function TermsImportsPage() {
                       </span>
                     </div>
 
+                    <div
+                      className="row"
+                      style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}
+                      data-testid="lecturer-match-bulk-actions"
+                    >
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={exactMatchGroups.length === 0 || !hasUnresolvedMatches}
+                        onClick={handleLinkAllExact}
+                      >
+                        Link all exact matches
+                        {exactMatchGroups.length > 0 ? ` (${exactMatchGroups.length})` : ""}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={!hasUnresolvedMatches}
+                        onClick={handleTreatRemainingAsNew}
+                      >
+                        Treat all remaining as new
+                      </button>
+                    </div>
+
                     <div className="stack" style={{ gap: 12, marginTop: 12 }}>
                       {matchGroups.map((group, groupIdx) => {
                         const current = lecturerResolutions[group.incoming_name];
@@ -849,7 +952,7 @@ export function TermsImportsPage() {
                             </legend>
 
                             <div className="stack" style={{ gap: 8, marginTop: 4 }}>
-                              {group.candidates.map((cand) => {
+                              {group.candidates.slice(0, 3).map((cand) => {
                                 const selected =
                                   current?.action === "link" &&
                                   current.campus_lecturer_id === cand.campus_lecturer_id;

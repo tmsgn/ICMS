@@ -81,6 +81,56 @@ describe("W3: Generate & Versions", () => {
     );
   });
 
+  it("guards against rapid double-click on Generate so only one job request is sent", async () => {
+    let generateCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([{ id: 1, name: "2019 Sem I", academic_year: "2019", semester: "I", working_days: [1, 2, 3, 4, 5] }]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/1/versions")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.endsWith("/timetable/terms/1/generate") && init?.method === "POST") {
+        generateCalls += 1;
+        return new Response(JSON.stringify({ job_id: 120, status: "running", seed: 42 }), { status: 202 });
+      }
+      if (url.endsWith("/timetable/jobs/120")) {
+        return new Response(
+          JSON.stringify({
+            job_id: 120,
+            term_id: 1,
+            schedule_type: "class",
+            status: "running",
+            seed: 42,
+            version_id: null,
+            diagnostics: [],
+            error_message: null,
+            started_at: null,
+            finished_at: null,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+
+    renderPage();
+    const genBtn = await screen.findByRole("button", { name: /^generate$/i });
+    await waitFor(() => {
+      expect(genBtn).toBeEnabled();
+    });
+    // Two synchronous native clicks before React re-renders disabled state
+    genBtn.click();
+    genBtn.click();
+
+    expect(await screen.findByText("Job #120")).toBeInTheDocument();
+    expect(generateCalls).toBe(1);
+  });
+
   it("cancels a running job and shows cancelled status", async () => {
     let cancelled = false;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {

@@ -332,7 +332,7 @@ def find_similar_campus_lecturers(
             }
         )
 
-    return {"exact_match": None, "match_type": None, "candidates": candidates}
+    return {"exact_match": None, "match_type": None, "candidates": candidates[:3]}
 
 
 def compute_preview_lecturer_match_candidates(

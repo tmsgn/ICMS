@@ -1165,3 +1165,36 @@ def test_import_confirm_rechecks_lecturer_candidates_toctou(tmp_path: Path) -> N
         assert ok.status_code == 200, ok.text
     finally:
         engine.dispose()
+
+
+def test_find_similar_campus_lecturers_caps_at_top_3(tmp_path: Path):
+    """When 5+ similar campus lecturers exist, return at most the 3 best matches sorted by score."""
+    eng = create_engine(f"sqlite:///{(tmp_path / 'cap3.db').as_posix()}")
+    Base.metadata.create_all(bind=eng)
+    Local = sessionmaker(bind=eng, autocommit=False, autoflush=False, expire_on_commit=False)
+    try:
+        with Local() as db:
+            for name in [
+                "Instructor 001",
+                "Instructor 002",
+                "Instructor 003",
+                "Instructor 004",
+                "Instructor 005",
+            ]:
+                db.add(
+                    TTCampusLecturer(
+                        canonical_name=name,
+                        normalized_name=normalize_lecturer_name(name),
+                        title="Lecturer",
+                    )
+                )
+            db.commit()
+
+            res = find_similar_campus_lecturers(db, "Instructor 1")
+            assert res["exact_match"] is None
+            cands = res["candidates"]
+            assert len(cands) == 3
+            assert cands[0]["canonical_name"] == "Instructor 001"
+            assert cands[0]["score"] >= cands[1]["score"] >= cands[2]["score"]
+    finally:
+        eng.dispose()

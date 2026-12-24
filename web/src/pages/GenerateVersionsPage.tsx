@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -114,6 +114,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
   const [actionError, setActionError] = useState<string | null>(null);
   const [compareAId, setCompareAId] = useState<number | null>(null);
   const [compareBId, setCompareBId] = useState<number | null>(null);
+  const generateLockRef = useRef(false);
 
   const termsQuery = useQuery({
     queryKey: ["timetable", "terms"],
@@ -190,6 +191,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
   useEffect(() => {
     const st = jobQuery.data?.status;
     if (st === "done" || st === "failed" || st === "cancelled") {
+      generateLockRef.current = false;
       queryClient.invalidateQueries({
         queryKey: ["timetable", "versions", selectedTermId, "class"],
       });
@@ -207,6 +209,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
       setActiveJobId(res.job_id);
     },
     onError: (err: unknown) => {
+      generateLockRef.current = false;
       setActionError(err instanceof ApiError ? err.message : "Could not start generation.");
     },
   });
@@ -221,6 +224,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
       setActiveJobId(res.job_id);
     },
     onError: (err: unknown) => {
+      generateLockRef.current = false;
       setActionError(err instanceof ApiError ? err.message : "Could not start regeneration.");
     },
   });
@@ -238,6 +242,34 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
   const terms = termsQuery.data ?? [];
   const activeJob = jobQuery.data;
   const isJobActive = activeJob?.status === "queued" || activeJob?.status === "running";
+
+  const handleGenerateClick = () => {
+    if (
+      !selectedTermId ||
+      generateLockRef.current ||
+      generateMutation.isPending ||
+      regenerateMutation.isPending ||
+      isJobActive
+    ) {
+      return;
+    }
+    generateLockRef.current = true;
+    generateMutation.mutate();
+  };
+
+  const handleRegenerateClick = () => {
+    if (
+      !selectedTermId ||
+      generateLockRef.current ||
+      generateMutation.isPending ||
+      regenerateMutation.isPending ||
+      isJobActive
+    ) {
+      return;
+    }
+    generateLockRef.current = true;
+    regenerateMutation.mutate();
+  };
 
   const detailA = compareAQuery.data;
   const detailB = compareBQuery.data;
@@ -302,6 +334,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                 value={selectedTermId ?? ""}
                 onChange={(e) => {
                   const id = Number(e.target.value);
+                  generateLockRef.current = false;
                   setSelectedTermId(id);
                   setSavedTermId(id);
                   setTimeLimitEdited(false);
@@ -370,7 +403,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   regenerateMutation.isPending ||
                   isJobActive
                 }
-                onClick={() => generateMutation.mutate()}
+                onClick={handleGenerateClick}
               >
                 <Play size={15} strokeWidth={1.5} aria-hidden="true" />
                 <span>Generate</span>
@@ -384,7 +417,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   regenerateMutation.isPending ||
                   isJobActive
                 }
-                onClick={() => regenerateMutation.mutate()}
+                onClick={handleRegenerateClick}
               >
                 <RefreshCw size={15} strokeWidth={1.5} aria-hidden="true" />
                 <span>Regenerate</span>

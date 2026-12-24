@@ -669,6 +669,20 @@ def export_exam_excel(
             ws.cell(1, col_idx).font = Font(bold=True)
             ws.column_dimensions[get_column_letter(col_idx)].width = 18
 
+        footer_row = len(sorted_placements) + 3
+        version_tag = f" | Version {version}" if version is not None else ""
+        org_footer = (
+            f"Bahir Dar University — {faculty_name.strip()} · "
+            if faculty_name and faculty_name.strip()
+            else ""
+        )
+        ws.cell(
+            footer_row,
+            1,
+            f"{org_footer}Master Exam Schedule · Generated {_dual_generated_date()}{version_tag} · Approved (0 violations)",
+        )
+        ws.cell(footer_row, 1).font = Font(italic=True, size=9, color="4B5563")
+
     output = BytesIO()
     wb.save(output)
     return output.getvalue()

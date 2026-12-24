@@ -130,12 +130,38 @@ def test_exam_pdf_and_excel_export_from_stored_version_and_refused_on_violation(
     finally:
         doc.close()
 
-    # 2. Valid exam Excel export
+    # 2. Valid exam Excel export (Master layout includes faculty footer row)
     xl_resp = client.get(f"/timetable/versions/{version_id}/export/exam-excel", headers=hdr)
     assert xl_resp.status_code == 200
     wb = load_workbook(BytesIO(xl_resp.content))
     assert "Master Exam Schedule" in wb.sheetnames
-    assert wb["Master Exam Schedule"].max_row == 3
+    ws_master = wb["Master Exam Schedule"]
+    assert ws_master.max_row == 5  # header + 2 rows + blank + faculty footer
+    master_text = "\n".join(
+        str(cell) for row in ws_master.iter_rows(values_only=True) for cell in row if cell is not None
+    )
+    assert "Faculty of Computing" in master_text
+    assert "Master Exam Schedule" in master_text
+
+    # Direct exporter check with a custom faculty name
+    from app.modules.timetable.exam_export import export_exam_excel
+    from app.modules.timetable.repository import load_exam_version_placements, load_term_exam_data
+    exam_data = load_term_exam_data(db, term_id)
+    exam_placements = load_exam_version_placements(db, version_id)
+    civil_xl = export_exam_excel(
+        exam_data,
+        exam_placements,
+        version=1,
+        faculty_name="Civil & Water Resources",
+    )
+    wb_civil = load_workbook(BytesIO(civil_xl))
+    civil_text = "\n".join(
+        str(cell)
+        for row in wb_civil["Master Exam Schedule"].iter_rows(values_only=True)
+        for cell in row
+        if cell is not None
+    )
+    assert "Civil & Water Resources" in civil_text
 
     # 3. RBAC: anonymous -> 401, other roles -> 403
     assert client.get(f"/timetable/versions/{version_id}/export/exam-pdf").status_code == 401

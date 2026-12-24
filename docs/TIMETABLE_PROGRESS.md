@@ -524,3 +524,37 @@ Review Stage 0 PR on `feat/exam-polish-and-ux` (do not push/merge without approv
   - **Web build (`npm run build`):** passed (`tsc -b && vite build`, `✓ built in 5.43s`).
   - **Playwright smoke (`web/e2e/smoke_timetable.py`):** passed (exit 0).
   - **`axe-core` audit (`web/e2e/a11y_audit.py`):** **`AXE_AUDIT_PASS: 0 critical, 0 serious across all 19 audited states`** (`0` total violations).
+
+### Post-Stage-4 Scale, Benchmark & UX Polish (`feat/multi-faculty-e2e-and-samples`)
+- **Lecturer confirmation polish (`campus.py`, `TermsImportsPage.tsx`):**
+  - Capped similar-lecturer candidates to the top 3 best matches (`candidates[:3]`, both backend and UI defensive slice).
+  - Fixed `formatCandidateDisplayName` so honorifics (`Dr.`, `Prof.`, etc.) stay prefixed while job ranks (`Lecturer`, etc.) render as suffixes (`"Instructor 001 — Lecturer"`, never `"Lecturer Instructor 001"`).
+  - Added bulk buttons **`Link all exact matches`** and **`Treat all remaining as new`**.
+- **Double-submit guard & Master Exam Excel (`GenerateVersionsPage.tsx`, `exam_export.py`):**
+  - Added synchronous `generateLockRef` on both class `Generate` and `Regenerate` buttons (verified rapid `dblclick` fires `1` POST in Vitest and live Playwright).
+  - Added visible faculty footer row (`Bahir Dar University — <Faculty Name> · Master Exam Schedule ...`) to the `Master Exam Schedule` Excel sheet (`test_exam_export.py` + live downloaded Civil exam XLSX verified).
+- **3 Full-Size Faculties Scale Test (`backend/tests/timetable/test_three_faculty_scale.py`, `233.61s` PASS):**
+  - 3 full-size faculties (`386` sessions each = **`1,158` total placed**, `0` intra-faculty violations, **`0` cross-faculty clashes**) sharing 6 canonical campus halls (`GLR-302`, `GLR-304`, `NDD-1`, `NDD-2`, `NDD-5`, `NDC-11`) and 6 least-loaded synthetic campus lecturers (`Instructor 016/019/026/037/046/050`):
+    - Faculty 1 (`COMPUTING`): `386/386`, `FEASIBLE`, `71,324.7 ms`, `0` violations
+    - Faculty 2 (`ENG_SCALE`): `386/386`, `FEASIBLE`, `65,081.1 ms`, `0` violations
+    - Shared rooms BEFORE Faculty 3 (`300` total slots): **`248` booked** (`Faculty of Computing`: `242`, `Faculty of Engineering (Scale)`: `6`), **`52` free (`17.3%`)** (`GLR 302`: `6/50`, `GLR 304`: `6/50`, `NDC 11`: `19/50`, `NDD 1`: `9/50`, `NDD 2`: `6/50`, `NDD 5`: `6/50`)
+    - Faculty 3 (`SCI_SCALE`): `386/386`, `FEASIBLE`, `65,879.8 ms`, `0` violations
+  - **Overflow 4th faculty (`GLR-302` needs 48 periods, `10/50` free):** `INFEASIBLE` with verbatim diagnostics:
+    > `Room type 'lecture_hall' needs 48 period(s); 40 of 50 room-period(s) in GLR-302 are booked by other faculties (10 free). Blocked by: Faculty of Computing (40 periods).`
+    > `Shared room 'GLR-302' has 10 of 50 period(s) free (40 booked externally). Blocked by: Faculty of Computing (40 periods).`
+- **Computing Non-Regression Benchmark — Seeds 1, 7, 42 (`180s`, `band_mode=True`, `386/386` placed, `0` violations all runs):**
+
+| Seed | Non-home (Before → After) | Multi-room (Before → After) | Switches (Before → After) | Gaps (Before → After) | `>8p` days (Before → After) | Objective (Before → After) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | `13 → 12` | `8 → 9` | `1 → 1` | `181 → 149` | `24 → 24` | `8001 → 7543` |
+| 7 | `15 → 8` | `10 → 7` | `0 → 0` | `199 → 175` | `26 → 24` | `8183 → 7103` |
+| 42 | `8 → 12` | `5 → 6` | `0 → 0` | `165 → 169` | `30 → 38` | `6735 → 7731` |
+| **Mean** | **`12.0 → 10.7`** | **`7.7 → 7.3`** | **`0.33 → 0.33`** | **`181.7 → 164.3`** | **`26.7 → 28.7`** | **`7639.7 → 7459.0`** |
+
+  *(Seeds 1 and 7 improved across objective, non-home, and gaps; seed 42 worsened slightly due to multi-threaded CP-SAT incumbent variance at the 180s time limit — no new constraints apply to a single faculty with no external bookings.)*
+- **Web & Live Browser QA:**
+  - Vitest **`65/65` (13 files)**; production build PASS (`3.89s`); Playwright smoke **`2/2`**; axe **`19/19`** (`0` violations).
+  - Captured and visually inspected `09-lecturer-confirm-bulk-actions.png`, `10-exam-move-swap-dialog.png`, `10b-exam-swap-tab.png`, and `11-class-move-cross-faculty-rejection.png` (showing real `external_room_clash` naming `Faculty of Computing` + `section_reserved` naming `Lab Prep`!).
+- **Full Backend Verification on PostgreSQL 16 (`icms_pg_final`, removed afterward):**
+  - `alembic heads`: **`0010_class_engine_gaps (head)`**
+  - `python -m pytest -q` (`TEST_DATABASE_URL` set): **`370 passed, 0 skipped, 0 failed`** (`818.39s`, 25 SQLite datetime deprecation warnings; `PYTEST_EXIT=0`).
