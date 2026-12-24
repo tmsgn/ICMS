@@ -19,17 +19,20 @@ from ortools.sat.python import cp_model
 from .keys import normalize_key
 from .models import ImportData, Placement, Session
 from .rules import (
-    band_aligned,
-    band_starts,
+    booked_teachers,
     day_name,
     group_capacity,
     half_of_block,
+    is_lab_session,
     lab_block_key,
     occupied_group_keys,
     paired_lab_keys,
     pair_key,
+    parallel_lab_key,
     room_fits,
+    section_reserved_overlaps,
     teacher_allows,
+    window_band_ok,
     window_starts,
 )
 
@@ -169,7 +172,7 @@ def _status_name(solver: cp_model.CpSolver, status: int) -> str:
 def _required_teacher_minutes(data: ImportData) -> dict[str, int]:
     required: dict[str, int] = defaultdict(int)
     for session in data.sessions:
-        for teacher in session.teachers:
+        for teacher in booked_teachers(session):
             required[teacher] += session.duration_minutes * session.weekly_frequency
     return required
 
@@ -185,12 +188,15 @@ def _required_group_periods(data: ImportData) -> dict[str, int]:
 def _starts_for(data: ImportData, session) -> list[int]:
     starts = window_starts(data.time_blocks, session.consecutive_periods)
     if data.settings.band_mode:
-        band_start_set = band_starts(data.time_blocks, True)
         starts = [
             index
             for index in starts
-            if index in band_start_set
-            and band_aligned(data.time_blocks, index, session.consecutive_periods, True)
+            if window_band_ok(
+                data.time_blocks,
+                index,
+                session.consecutive_periods,
+                data.settings,
+            )
         ]
     return starts
 
@@ -227,7 +233,7 @@ def _preflight(data: ImportData) -> list[str]:
                 f"but max_minutes_per_week is {teacher.max_minutes_per_week}."
             )
     for session in data.sessions:
-        for name in session.teachers:
+        for name in booked_teachers(session):
             teacher = data.teachers.get(normalize_key(name))
             if (
                 teacher is not None
@@ -278,22 +284,38 @@ def _teacher_allows(
     return teacher is not None and teacher_allows(teacher, day, start, end)
 
 
+def _index_external_bookings(data: ImportData):
+    room_ext: dict[tuple[str, int], list[object]] = defaultdict(list)
+    teacher_ext: dict[tuple[str, int], list[object]] = defaultdict(list)
+    for b in getattr(data, "external_bookings", ()):
+        key = (normalize_key(b.resource_key), int(b.day))
+        if b.resource_kind == "room":
+            room_ext[key].append(b)
+        elif b.resource_kind == "teacher":
+            teacher_ext[key].append(b)
+    return room_ext, teacher_ext
+
+
 def _build_tasks(data: ImportData) -> tuple[list[_Task], list[str]]:
     tasks: list[_Task] = []
     diagnostics: list[str] = []
     blocks = data.time_blocks
+    has_ext = bool(getattr(data, "external_bookings", ()))
+    room_ext, teacher_ext = _index_external_bookings(data) if has_ext else ({}, {})
     for session in data.sessions:
-        starts = window_starts(blocks, session.consecutive_periods)
-        if data.settings.band_mode:
-            band_start_set = band_starts(blocks, True)
-            starts = [
-                index
-                for index in starts
-                if index in band_start_set
-                and band_aligned(blocks, index, session.consecutive_periods, True)
-            ]
+        starts = _starts_for(data, session)
+        active_teachers = booked_teachers(session)
+        session_sections = [
+            data.sections[normalize_key(sc)]
+            for sc in session.section_codes
+            if normalize_key(sc) in data.sections
+        ]
         for occurrence in range(session.weekly_frequency):
             choices: list[_Choice] = []
+            ext_holders: set[str] = set()
+            ext_blocked_rooms: set[str] = set()
+            ext_blocked_teachers: set[str] = set()
+            reserved_blocked = 0
             for day in data.settings.working_days:
                 for start_index in starts:
                     start = blocks[start_index].start
@@ -301,15 +323,44 @@ def _build_tasks(data: ImportData) -> tuple[list[_Task], list[str]]:
                     last_block = blocks[start_index + session.consecutive_periods - 1]
                     if end > last_block.end:
                         continue
+                    if any(
+                        section_reserved_overlaps(sec, day, start, end)
+                        for sec in session_sections
+                    ):
+                        reserved_blocked += 1
+                        continue
                     if not all(
                         _teacher_allows(
                             data, name, day, start, end
                         )
-                        for name in session.teachers
+                        for name in active_teachers
                     ):
                         continue
+                    if has_ext:
+                        t_blocked = False
+                        for name in active_teachers:
+                            for b in teacher_ext.get((normalize_key(name), day), ()):
+                                if start < b.end and b.start < end:
+                                    t_blocked = True
+                                    ext_holders.add(b.holder_faculty or _UNKNOWN_HOLDER)
+                                    ext_blocked_teachers.add(name)
+                                    break
+                            if t_blocked:
+                                break
+                        if t_blocked:
+                            continue
                     for room in data.rooms.values():
                         if room_fits(room, session):
+                            if has_ext:
+                                r_blocked = False
+                                for b in room_ext.get((normalize_key(room.code), day), ()):
+                                    if start < b.end and b.start < end:
+                                        r_blocked = True
+                                        ext_holders.add(b.holder_faculty or _UNKNOWN_HOLDER)
+                                        ext_blocked_rooms.add(room.code)
+                                        break
+                                if r_blocked:
+                                    continue
                             choices.append(
                                 _Choice(
                                     day=day,
@@ -323,11 +374,34 @@ def _build_tasks(data: ImportData) -> tuple[list[_Task], list[str]]:
                                 )
                             )
             if not choices:
+                detail_parts: list[str] = []
+                if ext_blocked_rooms:
+                    detail_parts.append(
+                        f"room(s) {', '.join(sorted(ext_blocked_rooms))}"
+                    )
+                if ext_blocked_teachers:
+                    detail_parts.append(
+                        f"lecturer(s) {', '.join(sorted(ext_blocked_teachers))}"
+                    )
+                holder_note = (
+                    f" External bookings on {' and '.join(detail_parts)} held by: {', '.join(sorted(ext_holders))}."
+                    if ext_holders and detail_parts
+                    else (
+                        f" External bookings held by: {', '.join(sorted(ext_holders))}."
+                        if ext_holders
+                        else ""
+                    )
+                )
+                reserved_note = (
+                    f" {reserved_blocked} slot(s) blocked by section reserved slots."
+                    if reserved_blocked
+                    else ""
+                )
                 diagnostics.append(
                     f"Session '{session.code}' occurrence {occurrence + 1} has no "
                     "possible day/time/room. Check the teachers' available_days and "
                     "available_from/available_to, the room type/features, and the "
-                    "working-day hours."
+                    f"working-day hours.{holder_note}{reserved_note}"
                 )
             tasks.append(_Task(session, occurrence, tuple(choices)))
     return tasks, diagnostics
@@ -371,9 +445,10 @@ def _build_hard_model(
     slots: dict[tuple[str, int, int], list[cp_model.IntVar]] = defaultdict(list)
     for task, entries in zip(tasks, variables, strict=True):
         session = task.session
+        active_teachers = booked_teachers(session)
         for choice, variable in entries:
             keys = [
-                *(f"teacher:{_teacher_key(data, name)}" for name in session.teachers),
+                *(f"teacher:{_teacher_key(data, name)}" for name in active_teachers),
                 f"room:{choice.room_code.casefold()}",
                 *(f"group:{group.casefold()}" for group in occupied_group_keys(session)),
             ]
@@ -384,13 +459,14 @@ def _build_hard_model(
         if len(bucket) > 1:
             model.AddAtMostOne(bucket)
 
-    # Teacher workload: every listed teacher counts, every occurrence counts once.
+    # Teacher workload: every booked teacher counts, every occurrence counts once.
     teacher_day: dict[tuple[str, int], list[object]] = defaultdict(list)
     teacher_week: dict[str, list[object]] = defaultdict(list)
     for task, entries in zip(tasks, variables, strict=True):
         duration = task.session.duration_minutes
+        active_teachers = booked_teachers(task.session)
         for choice, variable in entries:
-            for name in task.session.teachers:
+            for name in active_teachers:
                 key = _teacher_key(data, name)
                 teacher_day[(key, choice.day)].append(duration * variable)
                 teacher_week[key].append(duration * variable)
@@ -404,6 +480,7 @@ def _build_hard_model(
             model.Add(sum(terms) <= teacher.max_minutes_per_week)
 
     _add_pair_constraints(model, data, tasks, variables)
+    _add_parallel_lab_constraints(model, tasks, variables)
     _add_lab_mix_constraints(model, data, tasks, variables)
     return model, variables
 
@@ -454,46 +531,90 @@ def _add_pair_constraints(
                     model.Add(var_a + var_b <= 1)
 
 
+def _add_parallel_lab_constraints(
+    model: cp_model.CpModel,
+    tasks: list[_Task],
+    variables: list[list[tuple[_Choice, cp_model.IntVar]]],
+) -> None:
+    """HARD constraints for sessions sharing a non-empty ``parallel_lab_key``.
+
+    All members must run at the exact same ``(day, start, end)`` (room clash
+    prevents sharing a room, so G1 & G2 rotate in separate labs simultaneously).
+    """
+    by_key: dict[str, list[int]] = defaultdict(list)
+    for index, task in enumerate(tasks):
+        key = parallel_lab_key(task.session)
+        if key:
+            by_key[key.casefold()].append(index)
+
+    for members in by_key.values():
+        if len(members) < 2:
+            continue
+        slot_maps: list[dict[tuple[int, int, int], list[cp_model.IntVar]]] = []
+        all_slots: set[tuple[int, int, int]] = set()
+        for m_idx in members:
+            by_slot: dict[tuple[int, int, int], list[cp_model.IntVar]] = defaultdict(list)
+            for choice, var in variables[m_idx]:
+                slot = (choice.day, choice.start, choice.end)
+                by_slot[slot].append(var)
+                all_slots.add(slot)
+            slot_maps.append(by_slot)
+        anchor = slot_maps[0]
+        for other in slot_maps[1:]:
+            for slot in sorted(all_slots):
+                a_vars = anchor.get(slot, ())
+                o_vars = other.get(slot, ())
+                if a_vars and o_vars:
+                    model.Add(sum(a_vars) == sum(o_vars))
+                elif a_vars:
+                    model.Add(sum(a_vars) == 0)
+                elif o_vars:
+                    model.Add(sum(o_vars) == 0)
+
+
 def _add_lab_mix_constraints(
     model: cp_model.CpModel,
     data: ImportData,
     tasks: list[_Task],
     variables: list[list[tuple[_Choice, cp_model.IntVar]]],
 ) -> None:
-    """Stage 12 HARD: at most one lab BLOCK per section per day per half-day.
+    """HARD: at most one lab BLOCK per student group (G1 / G2) per day per half-day.
 
-    A lab pair (both G1/G2 sessions) is ONE block. A combined lab counts once
-    for each section it covers. Lectures, tutorials and lec_tut are ignored.
-    Added to the hard model before BOTH feasibility and optimization phases.
+    - A whole-section lab occupies BOTH (section, G1) and (section, G2).
+    - A G1-only lab occupies only (section, G1); a G2-only lab occupies only (section, G2).
+    - Running Course A (G1) and Course B (G2) in the same half-day is valid.
+    - A lab pair (same course, pair_key) is ONE block per group.
     """
     if not getattr(data.settings, "one_lab_per_half_day", True):
         return
     blocks = data.time_blocks
     paired = paired_lab_keys(data)
     section_keys = {normalize_key(code) for code in data.sections}
-    # (section, day, half, block_key) -> choice variables contributing to block
-    block_vars: dict[tuple[str, int, int, str], list[cp_model.IntVar]] = defaultdict(list)
+    # (section, group, day, half, block_key) -> choice variables contributing to block
+    block_vars: dict[tuple[str, str, int, int, str], list[cp_model.IntVar]] = defaultdict(list)
     for task, entries in zip(tasks, variables, strict=True):
         session = task.session
-        if session.session_type.casefold() != "lab":
+        if not is_lab_session(session):
             continue
         block_key = lab_block_key(session, paired)
         section_codes = [normalize_key(code) for code in session.section_codes]
+        groups = ("G1", "G2") if session.scope == "whole_section" else ((session.group or "G1").upper(),)
         for choice, variable in entries:
             half = half_of_block(blocks, choice.start_index)
             for section_key in section_codes:
                 if section_key not in section_keys:
                     continue
-                block_vars[(section_key, choice.day, half, block_key)].append(variable)
-    # section/day/half -> list of block-active flags
-    by_slot: dict[tuple[str, int, int], list[cp_model.IntVar]] = defaultdict(list)
+                for grp in groups:
+                    block_vars[(section_key, grp, choice.day, half, block_key)].append(variable)
+    # (section, group, day, half) -> list of block-active flags
+    by_slot: dict[tuple[str, str, int, int], list[cp_model.IntVar]] = defaultdict(list)
     for slot, flags in block_vars.items():
-        section_key, day, half, _block_key = slot
+        section_key, grp, day, half, _block_key = slot
         block_flag = model.NewBoolVar(
-            f"labblock_{section_key}_{day}_{half}_{len(by_slot)}"
+            f"labblock_{section_key}_{grp}_{day}_{half}_{len(by_slot)}"
         )
         model.AddMaxEquality(block_flag, flags)
-        by_slot[(section_key, day, half)].append(block_flag)
+        by_slot[(section_key, grp, day, half)].append(block_flag)
     for slot_flags in by_slot.values():
         if len(slot_flags) > 1:
             model.AddAtMostOne(slot_flags)
@@ -618,7 +739,7 @@ def _add_objective(
     for task, entries in zip(tasks, variables, strict=True):
         periods = task.session.consecutive_periods
         days_for_task = {choice.day for choice, _variable in entries}
-        for name in task.session.teachers:
+        for name in booked_teachers(task.session):
             key = _teacher_key(data, name)
             for day in days_for_task:
                 teacher_day_possible[(key, day)] += periods
@@ -661,7 +782,7 @@ def _add_afternoon_terms(
     afternoon: dict[tuple[str, int], list[cp_model.IntVar]] = defaultdict(list)
     for task, entries in zip(tasks, variables, strict=True):
         session = task.session
-        if session.session_type.casefold() == "lab":
+        if is_lab_session(session):
             continue
         groups = occupied_group_keys(session)
         for choice, variable in entries:
@@ -708,7 +829,7 @@ def _add_home_room_terms(
     )
     for task, entries in zip(tasks, variables, strict=True):
         session = task.session
-        if session.session_type.casefold() == "lab":
+        if is_lab_session(session):
             continue
         if len(session.section_codes) != 1:
             continue  # exclude combined sessions
@@ -722,12 +843,12 @@ def _add_home_room_terms(
         if not members:
             continue
 
-        home = section.home_room.strip().casefold() if section.home_room else ""
-        # 1. Per-session penalty when placed outside home_room
-        if w_home > 0 and home:
+        home_set = {r.casefold() for r in section.effective_home_rooms}
+        # 1. Per-session penalty when placed outside all listed home_rooms
+        if w_home > 0 and home_set:
             for _session, entries in members:
                 for choice, variable in entries:
-                    if choice.room_code.casefold() != home:
+                    if choice.room_code.casefold() not in home_set:
                         terms.append(w_home * variable)
 
         # 2. Weekly extra lecture rooms beyond 1 per section
@@ -833,8 +954,162 @@ def _gap_percent(objective: float | None, bound: float | None) -> float | None:
     return abs(objective - bound) / max(abs(objective), 1e-9) * 100.0
 
 
-def _tight_resources(data: ImportData) -> list[str]:
+# Fallback label when an external booking has no holder faculty name recorded.
+_UNKNOWN_HOLDER = "another faculty"
+
+
+def _external_blocker_diagnostics(data: ImportData) -> list[str]:
+    """Explain which other faculties occupy shared rooms or lecturers on global INFEASIBLE."""
+    ext_bookings = getattr(data, "external_bookings", ())
+    if not ext_bookings:
+        return []
+
+    teaching = [
+        (idx, blk) for idx, blk in enumerate(data.time_blocks) if blk.kind == "teaching"
+    ]
+    working_days = tuple(data.settings.working_days)
+    if not teaching or not working_days:
+        return []
+
+    room_ext, teacher_ext = _index_external_bookings(data)
     notes: list[str] = []
+
+    # 1. Room-type & individual shared room pressure from external bookings
+    req_by_type: dict[str, int] = defaultdict(int)
+    type_display: dict[str, str] = {}
+    for session in data.sessions:
+        tk = normalize_key(session.required_room_type)
+        req_by_type[tk] += session.weekly_periods
+        type_display.setdefault(tk, session.required_room_type)
+
+    room_blocked_cells: dict[str, set[tuple[int, int]]] = {}
+    room_holders: dict[str, dict[str, int]] = {}
+    for r_key, room in data.rooms.items():
+        blocked_cells: set[tuple[int, int]] = set()
+        holder_counts: dict[str, int] = defaultdict(int)
+        for day in working_days:
+            bookings = room_ext.get((r_key, int(day)), ())
+            if not bookings:
+                continue
+            for blk_idx, blk in teaching:
+                holders_here = {
+                    (b.holder_faculty or _UNKNOWN_HOLDER)
+                    for b in bookings
+                    if blk.start < b.end and b.start < blk.end
+                }
+                if holders_here:
+                    blocked_cells.add((int(day), blk_idx))
+                    for h in holders_here:
+                        holder_counts[h] += 1
+        if blocked_cells:
+            room_blocked_cells[r_key] = blocked_cells
+            room_holders[r_key] = dict(holder_counts)
+
+    for rtype_key, req_periods in sorted(req_by_type.items(), key=lambda kv: kv[1], reverse=True):
+        fitting_keys = [
+            r_key
+            for r_key, room in data.rooms.items()
+            if rtype_key in {normalize_key(t) for t in room.effective_room_types}
+        ]
+        if not fitting_keys:
+            continue
+        total_cap = len(fitting_keys) * len(working_days) * len(teaching)
+        blocked_total = 0
+        type_holders: dict[str, int] = defaultdict(int)
+        contested_rooms: list[str] = []
+        for r_key in fitting_keys:
+            b_cells = room_blocked_cells.get(r_key)
+            if not b_cells:
+                continue
+            blocked_total += len(b_cells)
+            contested_rooms.append(data.rooms[r_key].code)
+            for h, cnt in room_holders.get(r_key, {}).items():
+                type_holders[h] += cnt
+        if blocked_total <= 0:
+            continue
+        free_cap = max(0, total_cap - blocked_total)
+        holder_txt = ", ".join(
+            f"{h} ({cnt} periods)"
+            for h, cnt in sorted(type_holders.items(), key=lambda kv: (-kv[1], kv[0]))
+        )
+        rooms_txt = ", ".join(sorted(contested_rooms)[:5])
+        if len(contested_rooms) > 5:
+            rooms_txt += f" (+{len(contested_rooms) - 5} more)"
+        notes.append(
+            f"Room type '{type_display[rtype_key]}' needs {req_periods} period(s); "
+            f"{blocked_total} of {total_cap} room-period(s) in {rooms_txt} are booked by "
+            f"other faculties ({free_cap} free). Blocked by: {holder_txt}."
+        )
+
+    for r_key, b_cells in sorted(
+        room_blocked_cells.items(), key=lambda kv: len(kv[1]), reverse=True
+    )[:5]:
+        room = data.rooms[r_key]
+        total_r = len(working_days) * len(teaching)
+        free_r = max(0, total_r - len(b_cells))
+        holder_txt = ", ".join(
+            f"{h} ({cnt} periods)"
+            for h, cnt in sorted(room_holders[r_key].items(), key=lambda kv: (-kv[1], kv[0]))
+        )
+        notes.append(
+            f"Shared room '{room.code}' has {free_r} of {total_r} period(s) free "
+            f"({len(b_cells)} booked externally). Blocked by: {holder_txt}."
+        )
+
+    # 2. Shared lecturer pressure from external bookings
+    req_teacher_periods: dict[str, int] = defaultdict(int)
+    for session in data.sessions:
+        for t_name in booked_teachers(session):
+            req_teacher_periods[normalize_key(t_name)] += session.weekly_periods
+
+    teacher_notes: list[tuple[int, str]] = []
+    for t_key, req_p in req_teacher_periods.items():
+        teacher = data.teachers.get(t_key)
+        if teacher is None:
+            continue
+        avail_count = 0
+        blocked_count = 0
+        t_holders: dict[str, int] = defaultdict(int)
+        for day in working_days:
+            bookings = teacher_ext.get((t_key, int(day)), ())
+            for _blk_idx, blk in teaching:
+                if not teacher_allows(teacher, int(day), blk.start, blk.end):
+                    continue
+                avail_count += 1
+                if not bookings:
+                    continue
+                holders_here = {
+                    (b.holder_faculty or _UNKNOWN_HOLDER)
+                    for b in bookings
+                    if blk.start < b.end and b.start < blk.end
+                }
+                if holders_here:
+                    blocked_count += 1
+                    for h in holders_here:
+                        t_holders[h] += 1
+        if blocked_count <= 0:
+            continue
+        free_p = max(0, avail_count - blocked_count)
+        holder_txt = ", ".join(
+            f"{h} ({cnt} periods)"
+            for h, cnt in sorted(t_holders.items(), key=lambda kv: (-kv[1], kv[0]))
+        )
+        teacher_notes.append(
+            (
+                blocked_count,
+                f"Lecturer '{teacher.name}' needs {req_p} period(s); "
+                f"{free_p} of {avail_count} available period(s) remain free "
+                f"({blocked_count} booked externally). Blocked by: {holder_txt}.",
+            )
+        )
+    for _cnt, line in sorted(teacher_notes, key=lambda kv: (-kv[0], kv[1]))[:5]:
+        notes.append(line)
+
+    return notes
+
+
+def _tight_resources(data: ImportData) -> list[str]:
+    notes: list[str] = _external_blocker_diagnostics(data)
     capacity = group_capacity(data.time_blocks, len(data.settings.working_days))
     group_loads = sorted(
         _required_group_periods(data).items(), key=lambda item: item[1], reverse=True

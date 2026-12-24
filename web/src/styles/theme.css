@@ -59,6 +59,12 @@
   --blocked-border: rgba(20, 24, 31, 0.16);
   --blocked-text: #4a5462;
 
+  /* Reserved slot muted surface (distinct from empty & blocked) */
+  --reserved-bg: #eef1f5;
+  --reserved-hatch: rgba(67, 76, 89, 0.07);
+  --reserved-border: rgba(67, 76, 89, 0.28);
+  --reserved-text: #3b4452;
+
   /* BDU Timetable session cadence accents */
   --lec-bg: #f4f7fb;
   --lec-border: #255a8a;
@@ -137,6 +143,11 @@
   --blocked-hatch: rgba(236, 238, 242, 0.075);
   --blocked-border: rgba(236, 238, 242, 0.14);
   --blocked-text: #949cab;
+
+  --reserved-bg: #1e222a;
+  --reserved-hatch: rgba(236, 238, 242, 0.055);
+  --reserved-border: rgba(236, 238, 242, 0.22);
+  --reserved-text: #c2c9d4;
 
   --lec-bg: #17212d;
   --lec-border: #63a4d8;
@@ -932,6 +943,15 @@ a:hover {
   color: var(--text-muted);
 }
 
+.topbar-faculty-badge {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: middle;
+}
+
 .content {
   padding: 28px 32px 48px;
   max-width: 1440px;
@@ -1376,6 +1396,12 @@ a:hover {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 1 1 260px;
+}
+
+.validation-strip .badge {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Help Tooltip */
@@ -1885,9 +1911,10 @@ a:hover {
 
 .public-picker-fields {
   display: grid;
-  grid-template-columns: minmax(180px, 240px) minmax(200px, 280px);
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 12px;
   flex: 1;
+  min-width: 0;
 }
 
 .section-chips {
@@ -1963,9 +1990,159 @@ a:hover {
 
 .bdu-grid-wrap {
   overflow-x: auto;
+  max-width: 100%;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
+}
+
+.exam-grid-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.bdu-grid.exam-grid {
+  width: max-content;
+  min-width: 100%;
+  table-layout: fixed;
+}
+
+.bdu-grid.exam-grid th.exam-slot-col,
+.bdu-grid.exam-grid td.exam-slot-col {
+  width: 155px;
+  min-width: 145px;
+  max-width: 165px;
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  white-space: normal;
+  text-align: left !important;
+  vertical-align: top !important;
+  padding: 8px 10px !important;
+  border-right: 1px solid var(--border-strong);
+  font-family: var(--font-sans);
+}
+
+.bdu-grid.exam-grid thead th.exam-slot-col {
+  z-index: 3;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.bdu-grid.exam-grid tbody td.exam-slot-col {
+  background: var(--bg-canvas);
+}
+
+.exam-slot-title {
+  font-weight: 600;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.exam-slot-sub {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  margin-top: 2px;
+  line-height: 1.3;
+}
+
+.bdu-grid.exam-grid th.exam-day-col,
+.bdu-grid.exam-grid td.exam-day-col {
+  width: 210px;
+  min-width: 200px;
+  max-width: 240px;
+  vertical-align: top;
+  overflow: hidden;
+  padding: 8px;
+}
+
+.bdu-grid.exam-grid td.exam-day-col .cell-entry {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.bdu-grid.exam-grid td.exam-day-col .cell-course {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.bdu-grid.exam-grid td.exam-day-col .cell-meta,
+.bdu-grid.exam-grid td.exam-day-col .cell-room,
+.bdu-grid.exam-grid td.exam-day-col .cell-teacher {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.bdu-grid.exam-grid td.exam-day-col .cell-teacher {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.bdu-grid.exam-grid td.exam-day-col .cell-tags {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cell-tag-ellipsis {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+}
+
+.exam-grid-move-btn {
+  width: 100%;
+  justify-content: center;
+  box-sizing: border-box;
+  font-size: 0.75rem;
+  height: auto;
+  min-height: 26px;
+  padding: 4px 8px;
+  gap: 4px;
+}
+
+.common-group-badge {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.exam-filter-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  align-items: end;
+  margin-bottom: 14px;
+}
+
+.exam-viewer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.exam-viewer-search {
+  position: relative;
+  flex: 1 1 240px;
+  min-width: 190px;
+}
+
+.exam-viewer-select {
+  flex: 0 1 170px;
+  min-width: 140px;
 }
 
 .bdu-grid {
@@ -1975,6 +2152,16 @@ a:hover {
   font-size: 0.8125rem;
   table-layout: fixed;
   min-width: 720px;
+}
+
+.bdu-grid-6day {
+  min-width: 820px;
+}
+
+.bdu-grid-6day th,
+.bdu-grid-6day td {
+  padding: 7px 8px;
+  overflow-wrap: anywhere;
 }
 
 .bdu-grid th,
@@ -2052,6 +2239,63 @@ a:hover {
 .bdu-cell-lab {
   background: var(--lab-bg);
   border-left: 2.5px solid var(--lab-border) !important;
+}
+
+.bdu-cell-reserved {
+  background-color: var(--reserved-bg);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 6px,
+    var(--reserved-hatch) 6px,
+    var(--reserved-hatch) 12px
+  );
+  border: 1px solid var(--reserved-border) !important;
+  color: var(--reserved-text);
+  vertical-align: middle !important;
+  text-align: center !important;
+  padding: 10px 8px !important;
+  cursor: default;
+}
+
+.reserved-cell-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--reserved-text);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.reserved-cell-tag {
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--reserved-text);
+  opacity: 0.9;
+}
+
+.cell-tag-prac {
+  border-color: var(--lab-border);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.cell-role-note {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.diagnostics-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .bdu-cell-clickable {
@@ -2186,6 +2430,12 @@ a:hover {
   font-weight: 500;
   font-size: 0.75rem;
   color: var(--text-muted);
+}
+
+.agenda-card-reserved {
+  border-left-color: var(--reserved-border);
+  background: var(--reserved-bg);
+  color: var(--reserved-text);
 }
 
 .agenda-time {
@@ -2529,6 +2779,7 @@ a:hover {
   gap: 12px;
   padding: 16px 20px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .modal-body {
@@ -2538,6 +2789,9 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(85vh - 130px);
 }
 
 .modal-footer {
@@ -2546,7 +2800,8 @@ a:hover {
   gap: 8px;
   padding: 12px 20px;
   border-top: 1px solid var(--border);
-  background: var(--bg-canvas);
+  background: var(--bg-surface);
+  flex-shrink: 0;
 }
 
 .picker-slot-row {
@@ -2677,6 +2932,11 @@ a:hover {
     padding: 0 20px;
   }
 
+  .data-table.exams-data-table th,
+  .data-table.exams-data-table td {
+    padding: 8px 8px;
+  }
+
   .capability-band {
     grid-template-columns: 1fr;
     gap: 24px;
@@ -2734,6 +2994,28 @@ a:hover {
   .bdu-grid th,
   .bdu-grid td {
     padding: 4px 6px;
+  }
+
+  .bdu-grid.exam-grid {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .bdu-grid.exam-grid th.exam-slot-col,
+  .bdu-grid.exam-grid td.exam-slot-col {
+    width: 155px;
+    min-width: 145px;
+    max-width: 165px;
+    font-size: 0.75rem;
+    padding: 8px 10px !important;
+  }
+
+  .bdu-grid.exam-grid th.exam-day-col,
+  .bdu-grid.exam-grid td.exam-day-col {
+    width: 210px;
+    min-width: 200px;
+    max-width: 240px;
+    padding: 8px;
   }
 
   .bdu-time-col {
@@ -2846,6 +3128,10 @@ a:hover {
   }
 
   .topbar-role {
+    display: none;
+  }
+
+  .topbar-faculty-badge {
     display: none;
   }
 }

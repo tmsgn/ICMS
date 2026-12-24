@@ -11,12 +11,16 @@ import {
   FileSpreadsheet,
   Globe,
   History,
+  LayoutGrid,
   Lock,
   Move,
   Redo2,
+  Search,
+  Table2,
   Undo2,
   UserCheck,
   Users,
+  X,
 } from "lucide-react";
 import {
   api,
@@ -38,8 +42,11 @@ import {
   BduOfficerGrid,
   blockCodeForStartMinute,
   entryKey,
+  extractGridTimeLabels,
   formatReasonLine,
 } from "../components/BduGrid";
+import { ExamMoveModal } from "../components/ExamMoveModal";
+import { parseSectionMeta } from "../components/exam/types";
 import { ExportExamModal } from "../components/ExportExamModal";
 import { ExportPdfModal, type PdfExportScope } from "../components/ExportPdfModal";
 import { MoveDestinationModal } from "../components/MoveDestinationModal";
@@ -70,6 +77,9 @@ const FALLBACK_RULE_LABELS: Record<string, string> = {
   teacher_clash: "Instructor double-booked",
   room_clash: "Room double-booked",
   group_clash: "Student group clash",
+  external_room_clash: "Room booked by another faculty",
+  external_teacher_clash: "Instructor booked by another faculty",
+  external_invigilator_clash: "Invigilator booked by another faculty",
   lunch: "Overlaps lunch break",
   lunch_overlap: "Overlaps lunch break",
   day: "Invalid teaching day",
@@ -85,6 +95,8 @@ const FALLBACK_RULE_LABELS: Record<string, string> = {
   unknown_session: "Unknown course session",
   band: "Outside allowed teaching band",
   pair: "Lab pair must stay together",
+  parallel_lab: "Parallel labs must run at the same time",
+  section_reserved: "Overlaps section reserved slot",
   lab_mix: "Only one lab allowed per half-day",
   invigilator_clash: "Invigilator double-booked",
   invigilator_availability: "Invigilator unavailable",
@@ -155,6 +167,22 @@ function formatOpLabel(op: string): string {
   return "Move";
 }
 
+function formatSlotStack(slot: { code: string; label: string }): { title: string; sub: string } {
+  const rawLabel = (slot.label || "").trim();
+  const code = (slot.code || "").trim();
+  if (!rawLabel || rawLabel === code) {
+    return { title: code || "Slot", sub: "" };
+  }
+  const parenMatch = rawLabel.match(/^(.+?)\s*\(([^)]+)\)$/);
+  if (parenMatch) {
+    return {
+      title: parenMatch[1].trim(),
+      sub: parenMatch[2].trim(),
+    };
+  }
+  return { title: rawLabel, sub: code };
+}
+
 function formatShortTime(iso: string | null): string {
   return formatLocalTime(iso);
 }
@@ -203,8 +231,14 @@ export function VersionViewerPage() {
   const [actionBanner, setActionBanner] = useState<{
     kind: "success" | "error";
     text: string;
+    violations?: ViolationItem[];
   } | null>(null);
   const [examExportFormat, setExamExportFormat] = useState<"pdf" | "excel" | null>(null);
+  const [examSearch, setExamSearch] = useState("");
+  const [examDeptFilter, setExamDeptFilter] = useState("");
+  const [examSectionFilter, setExamSectionFilter] = useState("");
+  const [examViewMode, setExamViewMode] = useState<"grid" | "table">("grid");
+  const [movingExam, setMovingExam] = useState<ExamPlacement | null>(null);
 
   const versionQuery = useQuery({
     queryKey: ["timetable", "version", numericId],
@@ -271,6 +305,58 @@ export function VersionViewerPage() {
     () => (version && isExam ? (version.placements as ExamPlacement[]) : []),
     [version, isExam]
   );
+
+  const { examDeptOptions, examSectionOptions } = useMemo(() => {
+    const depts = new Set<string>();
+    const sections = new Set<string>();
+    for (const p of examPlacements) {
+      const codes = p.section_codes ?? [];
+      const meta = parseSectionMeta(codes.join(", "));
+      meta.departments.forEach((d) => depts.add(d));
+      if (!examDeptFilter || meta.departments.includes(examDeptFilter)) {
+        codes.forEach((c) => sections.add(c));
+      }
+    }
+    return {
+      examDeptOptions: Array.from(depts).sort(),
+      examSectionOptions: Array.from(sections).sort(),
+    };
+  }, [examPlacements, examDeptFilter]);
+
+  const hasActiveExamFilter = Boolean(
+    examSearch.trim() || examDeptFilter || examSectionFilter
+  );
+
+  const filteredExamPlacements = useMemo(() => {
+    const q = examSearch.trim().toLowerCase();
+    return examPlacements.filter((p) => {
+      const codes = p.section_codes ?? [];
+      if (examDeptFilter) {
+        const meta = parseSectionMeta(codes.join(", "));
+        if (!meta.departments.includes(examDeptFilter)) return false;
+      }
+      if (examSectionFilter && !codes.includes(examSectionFilter)) return false;
+      if (!q) return true;
+      const haystack = [
+        p.exam_code,
+        p.course_code,
+        p.course_name,
+        codes.join(" "),
+        p.room_code,
+        p.common_group,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [examPlacements, examSearch, examDeptFilter, examSectionFilter]);
+
+  const clearExamFilters = () => {
+    setExamSearch("");
+    setExamDeptFilter("");
+    setExamSectionFilter("");
+  };
 
   useEffect(() => {
     if (classPlacements.length > 0 && !selectedPlacementKey) {
@@ -391,6 +477,24 @@ export function VersionViewerPage() {
     swapSecondKey,
   ]);
 
+  const moveDayOptions = useMemo(() => {
+    const grid = gridQuery.data;
+    if (grid && grid.days.length > 0) {
+      const nums =
+        grid.day_numbers && grid.day_numbers.length === grid.days.length
+          ? grid.day_numbers
+          : grid.days.map((_, idx) => idx + 1);
+      return grid.days.map((name, idx) => ({ num: nums[idx], name }));
+    }
+    return BDU_DAYS;
+  }, [gridQuery.data]);
+
+  const movePeriodOptions = useMemo(() => {
+    const fromGrid = extractGridTimeLabels(gridQuery.data);
+    if (fromGrid.length > 0) return fromGrid;
+    return BDU_TEACHING_BLOCKS.map((b) => ({ code: b.code, label: b.ethiopianLabel }));
+  }, [gridQuery.data]);
+
   const applyMoveMutation = useMutation({
     mutationFn: (vars: {
       session_code: string;
@@ -416,9 +520,9 @@ export function VersionViewerPage() {
     onSuccess: (res, vars) => {
       setAdjustError(null);
       setDropNotice(null);
-      const dName = BDU_DAYS.find((d) => d.num === vars.day)?.name ?? `Day ${vars.day}`;
-      const blk = BDU_TEACHING_BLOCKS.find((b) => b.code === vars.start_block);
-      const timeStr = blk ? `${blk.ethiopianLabel} EC` : vars.start_block;
+      const dName = moveDayOptions.find((d) => d.num === vars.day)?.name ?? `Day ${vars.day}`;
+      const blk = movePeriodOptions.find((b) => b.code === vars.start_block);
+      const timeStr = blk ? `${blk.label} EC` : vars.start_block;
       const msg =
         res.display_message ||
         `Moved session to ${dName}, ${timeStr} in ${vars.room_code} (0 violations).`;
@@ -580,10 +684,15 @@ export function VersionViewerPage() {
       refreshAllVersionData();
     },
     onError: (err) => {
+      const info = extractRejectInfo(err);
       setActionBanner({
         kind: "error",
-        text: err instanceof ApiError ? err.message : "Could not publish version.",
+        text: err instanceof ApiError ? info.message : "Could not publish version.",
+        violations: info.violations.length > 0 ? info.violations : undefined,
       });
+      if (err instanceof ApiError && err.status === 409) {
+        refreshAllVersionData();
+      }
     },
   });
 
@@ -955,13 +1064,33 @@ export function VersionViewerPage() {
         <div
           className={`alert ${actionBanner.kind === "success" ? "alert-success" : "alert-error"}`}
           role={actionBanner.kind === "error" ? "alert" : "status"}
+          data-testid={actionBanner.kind === "error" ? "action-error-banner" : "action-success-banner"}
         >
           {actionBanner.kind === "success" ? (
             <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
           ) : (
             <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
           )}
-          <div className="alert-body">{actionBanner.text}</div>
+          <div className="alert-body">
+            {actionBanner.violations && actionBanner.violations.length > 0 ? (
+              <>
+                <strong>{actionBanner.text}</strong>
+                <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                  {actionBanner.violations.map((v, idx) => (
+                    <li key={`${v.kind}-${idx}`} style={{ marginBottom: 4 }}>
+                      <span className="badge badge-danger" style={{ marginRight: 6 }}>
+                        {getRuleLabel(v.kind, v.rule_label)}
+                      </span>
+                      <code className="rule-id-muted">({v.kind})</code>{" "}
+                      <span>{v.display_message || v.message}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              actionBanner.text
+            )}
+          </div>
         </div>
       )}
 
@@ -1065,7 +1194,9 @@ export function VersionViewerPage() {
               0 violations — satisfies all hard timetable rules and is ready to publish or export.
             </span>
           </div>
-          <span className="badge badge-success">0 violations</span>
+          <span className="badge badge-success" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
+            0 violations
+          </span>
         </section>
       ) : (
         <section className="card" aria-labelledby="violations-heading" data-testid="violation-panel">
@@ -1229,7 +1360,9 @@ export function VersionViewerPage() {
                             {r.display_name && r.display_name !== r.code
                               ? ` — ${r.display_name}`
                               : ""}{" "}
-                            ({humanizeToken(r.room_type)}, cap {r.capacity})
+                            ({(r.room_types && r.room_types.length > 0 ? r.room_types : [r.room_type])
+                              .map((rt) => humanizeToken(rt))
+                              .join(" / ")}, cap {r.capacity})
                           </option>
                         ))}
                       </select>
@@ -1474,7 +1607,7 @@ export function VersionViewerPage() {
                             disabled={isPublished}
                             onChange={(e) => setMoveDay(Number(e.target.value))}
                           >
-                            {BDU_DAYS.map((d) => (
+                            {moveDayOptions.map((d) => (
                               <option key={d.num} value={d.num}>
                                 {d.name}
                               </option>
@@ -1491,9 +1624,9 @@ export function VersionViewerPage() {
                             disabled={isPublished}
                             onChange={(e) => setMoveStartBlock(e.target.value)}
                           >
-                            {BDU_TEACHING_BLOCKS.map((b) => (
+                            {movePeriodOptions.map((b) => (
                               <option key={b.code} value={b.code}>
-                                {b.code} ({b.ethiopianLabel})
+                                {b.code} ({b.label})
                               </option>
                             ))}
                           </select>
@@ -1713,96 +1846,371 @@ export function VersionViewerPage() {
           </div>
         </>
       ) : (
-        /* Exam Schedule Grid */
+        /* Exam Schedule Grid / Table */
         <section className="card" aria-labelledby="exam-grid-heading">
-          <div className="card-header">
+          <div className="card-header" style={{ flexWrap: "wrap", gap: 12, marginBottom: 12 }}>
             <h2 id="exam-grid-heading" className="card-title">
               Exam Schedule Grid ({examPlacements.length} exams placed)
             </h2>
+            {examPlacements.length > 0 && (
+              <div className="tabs" role="tablist" aria-label="Exam schedule view mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={examViewMode === "grid"}
+                  className="tab-btn"
+                  onClick={() => setExamViewMode("grid")}
+                >
+                  <LayoutGrid size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Grid View</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={examViewMode === "table"}
+                  className="tab-btn"
+                  onClick={() => setExamViewMode("table")}
+                >
+                  <Table2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Table View</span>
+                </button>
+              </div>
+            )}
           </div>
+
+          {examPlacements.length > 0 && (
+            <div className="exam-viewer-controls">
+              <div className="exam-viewer-search">
+                <label htmlFor="exam-grid-search" className="sr-only">
+                  Filter exams
+                </label>
+                <Search
+                  size={14}
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    left: 10,
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    color: "var(--text-muted)",
+                    pointerEvents: "none",
+                  }}
+                />
+                <input
+                  id="exam-grid-search"
+                  type="search"
+                  className="input"
+                  data-testid="exam-grid-search"
+                  placeholder="Filter by course, section, room, or common group…"
+                  value={examSearch}
+                  onChange={(e) => setExamSearch(e.target.value)}
+                  style={{ paddingLeft: 32, paddingRight: examSearch ? 30 : 10, height: 34 }}
+                />
+                {examSearch && (
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    aria-label="Clear exam filter"
+                    onClick={() => setExamSearch("")}
+                    style={{
+                      position: "absolute",
+                      right: 2,
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      width: 26,
+                      height: 26,
+                    }}
+                  >
+                    <X size={13} strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              {examDeptOptions.length > 0 && (
+                <div className="field exam-viewer-select">
+                  <label htmlFor="exam-grid-dept" className="sr-only">
+                    Filter by department
+                  </label>
+                  <select
+                    id="exam-grid-dept"
+                    className="select"
+                    aria-label="Filter by department"
+                    style={{ height: 34 }}
+                    value={examDeptFilter}
+                    onChange={(e) => {
+                      setExamDeptFilter(e.target.value);
+                      setExamSectionFilter("");
+                    }}
+                  >
+                    <option value="">All departments</option>
+                    {examDeptOptions.map((dept) => (
+                      <option key={dept} value={dept}>
+                        {dept}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {examSectionOptions.length > 0 && (
+                <div className="field exam-viewer-select">
+                  <label htmlFor="exam-grid-section" className="sr-only">
+                    Filter by section
+                  </label>
+                  <select
+                    id="exam-grid-section"
+                    className="select"
+                    aria-label="Filter by section"
+                    style={{ height: 34 }}
+                    value={examSectionFilter}
+                    onChange={(e) => setExamSectionFilter(e.target.value)}
+                  >
+                    <option value="">All sections</option>
+                    {examSectionOptions.map((sec) => (
+                      <option key={sec} value={sec}>
+                        {sec}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {hasActiveExamFilter && (
+                <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                  <span
+                    className="badge badge-neutral"
+                    data-testid="exam-filter-count"
+                    style={{ whiteSpace: "nowrap" }}
+                  >
+                    {filteredExamPlacements.length} of {examPlacements.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={clearExamFilters}
+                  >
+                    Reset
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {isPublished && examPlacements.length > 0 && (
+            <div className="alert alert-info" role="status" data-testid="exam-published-lock-banner">
+              <Lock size={16} strokeWidth={1.5} aria-hidden="true" />
+              <div className="alert-body">
+                <strong>Published exam schedule is locked.</strong> Click <strong>Unpublish</strong>{" "}
+                above before moving or swapping exams.
+              </div>
+            </div>
+          )}
 
           {examPlacements.length === 0 ? (
             <EmptyState
               title="No exam placements"
               description="This exam version does not contain any placed exams."
             />
-          ) : (
-            <div className="bdu-grid-wrap">
-              <table className="bdu-grid" aria-label="Exam Schedule Grid">
+          ) : filteredExamPlacements.length === 0 ? (
+            <div
+              style={{
+                padding: "24px 16px",
+                textAlign: "center",
+                color: "var(--text-muted)",
+                background: "var(--bg-subtle)",
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--border)",
+              }}
+            >
+              <p style={{ margin: "0 0 10px" }}>
+                {examSearch.trim()
+                  ? <>No exams match &ldquo;{examSearch}&rdquo;.</>
+                  : "No exams match the selected filters."}
+              </p>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={clearExamFilters}
+              >
+                Clear filter
+              </button>
+            </div>
+          ) : examViewMode === "grid" ? (
+            <div className="bdu-grid-wrap exam-grid-wrap">
+              <table className="bdu-grid exam-grid" aria-label="Exam Schedule Grid">
                 <thead>
                   <tr>
-                    <th
-                      className="bdu-time-col"
-                      style={{ width: 175, minWidth: 155, whiteSpace: "normal", textAlign: "left" }}
-                    >
-                      Slot
-                    </th>
+                    <th className="bdu-time-col exam-slot-col">Slot</th>
                     {examDays.map((day) => (
-                      <th key={day}>{day}</th>
+                      <th key={day} className="exam-day-col">
+                        {day}
+                      </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {examSlots.map((slot) => (
-                    <tr key={slot.code}>
-                      <td
-                        className="bdu-time-col"
-                        style={{
-                          width: 175,
-                          minWidth: 155,
-                          whiteSpace: "normal",
-                          textAlign: "left",
-                          verticalAlign: "top",
-                        }}
-                      >
-                        <div style={{ fontWeight: 600 }}>{slot.label}</div>
-                        {slot.label !== slot.code && (
-                          <div
-                            className="mono"
-                            style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}
-                          >
-                            {slot.code}
-                          </div>
-                        )}
-                      </td>
-                      {examDays.map((day) => {
-                        const cellExams = examPlacements.filter(
-                          (p) => p.day === day && p.slot_code === slot.code
-                        );
-                        return (
-                          <td
-                            key={`${day}:${slot.code}`}
-                            className={
-                              cellExams.length > 0
-                                ? "bdu-cell-session bdu-cell-lec"
-                                : "bdu-cell-empty"
-                            }
-                          >
-                            {cellExams.map((ex) => (
-                              <div key={ex.exam_code} className="cell-entry">
-                                <span className="cell-course">
-                                  {ex.course_code && ex.course_name
-                                    ? `${ex.course_code} — ${ex.course_name}`
-                                    : ex.course_name || ex.exam_code}
-                                </span>
-                                {ex.section_codes && ex.section_codes.length > 0 && (
-                                  <span className="cell-meta">
-                                    {ex.section_codes.join(", ")}
+                  {examSlots.map((slot) => {
+                    const slotStack = formatSlotStack(slot);
+                    return (
+                      <tr key={slot.code}>
+                        <td className="bdu-time-col exam-slot-col" title={slot.label || slot.code}>
+                          <div className="exam-slot-title">{slotStack.title}</div>
+                          {slotStack.sub && (
+                            <div className="exam-slot-sub">{slotStack.sub}</div>
+                          )}
+                        </td>
+                        {examDays.map((day) => {
+                          const cellExams = filteredExamPlacements.filter(
+                            (p) => p.day === day && p.slot_code === slot.code
+                          );
+                          return (
+                            <td
+                              key={`${day}:${slot.code}`}
+                              className={`exam-day-col ${
+                                cellExams.length > 0
+                                  ? "bdu-cell-session bdu-cell-lec"
+                                  : "bdu-cell-empty"
+                              }`}
+                            >
+                              {cellExams.map((ex) => (
+                                <div key={ex.exam_code} className="cell-entry">
+                                  <span className="cell-course">
+                                    {ex.course_code && ex.course_name
+                                      ? `${ex.course_code} — ${ex.course_name}`
+                                      : ex.course_name || ex.exam_code}
                                   </span>
-                                )}
-                                <span className="cell-room">{ex.room_code}</span>
-                                {ex.invigilators && ex.invigilators.length > 0 && (
-                                  <span className="cell-teacher">
-                                    {ex.invigilators.join(", ")}
-                                  </span>
-                                )}
-                              </div>
-                            ))}
+                                  {ex.section_codes && ex.section_codes.length > 0 && (
+                                    <span className="cell-meta">
+                                      {ex.section_codes.join(", ")}
+                                    </span>
+                                  )}
+                                  {ex.common_group && (
+                                    <div className="cell-tags">
+                                      <span
+                                        className="cell-tag cell-tag-ellipsis"
+                                        title={ex.common_group}
+                                      >
+                                        {ex.common_group}
+                                      </span>
+                                    </div>
+                                  )}
+                                  <span className="cell-room">{ex.room_code}</span>
+                                  {ex.invigilators && ex.invigilators.length > 0 && (
+                                    <span className="cell-teacher">
+                                      {ex.invigilators.join(", ")}
+                                    </span>
+                                  )}
+                                  {!isPublished && (
+                                    <div style={{ marginTop: 4 }}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-sm exam-grid-move-btn"
+                                        aria-label={`Move / Swap ${ex.course_code || ex.exam_code}`}
+                                        onClick={() => setMovingExam(ex)}
+                                      >
+                                        <ArrowLeftRight size={11} strokeWidth={1.5} aria-hidden="true" />
+                                        <span>Move / Swap</span>
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="data-table" aria-label="Exam Schedule Table" data-testid="exam-schedule-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Shift</th>
+                    <th>Section</th>
+                    <th>Course</th>
+                    <th>Common Group</th>
+                    <th>Room</th>
+                    <th>Invigilator</th>
+                    {!isPublished && <th style={{ width: 120 }}>Action</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredExamPlacements
+                    .slice()
+                    .sort((a, b) => {
+                      const dCmp = examDays.indexOf(a.day) - examDays.indexOf(b.day);
+                      if (dCmp !== 0) return dCmp;
+                      const sIdxA = examSlots.findIndex((s) => s.code === a.slot_code);
+                      const sIdxB = examSlots.findIndex((s) => s.code === b.slot_code);
+                      if (sIdxA !== sIdxB) return sIdxA - sIdxB;
+                      return (a.course_code || a.exam_code).localeCompare(
+                        b.course_code || b.exam_code
+                      );
+                    })
+                    .map((ex) => {
+                      const slotObj = examSlots.find((s) => s.code === ex.slot_code);
+                      const shiftLabel = slotObj?.label || ex.slot_label || ex.slot_code;
+                      return (
+                        <tr key={ex.exam_code}>
+                          <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                            {ex.day}
                           </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
+                          <td style={{ whiteSpace: "nowrap" }}>{shiftLabel}</td>
+                          <td className="mono">
+                            {ex.section_codes && ex.section_codes.length > 0
+                              ? ex.section_codes.join(", ")
+                              : "—"}
+                          </td>
+                          <td>
+                            <span style={{ fontWeight: 500 }}>
+                              {ex.course_code && ex.course_name
+                                ? `${ex.course_code} — ${ex.course_name}`
+                                : ex.course_name || ex.exam_code}
+                            </span>
+                          </td>
+                          <td>
+                            {ex.common_group ? (
+                              <span
+                                className="badge badge-primary common-group-badge"
+                                title={ex.common_group}
+                              >
+                                {ex.common_group}
+                              </span>
+                            ) : (
+                              <span style={{ color: "var(--text-muted)" }}>—</span>
+                            )}
+                          </td>
+                          <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                            {ex.room_code}
+                          </td>
+                          <td>
+                            {ex.invigilators && ex.invigilators.length > 0
+                              ? ex.invigilators.join(", ")
+                              : "—"}
+                          </td>
+                          {!isPublished && (
+                            <td>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                aria-label={`Move / Swap ${ex.course_code || ex.exam_code}`}
+                                onClick={() => setMovingExam(ex)}
+                                style={{ height: 28, padding: "0 10px", fontSize: "0.75rem", gap: 4 }}
+                              >
+                                <ArrowLeftRight size={12} strokeWidth={1.5} aria-hidden="true" />
+                                <span>Move / Swap</span>
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                 </tbody>
               </table>
             </div>
@@ -1849,6 +2257,26 @@ export function VersionViewerPage() {
           onClose={() => setExamExportFormat(null)}
           onConfirmPdf={(layout) => void handleExport("pdf", "full", layout, "bdu")}
           onConfirmExcel={(layout) => void handleExport("excel", "full", "bdu", layout)}
+        />
+      )}
+      {/* Exam Manual Move / Swap Modal */}
+      {movingExam && isExam && !isPublished && (
+        <ExamMoveModal
+          versionId={version.id}
+          termId={version.term_id}
+          exam={movingExam}
+          allPlacements={examPlacements}
+          examDays={examDays}
+          examSlots={examSlots}
+          onClose={() => setMovingExam(null)}
+          onSuccess={(message) => {
+            setMovingExam(null);
+            setActionBanner({
+              kind: "success",
+              text: message || "Exam placement updated (0 violations).",
+            });
+            refreshAllVersionData();
+          }}
         />
       )}
     </div>

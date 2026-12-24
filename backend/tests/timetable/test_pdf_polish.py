@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.db import Base, build_engine, get_db
+from app.core.faculties import get_or_create_default_faculty
 import app.core.models  # noqa: F401
 from app.core.roles import ROLE_TIMETABLE_OFFICER
 from app.core.security import User, create_access_token, hash_password
@@ -270,11 +271,13 @@ def test_api_pdf_export_scope_filtering_422_and_draft_stamp(tmp_path: Path) -> N
     app.dependency_overrides[get_db] = _override
     db = Local()
     try:
+        computing = get_or_create_default_faculty(db)
         user = User(
             username="pdf_officer",
             email=None,
             password_hash=hash_password("Pass!123"),
             role=ROLE_TIMETABLE_OFFICER,
+            faculty_id=computing.id,
             is_active=True,
         )
         db.add(user)
@@ -284,7 +287,7 @@ def test_api_pdf_export_scope_filtering_422_and_draft_stamp(tmp_path: Path) -> N
 
         parsed = read_workbook(BytesIO(template_bytes()))
         assert parsed.ok and parsed.data is not None
-        term = TTTerm(name="PDF Polish Term", academic_year="2019 EC", semester="1", created_by=user.id)
+        term = TTTerm(faculty_id=computing.id, name="PDF Polish Term", academic_year="2019 EC", semester="1", created_by=user.id)
         db.add(term)
         db.commit()
         db.refresh(term)

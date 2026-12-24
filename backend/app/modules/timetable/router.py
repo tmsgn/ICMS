@@ -18,12 +18,17 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit import AuditLog, log_audit
 from app.core.config import settings as core_settings
 from app.core.db import get_db
+from app.core.faculties import (
+    Faculty,
+    get_or_create_default_faculty,
+    normalize_faculty_code,
+)
 from app.core.imports import (
     ImportBatch,
     PreviewExpiredError,
@@ -34,8 +39,16 @@ from app.core.imports import (
 from app.core.roles import ROLE_ADMIN, ROLE_TIMETABLE_OFFICER, require_roles
 from app.core.security import CurrentUser
 
+from .campus import (
+    canonical_room_code,
+    compute_preview_lecturer_match_candidates,
+    get_or_create_campus_lecturer_exact,
+    get_or_create_campus_room,
+)
 from .display import (
     enrich_class_placement,
+    format_exam_move_success,
+    format_exam_swap_success,
     format_lab_pair_move_success,
     format_move_success,
     format_swap_success,
@@ -45,6 +58,7 @@ from .display import (
 )
 from .engine.adjust import find_pair_partner_index, move_lab_pair, move_session, swap_sessions
 from .engine.ethiopian import (
+    ethiopian_weekday,
     format_ethiopian_clock,
     format_ethiopian_date,
     parse_ethiopian_clock,
@@ -52,7 +66,7 @@ from .engine.ethiopian import (
     parse_western_clock,
     try_parse_ethiopian_date,
 )
-from .engine.exam import solve_exams, validate_exams
+from .engine.exam import move_exam, solve_exams, swap_exams, validate_exams
 from .engine.feasibility import compute_feasible_moves, resolve_pair_window
 from .engine.keys import normalize_key
 from .engine.models import Placement
@@ -88,11 +102,13 @@ from .importer import read_workbook
 from .importers import compute_workbook_settings_changes, upsert_import_data_into_term
 from .layout import block_label, build_day_grid, room_display, section_display
 from .models import (
+    TTCampusLecturer,
     TTExam,
     TTExamInvigilator,
     TTExamPlacement,
     TTExamSlot,
     TTGenerationJob,
+    TTPlacedSession,
     TTRoom,
     TTSection,
     TTTerm,
@@ -100,6 +116,7 @@ from .models import (
     TTViolation,
 )
 from .repository import (
+    CrossFacultyConflictError,
     bump_version_revision,
     get_next_redo_row,
     get_next_undo_row,
@@ -128,6 +145,50 @@ PDF_MIME = "application/pdf"
 
 router = APIRouter(prefix="/timetable", tags=["timetable"])
 _officer = require_roles(ROLE_TIMETABLE_OFFICER, ROLE_ADMIN)
+_admin_only = require_roles(ROLE_ADMIN)
+
+
+def _assert_term_access(user: CurrentUser, term: TTTerm) -> None:
+    """Fail-closed faculty scoping check for every officer timetable route."""
+    if user.role == ROLE_ADMIN:
+        return
+    if user.role == ROLE_TIMETABLE_OFFICER:
+        if user.faculty_id is None or term.faculty_id != user.faculty_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to access another faculty's timetable data.",
+            )
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Insufficient permissions for timetable data.",
+    )
+
+
+def _get_term_for_user(db: Session, term_id: int, user: CurrentUser) -> TTTerm:
+    term = db.get(TTTerm, term_id)
+    if term is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    _assert_term_access(user, term)
+    return term
+
+
+def _get_faculty_name(db: Session, term_id: int) -> str | None:
+    term = db.get(TTTerm, term_id)
+    if term is None or term.faculty_id is None:
+        return None
+    faculty = db.get(Faculty, term.faculty_id)
+    return faculty.name if faculty is not None else None
+
+
+def _serialize_faculty(faculty: Faculty) -> dict[str, Any]:
+    return {
+        "id": faculty.id,
+        "code": faculty.code,
+        "name": faculty.name,
+        "short_name": faculty.short_name,
+        "is_active": faculty.is_active,
+    }
 
 # Active cancel events keyed by job_id (in-process signaling for running worker threads)
 _CANCEL_EVENTS: dict[int, threading.Event] = {}
@@ -181,10 +242,12 @@ DEFAULT_TERM_SETTINGS: dict[str, Any] = {
     "w_afternoon": 20,
     "w_start": 8,
     "band_mode": False,
+    "allow_single_period_in_band_mode": True,
+    "allow_cross_band_sessions": False,
     "one_lab_per_half_day": True,
     "random_seed": None,
     # Exam scheduling settings (Stage E2)
-    "exam_duration_minutes": 180,
+    "exam_duration_minutes": 90,
     "w_exam_room_stability": 30,
     "min_rest_days": 0,
     "min_rest_days_hard": False,
@@ -208,12 +271,19 @@ def _iso_utc(dt: datetime | None) -> str | None:
 # ------------------------------------------------------------------ schemas
 
 
+class CreateFacultyRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=150)
+    short_name: str | None = Field(default=None, max_length=64)
+
+
 class CreateTermRequest(BaseModel):
     name: str = Field(min_length=1, max_length=150)
     academic_year: str = ""
     semester: str = ""
     working_days: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5])
     default_settings: dict[str, Any] = Field(default_factory=dict)
+    faculty_id: int | None = None
 
 
 class GenerateRequest(BaseModel):
@@ -221,7 +291,37 @@ class GenerateRequest(BaseModel):
     random_seed: int | None = None
 
 
+class LecturerResolutionItem(BaseModel):
+    action: Literal["link", "create_new"]
+    campus_lecturer_id: int | None = None
+
+
+class ConfirmImportRequest(BaseModel):
+    allow_delete: bool = False
+    lecturer_resolutions: dict[str, LecturerResolutionItem] | None = None
+
+
+def _validate_working_days(days: list[int]) -> list[int]:
+    if not days:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="working_days must include at least one day (1=Monday .. 6=Saturday).",
+        )
+    cleaned: list[int] = []
+    for d in days:
+        di = int(d)
+        if not (1 <= di <= 6):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Invalid working day {d}; allowed values are 1 (Monday) through 6 (Saturday).",
+            )
+        if di not in cleaned:
+            cleaned.append(di)
+    return sorted(cleaned)
+
+
 class TermSettingsPayload(BaseModel):
+    working_days: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5])
     solver_time_limit_seconds: int = Field(default=120, ge=5, le=600)
     w_gap: int = Field(default=10, ge=0, le=1000)
     w_day_length: int = Field(default=1, ge=0, le=1000)
@@ -231,9 +331,11 @@ class TermSettingsPayload(BaseModel):
     w_afternoon: int = Field(default=20, ge=0, le=1000)
     w_start: int = Field(default=8, ge=0, le=1000)
     band_mode: bool = False
+    allow_single_period_in_band_mode: bool = True
+    allow_cross_band_sessions: bool = False
     one_lab_per_half_day: bool = True
     random_seed: int | None = Field(default=None, ge=0, le=2_147_483_646)
-    exam_duration_minutes: int = Field(default=180, ge=30, le=360)
+    exam_duration_minutes: int = Field(default=90, ge=30, le=360)
     w_exam_room_stability: int = Field(default=30, ge=0, le=1000)
     min_rest_days: int = Field(default=0, ge=0, le=7)
     min_rest_days_hard: bool = False
@@ -242,6 +344,7 @@ class TermSettingsPayload(BaseModel):
 
 
 class TermSettingsUpdateRequest(BaseModel):
+    working_days: list[int] | None = None
     solver_time_limit_seconds: int | None = Field(default=None, ge=5, le=600)
     w_gap: int | None = Field(default=None, ge=0, le=1000)
     w_day_length: int | None = Field(default=None, ge=0, le=1000)
@@ -251,6 +354,8 @@ class TermSettingsUpdateRequest(BaseModel):
     w_afternoon: int | None = Field(default=None, ge=0, le=1000)
     w_start: int | None = Field(default=None, ge=0, le=1000)
     band_mode: bool | None = None
+    allow_single_period_in_band_mode: bool | None = None
+    allow_cross_band_sessions: bool | None = None
     one_lab_per_half_day: bool | None = None
     random_seed: int | None = Field(default=None, ge=0, le=2_147_483_646)
     exam_duration_minutes: int | None = Field(default=None, ge=30, le=360)
@@ -313,6 +418,8 @@ class ExamItemIn(BaseModel):
     invigilators: list[str] = Field(default_factory=list)
     min_capacity: int = Field(default=0, ge=0)
     allowed_slots: list[str] = Field(default_factory=list)
+    fixed_day: str | None = None
+    fixed_slot_code: str | None = None
 
 
 class ExamSetupRequest(BaseModel):
@@ -320,6 +427,36 @@ class ExamSetupRequest(BaseModel):
     slots: list[ExamSlotIn]
     invigilators: list[ExamInvigilatorIn] = Field(default_factory=list)
     exams: list[ExamItemIn]
+
+
+class FromOfferingsConfirmRequest(BaseModel):
+    excluded_codes: list[str] = Field(default_factory=list)
+    common_group_overrides: dict[str, str] = Field(default_factory=dict)
+    allowed_slots_overrides: dict[str, list[str]] = Field(default_factory=dict)
+    fixed_day_overrides: dict[str, str | None] = Field(default_factory=dict)
+    fixed_slot_overrides: dict[str, str | None] = Field(default_factory=dict)
+
+
+class ExamMoveRequest(BaseModel):
+    exam_code: str
+    target_day: str
+    target_slot_code: str
+    target_room_code: str
+    move_common_group: bool = False
+
+
+class ExamSwapRequest(BaseModel):
+    exam_code_a: str
+    exam_code_b: str
+
+
+class TermRoomUpsertRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    building: str = ""
+    capacity: int = Field(ge=1)
+    room_type: str = "lecture_hall"
+    room_types: list[str] | None = None
+    display_name: str = ""
 
 
 # ------------------------------------------------------------------ template & terms
@@ -334,23 +471,139 @@ def download_template(_user: CurrentUser = Depends(_officer)) -> Response:
     )
 
 
+@router.get("/faculties")
+def list_faculties(
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """List active faculties (all for admin; own faculty only for timetable_officer)."""
+    if user.role == ROLE_ADMIN:
+        faculties = list(
+            db.scalars(
+                select(Faculty)
+                .where(Faculty.is_active.is_(True))
+                .order_by(Faculty.name)
+            )
+        )
+        return [_serialize_faculty(f) for f in faculties]
+    if user.faculty_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account is not assigned to a faculty.",
+        )
+    faculty = db.get(Faculty, user.faculty_id)
+    if faculty is None or not faculty.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your assigned faculty is inactive or missing.",
+        )
+    return [_serialize_faculty(faculty)]
+
+
+@router.post("/faculties", status_code=status.HTTP_201_CREATED)
+def create_faculty(
+    payload: CreateFacultyRequest,
+    user: CurrentUser = Depends(_admin_only),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Create a new faculty (admin only)."""
+    code = normalize_faculty_code(payload.code)
+    name = payload.name.strip()
+    if not code:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Faculty code cannot be blank.",
+        )
+    if not name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Faculty name cannot be blank.",
+        )
+    existing = db.scalar(select(Faculty).where(Faculty.code == code))
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Faculty code '{code}' already exists.",
+        )
+    short_name = (payload.short_name or "").strip() or name
+    faculty = Faculty(
+        code=code,
+        name=name,
+        short_name=short_name,
+        is_active=True,
+    )
+    db.add(faculty)
+    db.flush()
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="faculty_create",
+        entity_type="faculty",
+        entity_id=faculty.id,
+        details={"code": faculty.code, "name": faculty.name, "short_name": faculty.short_name},
+    )
+    db.commit()
+    db.refresh(faculty)
+    return _serialize_faculty(faculty)
+
+
 @router.post("/terms", status_code=status.HTTP_201_CREATED)
 def create_term(
     payload: CreateTermRequest,
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    existing = db.scalar(select(TTTerm).where(TTTerm.name == payload.name.strip()))
+    if user.role == ROLE_ADMIN:
+        if payload.faculty_id is not None:
+            faculty = db.get(Faculty, payload.faculty_id)
+            if faculty is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="Faculty not found."
+                )
+            if not faculty.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot create a term for an inactive faculty.",
+                )
+        else:
+            faculty = get_or_create_default_faculty(db)
+    else:
+        if user.faculty_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your account is not assigned to a faculty.",
+            )
+        if payload.faculty_id is not None and payload.faculty_id != user.faculty_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to create a term for another faculty.",
+            )
+        faculty = db.get(Faculty, user.faculty_id)
+        if faculty is None or not faculty.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your assigned faculty is inactive or missing.",
+            )
+
+    clean_name = payload.name.strip()
+    existing = db.scalar(
+        select(TTTerm).where(
+            TTTerm.faculty_id == faculty.id,
+            TTTerm.name == clean_name,
+        )
+    )
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Term '{payload.name}' already exists.",
+            detail=f"Term '{payload.name}' already exists for {faculty.name}.",
         )
+    validated_days = _validate_working_days(list(payload.working_days))
     term = TTTerm(
-        name=payload.name.strip(),
+        faculty_id=faculty.id,
+        name=clean_name,
         academic_year=payload.academic_year.strip(),
         semester=payload.semester.strip(),
-        working_days=list(payload.working_days),
+        working_days=validated_days,
         default_settings=dict(payload.default_settings),
         created_by=user.id,
     )
@@ -363,15 +616,41 @@ def create_term(
         "academic_year": term.academic_year,
         "semester": term.semester,
         "working_days": term.working_days,
+        "faculty_id": faculty.id,
+        "faculty_code": faculty.code,
+        "faculty_name": faculty.name,
     }
 
 
 @router.get("/terms")
 def list_terms(
-    _user: CurrentUser = Depends(_officer),
+    faculty_id: int | None = Query(default=None),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    terms = list(db.scalars(select(TTTerm).order_by(TTTerm.id.desc())))
+    stmt = select(TTTerm).order_by(TTTerm.id.desc())
+    if user.role == ROLE_ADMIN:
+        if faculty_id is not None:
+            stmt = stmt.where(TTTerm.faculty_id == faculty_id)
+    else:
+        if user.faculty_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your account is not assigned to a faculty.",
+            )
+        if faculty_id is not None and faculty_id != user.faculty_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to view another faculty's terms.",
+            )
+        stmt = stmt.where(TTTerm.faculty_id == user.faculty_id)
+    terms = list(db.scalars(stmt))
+    fac_ids = {t.faculty_id for t in terms}
+    fac_map = (
+        {f.id: f for f in db.scalars(select(Faculty).where(Faculty.id.in_(fac_ids)))}
+        if fac_ids
+        else {}
+    )
     return [
         {
             "id": t.id,
@@ -379,6 +658,9 @@ def list_terms(
             "academic_year": t.academic_year,
             "semester": t.semester,
             "working_days": t.working_days,
+            "faculty_id": t.faculty_id,
+            "faculty_code": fac_map[t.faculty_id].code if t.faculty_id in fac_map else None,
+            "faculty_name": fac_map[t.faculty_id].name if t.faculty_id in fac_map else None,
         }
         for t in terms
     ]
@@ -386,7 +668,9 @@ def list_terms(
 
 def _resolve_term_settings(term: TTTerm) -> TermSettingsPayload:
     raw = term.default_settings or {}
-    merged: dict[str, Any] = {}
+    merged: dict[str, Any] = {
+        "working_days": list(raw.get("working_days") or term.working_days or [1, 2, 3, 4, 5])
+    }
     for key, default_val in DEFAULT_TERM_SETTINGS.items():
         if key in raw and raw[key] is not None:
             merged[key] = raw[key]
@@ -398,12 +682,10 @@ def _resolve_term_settings(term: TTTerm) -> TermSettingsPayload:
 @router.get("/terms/{term_id}/settings", response_model=TermSettingsResponse)
 def get_term_settings(
     term_id: int,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> TermSettingsResponse:
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     return TermSettingsResponse(
         term_id=term.id,
         settings=_resolve_term_settings(term),
@@ -418,9 +700,7 @@ def update_term_settings(
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> TermSettingsResponse:
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     current_cfg = dict(term.default_settings or {})
     updates: dict[str, Any] = {}
     for field_name in payload.model_fields_set:
@@ -430,6 +710,9 @@ def update_term_settings(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Setting '{field_name}' cannot be null.",
             )
+        if field_name == "working_days":
+            value = _validate_working_days(list(value))
+            term.working_days = value
         current_cfg[field_name] = value
         updates[field_name] = value
     term.default_settings = current_cfg
@@ -576,13 +859,11 @@ def _serialize_quality_delta(qd) -> dict[str, Any]:
 @router.get("/terms/{term_id}/import/batches")
 def list_term_import_batches(
     term_id: int,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """List per-term workbook import batches (preview, committed, cancelled, expired)."""
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    _get_term_for_user(db, term_id, user)
     cleanup_expired_previews(db)
     batches = list(
         db.scalars(
@@ -618,9 +899,7 @@ async def preview_term_workbook(
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     raw = await file.read()
     filename = file.filename or ""
     try:
@@ -636,6 +915,17 @@ async def preview_term_workbook(
     warnings = [issue.as_dict() for issue in parsed.warnings]
     settings_changes = (
         compute_workbook_settings_changes(term, parsed.data, parsed.provided_settings_keys)
+        if parsed.ok and parsed.data is not None
+        else []
+    )
+    lecturer_match_candidates = (
+        compute_preview_lecturer_match_candidates(
+            db,
+            [
+                (t.name, getattr(t, "staff_id", None))
+                for t in parsed.data.teachers.values()
+            ],
+        )
         if parsed.ok and parsed.data is not None
         else []
     )
@@ -656,7 +946,12 @@ async def preview_term_workbook(
         uploaded_by=user.id,
         status="preview",
         counts={**counts, "term_id": term_id},
-        preview_payload={"term_id": term_id, "ok": parsed.ok, "workbook_hex": raw.hex()},
+        preview_payload={
+            "term_id": term_id,
+            "ok": parsed.ok,
+            "workbook_hex": raw.hex(),
+            "lecturer_match_candidates": lecturer_match_candidates,
+        },
         expires_at=_utcnow() + timedelta(minutes=core_settings.IMPORT_PREVIEW_TTL_MINUTES),
     )
     db.add(batch)
@@ -672,6 +967,7 @@ async def preview_term_workbook(
         "errors": errors,
         "warnings": warnings,
         "settings_changes": settings_changes,
+        "lecturer_match_candidates": lecturer_match_candidates,
         "looks_like_exam_sheet": looks_like_exam,
     }
 
@@ -681,12 +977,11 @@ def confirm_term_workbook(
     term_id: int,
     batch_id: int,
     allow_delete: bool = Query(default=False),
+    body: ConfirmImportRequest | None = None,
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     batch = db.get(ImportBatch, batch_id)
     if batch is None or batch.kind != "timetable_term_workbook":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
@@ -711,13 +1006,64 @@ def confirm_term_workbook(
     if not parsed.ok or parsed.data is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workbook is invalid.")
 
+    # Recompute fresh against current campus lecturers to prevent TOCTOU if another
+    # faculty imported a similar lecturer between preview and confirm.
+    fresh_candidates = compute_preview_lecturer_match_candidates(
+        db,
+        [
+            (t.name, getattr(t, "staff_id", None))
+            for t in parsed.data.teachers.values()
+        ],
+    )
+    by_incoming: dict[str, dict[str, Any]] = {}
+    for entry in list(payload.get("lecturer_match_candidates") or []):
+        by_incoming[str(entry["incoming_name"]).strip().casefold()] = entry
+    for entry in fresh_candidates:
+        by_incoming[str(entry["incoming_name"]).strip().casefold()] = entry
+    pending_candidates: list[dict[str, Any]] = list(by_incoming.values())
+    raw_resolutions = (body.lecturer_resolutions or {}) if body is not None else {}
+    resolutions_norm: dict[str, dict[str, Any]] = {}
+    for raw_name, item in raw_resolutions.items():
+        if item.action == "link":
+            if item.campus_lecturer_id is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Resolution for '{raw_name}' with action='link' requires campus_lecturer_id.",
+                )
+            if db.get(TTCampusLecturer, item.campus_lecturer_id) is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Campus lecturer {item.campus_lecturer_id} not found for '{raw_name}'.",
+                )
+        resolutions_norm[raw_name.strip().casefold()] = {
+            "action": item.action,
+            "campus_lecturer_id": item.campus_lecturer_id,
+        }
+
+    unresolved = [
+        str(c["incoming_name"])
+        for c in pending_candidates
+        if str(c["incoming_name"]).strip().casefold() not in resolutions_norm
+    ]
+    if unresolved:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Unresolved similar lecturer match(es) must be confirmed before importing: "
+                + ", ".join(unresolved)
+                + ". Provide lecturer_resolutions with action 'link' or 'create_new'."
+            ),
+        )
+
+    effective_allow_delete = allow_delete or (body.allow_delete if body is not None else False)
     applied = upsert_import_data_into_term(
         db,
         term,
         parsed.data,
         import_batch_id=batch.id,
-        allow_delete=allow_delete,
+        allow_delete=effective_allow_delete,
         provided_settings_keys=parsed.provided_settings_keys,
+        lecturer_resolutions=resolutions_norm or None,
     )
     merged_counts = {**_public_batch_counts(batch.counts), **applied}
     batch.status = "committed"
@@ -750,9 +1096,7 @@ def cancel_term_workbook(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Cancel a pending term-scoped workbook import preview server-side."""
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    _get_term_for_user(db, term_id, user)
     batch = db.get(ImportBatch, batch_id)
     if batch is None or batch.kind != "timetable_term_workbook":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
@@ -1012,9 +1356,7 @@ def start_generation(
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     req = payload or GenerateRequest()
     term_seed = (term.default_settings or {}).get("random_seed")
     seed = (
@@ -1035,9 +1377,7 @@ def start_regeneration(
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     used_seeds = {
         v.seed
         for v in db.scalars(
@@ -1065,12 +1405,13 @@ def start_regeneration(
 @router.get("/jobs/{job_id}")
 def get_job_status(
     job_id: int,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     job = db.get(TTGenerationJob, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+    _get_term_for_user(db, job.term_id, user)
     completeness: dict[str, int] | None = None
     if job.status == "done" and job.version_id and job.schedule_type == "class":
         ver = db.get(TTVersion, job.version_id)
@@ -1118,12 +1459,13 @@ def get_job_status(
 @router.post("/jobs/{job_id}/cancel")
 def cancel_job(
     job_id: int,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     job = db.get(TTGenerationJob, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+    _get_term_for_user(db, job.term_id, user)
     with _CANCEL_LOCK:
         ev = _CANCEL_EVENTS.get(job_id)
         if ev is not None:
@@ -1142,9 +1484,10 @@ def cancel_job(
 def list_versions(
     term_id: int,
     schedule_type: str = Query(default="class"),
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    _get_term_for_user(db, term_id, user)
     versions = list(
         db.scalars(
             select(TTVersion)
@@ -1183,20 +1526,21 @@ def list_versions(
 @router.get("/versions/{version_id}")
 def get_version(
     version_id: int,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     version = db.get(TTVersion, version_id)
     if version is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found.")
+    _get_term_for_user(db, version.term_id, user)
     violations = list(
         db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
     )
     exam_days_out: list[str] | None = None
     exam_slots_out: list[dict[str, Any]] | None = None
     if version.schedule_type == "exam":
-        data = None
-        exam_data = load_exam_version_data(db, version)
+        data = load_exam_version_data(db, version)
+        exam_data = data
         exams_by_code = {normalize_key(e.code): e for e in exam_data.exams}
         slots_by_code = {normalize_key(s.code): s for s in exam_data.slots}
         day_order = {normalize_key(d): i for i, d in enumerate(exam_data.settings.exam_days)}
@@ -1273,13 +1617,14 @@ def get_version(
 @router.get("/versions/{version_id}/resources")
 def get_version_resources(
     version_id: int,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """List available section, teacher, and room keys for officer grid dropdowns."""
     version = db.get(TTVersion, version_id)
     if version is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found.")
+    _get_term_for_user(db, version.term_id, user)
     data = load_term_import_data(db, version.term_id)
 
     sections = sorted(
@@ -1291,6 +1636,16 @@ def get_version_resources(
                 "department": sec.department,
                 "program": sec.program,
                 "year": sec.year,
+                "home_rooms": list(sec.effective_home_rooms),
+                "reserved_slots": [
+                    {
+                        "day": rs.day,
+                        "start": rs.start,
+                        "end": rs.end,
+                        "label": rs.label,
+                    }
+                    for rs in (sec.reserved_slots or ())
+                ],
             }
             for sec in data.sections.values()
         ),
@@ -1315,6 +1670,7 @@ def get_version_resources(
                 "display_name": room_display(r, r.code),
                 "building": r.building,
                 "room_type": r.room_type,
+                "room_types": list(r.effective_room_types),
                 "capacity": r.capacity,
             }
             for r in data.rooms.values()
@@ -1335,13 +1691,14 @@ def get_version_grid(
     version_id: int,
     kind: str = Query(default="section"),
     key: str = Query(default=""),
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Return an officer BDU grid (same days/rows model as public grid) plus structured cells."""
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    _get_term_for_user(db, version.term_id, user)
 
     norm_kind = kind.strip().casefold()
     if norm_kind not in {"section", "teacher", "room"}:
@@ -1415,6 +1772,21 @@ def get_version_grid(
             for c in range(col, col + cell.colspan):
                 covered.add((r, c))
 
+        if cell.kind == "reserved":
+            cell_start_blk = data.time_blocks[row].code if 0 <= row < len(data.time_blocks) else ""
+            res_label = cell.label or "Reserved"
+            cells_by_pos[(row, col)] = {
+                "type": "reserved",
+                "day": cell.day,
+                "start_block": cell_start_blk,
+                "rowspan": cell.rowspan,
+                "colspan": cell.colspan,
+                "label": res_label,
+                "lines": [res_label],
+                "entries": [],
+            }
+            continue
+
         lines: list[str] = []
         cell_entries: list[dict[str, Any]] = []
         for idx, entry in enumerate(cell.entries):
@@ -1425,6 +1797,7 @@ def get_version_grid(
             start_blk = blocks_by_start.get(entry.start_minutes)
             end_blk = blocks_by_end.get(entry.end_minutes)
             pair_k = (session.pair_key or "").strip() if session else ""
+            parallel_k = (session.parallel_lab_key or "").strip() if session else ""
             entry_dict = {
                 "session_code": entry.session_code,
                 "occurrence": entry.occurrence,
@@ -1442,6 +1815,13 @@ def get_version_grid(
                 "session_type": _short_type(session) if session else "",
                 "group": entry.group if (session and session.scope == "group") else None,
                 "pair_key": pair_k or None,
+                "parallel_lab_key": parallel_k or None,
+                "teacher_roles": (
+                    {n: r for n, r in session.teacher_roles}
+                    if (session and session.teacher_roles)
+                    else {}
+                ),
+                "instructor_attends_lab": bool(session.instructor_attends_lab) if session else True,
                 "is_lab_pair": bool(pair_k and normalize_key(pair_k) in paired_keys),
                 "is_combined": bool(session and len(session.section_codes) > 1),
                 "teachers": list(session.teachers) if session else [],
@@ -1510,7 +1890,7 @@ def get_version_grid(
 def get_feasible_moves(
     version_id: int,
     placement_ref: str,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Compute all valid destination slots, ranked rooms, blocking reasons, and swap options."""
@@ -1518,6 +1898,7 @@ def get_feasible_moves(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    _get_term_for_user(db, version.term_id, user)
 
     session_code, occurrence = _parse_placement_ref(placement_ref)
     last_modified = version_last_modified_token(version)
@@ -1689,13 +2070,14 @@ def get_feasible_moves(
 @router.get("/versions/{version_id}/history")
 def get_version_history(
     version_id: int,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Return manual edit history and undo/redo state for one class version."""
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    _get_term_for_user(db, version.term_id, user)
     return {"version_id": version.id, **serialize_version_history(db, version)}
 
 
@@ -1709,6 +2091,7 @@ def manual_move(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    _get_term_for_user(db, version.term_id, user)
     _ensure_editable_and_current(version, payload.expected_last_modified)
 
     data = load_term_import_data(db, version.term_id)
@@ -1899,6 +2282,7 @@ def manual_swap(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    _get_term_for_user(db, version.term_id, user)
     _ensure_editable_and_current(version, payload.expected_last_modified)
 
     data = load_term_import_data(db, version.term_id)
@@ -2005,6 +2389,7 @@ def undo_manual_edit(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    _get_term_for_user(db, version.term_id, user)
     req = payload or UndoRedoRequest()
     _ensure_editable_and_current(version, req.expected_last_modified)
 
@@ -2078,6 +2463,7 @@ def redo_manual_edit(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    _get_term_for_user(db, version.term_id, user)
     req = payload or UndoRedoRequest()
     _ensure_editable_and_current(version, req.expected_last_modified)
 
@@ -2146,23 +2532,32 @@ def publish_version_endpoint(
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    existing = db.get(TTVersion, version_id)
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found.")
+    _get_term_for_user(db, existing.term_id, user)
     try:
-        version = publish_version(db, version_id, actor_id=user.id)
+        version = publish_version(db, version_id, actor_id=user.id, record_audit=True)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CrossFacultyConflictError as exc:
+        kinds = list(dict.fromkeys(v.kind for v in exc.report.violations))
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": str(exc),
+                "violation_kinds": kinds,
+                "rule_labels": [rule_label(k) for k in kinds],
+                "violations": [
+                    format_violation(v.kind, v.message, None, schedule_type=exc.schedule_type)
+                    for v in exc.report.violations
+                ],
+            },
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
-    bump_version_revision(version)
-    log_audit(
-        db,
-        actor_id=user.id,
-        action="timetable_publish",
-        entity_type="timetable_version",
-        entity_id=version.id,
-        details={"term_id": version.term_id, "version_number": version.version_number},
-    )
-    db.commit()
+    _invalidate_bind_cache(db)
     return {
         "id": version.id,
         "status": version.status,
@@ -2177,6 +2572,10 @@ def unpublish_version_endpoint(
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    existing = db.get(TTVersion, version_id)
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found.")
+    _get_term_for_user(db, existing.term_id, user)
     try:
         version = unpublish_version(db, version_id)
     except LookupError as exc:
@@ -2192,6 +2591,7 @@ def unpublish_version_endpoint(
         details={"term_id": version.term_id, "version_number": version.version_number},
     )
     db.commit()
+    _invalidate_bind_cache(db)
     return {
         "id": version.id,
         "status": version.status,
@@ -2216,6 +2616,7 @@ def export_version_pdf(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    _get_term_for_user(db, version.term_id, user)
     stored_violations = list(
         db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
     )
@@ -2248,6 +2649,7 @@ def export_version_pdf(
             opts,
             version=version.version_number,
             is_draft=is_draft,
+            faculty_name=_get_faculty_name(db, version.term_id),
         )
     except ExportRefused as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -2293,6 +2695,7 @@ def export_version_excel(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "class":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Class version not found.")
+    _get_term_for_user(db, version.term_id, user)
     stored_violations = list(
         db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
     )
@@ -2304,7 +2707,12 @@ def export_version_excel(
     data = load_term_import_data(db, version.term_id)
     placements = load_version_placements(db, version.id)
     try:
-        blob = export_excel(data, placements, version=version.version_number)
+        blob = export_excel(
+            data,
+            placements,
+            version=version.version_number,
+            faculty_name=_get_faculty_name(db, version.term_id),
+        )
     except ExportRefused as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
@@ -2344,13 +2752,11 @@ def download_exam_template(
 @router.get("/terms/{term_id}/exams/import/batches")
 def list_term_exam_import_batches(
     term_id: int,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """List per-term exam workbook import batches."""
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    _get_term_for_user(db, term_id, user)
     cleanup_expired_previews(db)
     batches = list(
         db.scalars(
@@ -2387,9 +2793,7 @@ async def preview_exam_workbook(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Upload and preview a 4-sheet Exam Excel workbook before committing."""
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     raw = await file.read()
     filename = file.filename or ""
     try:
@@ -2455,9 +2859,7 @@ def confirm_exam_workbook(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Commit a previously previewed exam workbook into the term."""
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     batch = db.get(ImportBatch, batch_id)
     if batch is None or batch.kind != "timetable_exam_workbook":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
@@ -2536,9 +2938,7 @@ def cancel_exam_workbook(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Cancel a pending exam workbook preview server-side."""
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    _get_term_for_user(db, term_id, user)
     batch = db.get(ImportBatch, batch_id)
     if batch is None or batch.kind != "timetable_exam_workbook":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found.")
@@ -2572,27 +2972,24 @@ def cancel_exam_workbook(
 @router.post("/terms/{term_id}/exams/from-offerings/preview")
 def preview_exams_from_offerings(
     term_id: int,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Preview an exam list derived from the term's class lecture offerings (does not save)."""
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     return derive_exams_from_offerings(db, term)
 
 
 @router.post("/terms/{term_id}/exams/from-offerings/confirm")
 def confirm_exams_from_offerings(
     term_id: int,
+    payload: FromOfferingsConfirmRequest | None = None,
     allow_delete: bool = Query(default=False),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Commit the exam list derived from class lecture offerings into the term."""
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     derived = derive_exams_from_offerings(db, term)
     if not derived["exams"]:
         raise HTTPException(
@@ -2626,20 +3023,87 @@ def confirm_exams_from_offerings(
         else [
             {
                 "code": "AM",
-                "label": "Morning (2:30-5:30 EC)",
+                "label": "Morning (2:30-4:00 EC)",
                 "sort_order": 0,
                 "start_minute": 510,
-                "duration_minutes": 180,
+                "duration_minutes": 90,
             },
             {
                 "code": "PM",
-                "label": "Afternoon (8:00-11:00 EC)",
+                "label": "Afternoon (8:00-9:30 EC)",
                 "sort_order": 1,
                 "start_minute": 840,
-                "duration_minutes": 180,
+                "duration_minutes": 90,
             },
         ]
     )
+
+    req = payload or FromOfferingsConfirmRequest()
+    excluded_keys = {normalize_key(c) for c in req.excluded_codes if c.strip()}
+    cg_ov = {normalize_key(k): v.strip() for k, v in req.common_group_overrides.items()}
+    allowed_ov = {
+        normalize_key(k): [s.strip() for s in v if s.strip()]
+        for k, v in req.allowed_slots_overrides.items()
+    }
+    fd_ov = {
+        normalize_key(k): ((v or "").strip() or None)
+        for k, v in req.fixed_day_overrides.items()
+    }
+    fs_ov = {
+        normalize_key(k): ((v or "").strip() or None)
+        for k, v in req.fixed_slot_overrides.items()
+    }
+    valid_day_keys = {normalize_key(d) for d in existing_days}
+    valid_slot_keys = {normalize_key(str(s["code"])) for s in slots_payload}
+
+    final_exams: list[dict[str, Any]] = []
+    common_groups_used: set[str] = set()
+    for item in derived["exams"]:
+        ek = normalize_key(item["code"])
+        if ek in excluded_keys:
+            continue
+        updated = dict(item)
+        if ek in cg_ov:
+            updated["common_group"] = cg_ov[ek]
+        if ek in allowed_ov:
+            for sc in allowed_ov[ek]:
+                if normalize_key(sc) not in valid_slot_keys:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Unknown allowed slot '{sc}' for exam '{item['code']}'.",
+                    )
+            updated["allowed_slots"] = allowed_ov[ek]
+        if ek in fd_ov:
+            fday = fd_ov[ek]
+            if fday is not None and normalize_key(fday) not in valid_day_keys:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Fixed day '{fday}' for exam '{item['code']}' is not in exam_days.",
+                )
+            updated["fixed_day"] = fday
+        if ek in fs_ov:
+            fslot = fs_ov[ek]
+            if fslot is not None and normalize_key(fslot) not in valid_slot_keys:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Fixed slot '{fslot}' for exam '{item['code']}' is not in exam slots.",
+                )
+            updated["fixed_slot_code"] = fslot
+        if updated.get("common_group"):
+            common_groups_used.add(normalize_key(str(updated["common_group"])))
+        final_exams.append(updated)
+
+    if not final_exams:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="All derived exams were excluded; at least one exam is required.",
+        )
+
+    counts = {
+        "exams": len(final_exams),
+        "sections": len({it["section_codes"][0] for it in final_exams}),
+        "common_groups": len(common_groups_used),
+    }
     parsed = ParsedExamWorkbook(
         ok=True,
         errors=[],
@@ -2648,8 +3112,8 @@ def confirm_exams_from_offerings(
         exam_days=existing_days,
         slots=slots_payload,
         invigilators=[],
-        exams=derived["exams"],
-        counts=derived["counts"],
+        exams=final_exams,
+        counts=counts,
     )
     applied = upsert_exam_workbook_into_term(db, term, parsed, allow_delete=allow_delete)
     warnings = list(applied.pop("warnings", []))
@@ -2659,12 +3123,16 @@ def confirm_exams_from_offerings(
         action="exam_from_offerings_commit",
         entity_type="timetable_term",
         entity_id=term_id,
-        details={"counts": applied, "common_groups": derived["counts"]["common_groups"]},
+        details={
+            "counts": applied,
+            "common_groups": counts["common_groups"],
+            "excluded": len(derived["exams"]) - len(final_exams),
+        },
     )
     db.commit()
     return {
         "term_id": term_id,
-        "counts": {**applied, "common_groups": derived["counts"]["common_groups"]},
+        "counts": {**applied, "common_groups": counts["common_groups"]},
         "warnings": warnings,
     }
 
@@ -2674,13 +3142,12 @@ async def validate_bdu_exam_sheet(
     term_id: int,
     file: UploadFile = File(...),
     save_as_draft: bool = Query(default=False),
+    duration_minutes: int | None = Query(default=None, ge=15, le=480),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Validate a BDU flat mid-exam Excel sheet (read-only by default; optionally saves as a draft version)."""
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     raw = await file.read()
     filename = file.filename or ""
     try:
@@ -2703,11 +3170,16 @@ async def validate_bdu_exam_sheet(
     cfg = term.default_settings or {}
     year_match = re.search(r"\b(19\d{2}|20\d{2})\b", term.academic_year or "")
     expected_year = int(year_match.group(1)) if year_match else None
+    effective_duration = (
+        duration_minutes
+        if duration_minutes is not None
+        else int(cfg.get("exam_duration_minutes", 90))
+    )
     result = analyze_bdu_flat_exam_sheet(
         raw,
         term_sections=term_sections,
         term_rooms=term_rooms,
-        default_duration=int(cfg.get("exam_duration_minutes", 180)),
+        default_duration=effective_duration,
         use_ethiopian_clock=bool(cfg.get("use_ethiopian_clock", True)),
         expected_year=expected_year,
     )
@@ -2771,13 +3243,11 @@ async def validate_bdu_exam_sheet(
 @router.get("/terms/{term_id}/exams/setup")
 def get_term_exams_setup(
     term_id: int,
-    _user: CurrentUser = Depends(_officer),
+    user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Return the saved exam setup (days, slots, invigilators, exams) for a term."""
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
 
     cfg = term.default_settings or {}
     saved_days = cfg.get("exam_days")
@@ -2837,6 +3307,8 @@ def get_term_exams_setup(
                 "invigilators": [i.name for i in e.invigilators],
                 "min_capacity": e.min_capacity,
                 "allowed_slots": list(e.allowed_slot_codes or []),
+                "fixed_day": e.fixed_day or None,
+                "fixed_slot_code": e.fixed_slot_code or None,
             }
             for e in exams
         ],
@@ -2850,21 +3322,27 @@ def setup_term_exams(
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
 
     # Validate Ethiopian calendar date strings (keeping legacy 'Day N' labels backward-compatible)
     for raw_day in payload.exam_days:
         txt = raw_day.strip()
         if any(ch in txt for ch in ("/", "-")) and any(ch.isdigit() for ch in txt):
             try:
-                parse_ethiopian_date(txt)
+                ed = parse_ethiopian_date(txt)
             except ValueError as exc:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=str(exc),
                 ) from exc
+            if ethiopian_weekday(ed) == "Sunday":
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=(
+                        f"Exam day '{txt}' falls on a Sunday; "
+                        "Sunday exams are not allowed (Saturday is allowed)."
+                    ),
+                )
 
     term.default_settings = {**(term.default_settings or {}), "exam_days": list(payload.exam_days)}
     use_eth_clock = bool((term.default_settings or {}).get("use_ethiopian_clock", True))
@@ -2920,14 +3398,20 @@ def setup_term_exams(
         k = normalize_key(inv.name)
         submitted_invig_keys.add(k)
         obj = existing_invigs.get(k)
+        campus_lec = get_or_create_campus_lecturer_exact(db, name=inv.name)
         if obj is None:
             obj = TTExamInvigilator(
-                term_id=term_id, name=inv.name, available_days=list(inv.available_days)
+                term_id=term_id,
+                name=inv.name,
+                available_days=list(inv.available_days),
+                campus_lecturer_id=campus_lec.id,
             )
             db.add(obj)
             existing_invigs[k] = obj
         else:
             obj.available_days = list(inv.available_days)
+            if obj.campus_lecturer_id is None:
+                obj.campus_lecturer_id = campus_lec.id
     db.flush()
 
     sections_by_code = {
@@ -2963,6 +3447,21 @@ def setup_term_exams(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Unknown allowed slot '{ac}' on exam '{item.code}'.",
                 )
+        fixed_day_val = (item.fixed_day or "").strip() or None
+        if fixed_day_val is not None:
+            valid_day_keys = {normalize_key(d) for d in payload.exam_days}
+            if normalize_key(fixed_day_val) not in valid_day_keys:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Fixed day '{fixed_day_val}' on exam '{item.code}' is not in exam_days.",
+                )
+        fixed_slot_val = (item.fixed_slot_code or "").strip() or None
+        if fixed_slot_val is not None:
+            if normalize_key(fixed_slot_val) not in existing_slots:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Unknown fixed slot '{fixed_slot_val}' on exam '{item.code}'.",
+                )
         k = normalize_key(item.code)
         submitted_exam_keys.add(k)
         obj = existing_exams.get(k)
@@ -2975,6 +3474,8 @@ def setup_term_exams(
                 common_group=item.common_group,
                 min_capacity=item.min_capacity,
                 allowed_slot_codes=allowed_codes or None,
+                fixed_day=fixed_day_val,
+                fixed_slot_code=fixed_slot_val,
             )
             obj.sections = sec_objs
             obj.invigilators = inv_objs
@@ -2985,6 +3486,8 @@ def setup_term_exams(
             obj.common_group = item.common_group
             obj.min_capacity = item.min_capacity
             obj.allowed_slot_codes = allowed_codes or None
+            obj.fixed_day = fixed_day_val
+            obj.fixed_slot_code = fixed_slot_val
             obj.sections = sec_objs
             obj.invigilators = inv_objs
     db.flush()
@@ -3079,9 +3582,7 @@ def start_exam_generation(
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    term = db.get(TTTerm, term_id)
-    if term is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Term not found.")
+    term = _get_term_for_user(db, term_id, user)
     req = payload or GenerateRequest()
     limit = int(req.time_limit_seconds or 60)
     seed = req.random_seed if req.random_seed is not None else draw_seed()
@@ -3135,6 +3636,7 @@ def export_exam_version_pdf(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "exam":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam version not found.")
+    _get_term_for_user(db, version.term_id, user)
     stored_violations = list(
         db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
     )
@@ -3153,6 +3655,7 @@ def export_exam_version_pdf(
             version=version.version_number,
             is_draft=is_draft,
             layout=layout,
+            faculty_name=_get_faculty_name(db, version.term_id),
         )
     except ExportRefused as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -3186,6 +3689,7 @@ def export_exam_version_excel(
     version = db.get(TTVersion, version_id)
     if version is None or version.schedule_type != "exam":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam version not found.")
+    _get_term_for_user(db, version.term_id, user)
     stored_violations = list(
         db.scalars(select(TTViolation).where(TTViolation.version_id == version.id))
     )
@@ -3202,6 +3706,7 @@ def export_exam_version_excel(
             placements,
             version=version.version_number,
             layout=layout,
+            faculty_name=_get_faculty_name(db, version.term_id),
         )
     except ExportRefused as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -3223,3 +3728,382 @@ def export_exam_version_excel(
             "Content-Disposition": f'attachment; filename="exam_schedule_v{version.version_number}{suffix}.xlsx"'
         },
     )
+
+
+# ------------------------------------------------------------------ exam manual move / swap
+
+
+def _persist_exam_placements(
+    db: Session,
+    version: TTVersion,
+    placements: tuple[Any, ...],
+) -> None:
+    """Persist validated zero-violation exam placements onto a draft exam version."""
+    existing_rows = list(
+        db.scalars(select(TTExamPlacement).where(TTExamPlacement.version_id == version.id))
+    )
+    if existing_rows:
+        exams_by_key = {
+            normalize_key(e.code): e
+            for e in db.scalars(select(TTExam).where(TTExam.term_id == version.term_id))
+        }
+        slots_by_key = {
+            normalize_key(s.code): s
+            for s in db.scalars(select(TTExamSlot).where(TTExamSlot.term_id == version.term_id))
+        }
+        rooms_by_key = {
+            normalize_key(r.code): r
+            for r in db.scalars(select(TTRoom).where(TTRoom.term_id == version.term_id))
+        }
+        rows_by_exam_id = {r.exam_id: r for r in existing_rows}
+        for p in placements:
+            ex = exams_by_key.get(normalize_key(p.exam_code))
+            sl = slots_by_key.get(normalize_key(p.slot_code))
+            rm = rooms_by_key.get(normalize_key(p.room_code))
+            if ex is None or sl is None or rm is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Exam placement references missing term entity ({p.exam_code}, {p.slot_code}, {p.room_code}).",
+                )
+            row = rows_by_exam_id.get(ex.id)
+            if row is not None:
+                row.day_label = p.day
+                row.slot_id = sl.id
+                row.room_id = rm.id
+            else:
+                db.add(
+                    TTExamPlacement(
+                        version_id=version.id,
+                        exam_id=ex.id,
+                        day_label=p.day,
+                        slot_id=sl.id,
+                        room_id=rm.id,
+                    )
+                )
+    else:
+        metrics = dict(version.metrics_json or {})
+        metrics["imported_placements"] = [
+            {
+                "exam_code": p.exam_code,
+                "day": p.day,
+                "slot_code": p.slot_code,
+                "room_code": p.room_code,
+            }
+            for p in placements
+        ]
+        version.metrics_json = metrics
+
+    db.execute(delete(TTViolation).where(TTViolation.version_id == version.id))
+    version.manually_edited = True
+    bump_version_revision(version)
+
+
+@router.post("/versions/{version_id}/exams/move")
+def manual_move_exam(
+    version_id: int,
+    payload: ExamMoveRequest,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Move one exam (and optionally its common-course partners) on a draft exam version."""
+    version = db.get(TTVersion, version_id)
+    if version is None or version.schedule_type != "exam":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam version not found.")
+    _get_term_for_user(db, version.term_id, user)
+    if version.status == "published":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot edit a published exam schedule. Unpublish this version first.",
+        )
+
+    exam_data = load_exam_version_data(db, version)
+    current = load_exam_version_placements(db, version.id)
+    try:
+        adjusted = move_exam(
+            exam_data,
+            current,
+            payload.exam_code,
+            payload.target_day,
+            payload.target_slot_code,
+            payload.target_room_code,
+            move_common_group=payload.move_common_group,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if not adjusted.ok:
+        first_label = rule_label(adjusted.violation_kinds[0]) if adjusted.violation_kinds else "Constraint violation"
+        return {
+            "ok": False,
+            "version_id": version.id,
+            "display_message": f"Move rejected: {first_label}. Stored exam schedule unchanged.",
+            "violation_kinds": list(adjusted.violation_kinds),
+            "violations": [
+                format_violation(v.kind, v.message, exam_data, schedule_type="exam")
+                for v in adjusted.report.violations
+            ],
+        }
+
+    _persist_exam_placements(db, version, adjusted.placements)
+    msg = format_exam_move_success(
+        exam_data,
+        payload.exam_code,
+        payload.target_day,
+        payload.target_slot_code,
+        payload.target_room_code,
+        move_common_group=payload.move_common_group,
+    )
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="exam_manual_edit",
+        entity_type="timetable_version",
+        entity_id=version.id,
+        details={
+            "op": "move",
+            "exam_code": payload.exam_code,
+            "target_day": payload.target_day,
+            "target_slot_code": payload.target_slot_code,
+            "target_room_code": payload.target_room_code,
+            "move_common_group": payload.move_common_group,
+            "violations": 0,
+        },
+    )
+    db.commit()
+    return {
+        "ok": True,
+        "version_id": version.id,
+        "display_message": msg,
+        "violation_kinds": [],
+        "violations": [],
+    }
+
+
+@router.post("/versions/{version_id}/exams/swap")
+def manual_swap_exams(
+    version_id: int,
+    payload: ExamSwapRequest,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Swap day, shift, and room between two exams on a draft exam version."""
+    version = db.get(TTVersion, version_id)
+    if version is None or version.schedule_type != "exam":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam version not found.")
+    _get_term_for_user(db, version.term_id, user)
+    if version.status == "published":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot edit a published exam schedule. Unpublish this version first.",
+        )
+
+    exam_data = load_exam_version_data(db, version)
+    current = load_exam_version_placements(db, version.id)
+    try:
+        adjusted = swap_exams(
+            exam_data,
+            current,
+            payload.exam_code_a,
+            payload.exam_code_b,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if not adjusted.ok:
+        first_label = rule_label(adjusted.violation_kinds[0]) if adjusted.violation_kinds else "Constraint violation"
+        return {
+            "ok": False,
+            "version_id": version.id,
+            "display_message": f"Swap rejected: {first_label}. Stored exam schedule unchanged.",
+            "violation_kinds": list(adjusted.violation_kinds),
+            "violations": [
+                format_violation(v.kind, v.message, exam_data, schedule_type="exam")
+                for v in adjusted.report.violations
+            ],
+        }
+
+    _persist_exam_placements(db, version, adjusted.placements)
+    msg = format_exam_swap_success(exam_data, payload.exam_code_a, payload.exam_code_b)
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="exam_manual_edit",
+        entity_type="timetable_version",
+        entity_id=version.id,
+        details={
+            "op": "swap",
+            "exam_code_a": payload.exam_code_a,
+            "exam_code_b": payload.exam_code_b,
+            "violations": 0,
+        },
+    )
+    db.commit()
+    return {
+        "ok": True,
+        "version_id": version.id,
+        "display_message": msg,
+        "violation_kinds": [],
+        "violations": [],
+    }
+
+
+# ------------------------------------------------------------------ term rooms management
+
+
+def _serialize_room(room: TTRoom) -> dict[str, Any]:
+    eff_types: list[str] = []
+    seen: set[str] = set()
+    for raw_t in (room.room_type, *(room.room_types or ())):
+        val = str(raw_t or "").strip()
+        if val and val.casefold() not in seen:
+            seen.add(val.casefold())
+            eff_types.append(val)
+    return {
+        "id": room.id,
+        "code": room.code,
+        "canonical_code": canonical_room_code(room.code),
+        "campus_room_id": room.campus_room_id,
+        "building": room.building,
+        "capacity": room.capacity,
+        "room_type": room.room_type,
+        "room_types": eff_types,
+        "display_name": room.display_name,
+    }
+
+
+@router.get("/terms/{term_id}/rooms")
+def list_term_rooms(
+    term_id: int,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """List all rooms registered on a term ordered by code."""
+    _get_term_for_user(db, term_id, user)
+    rooms = list(
+        db.scalars(select(TTRoom).where(TTRoom.term_id == term_id).order_by(TTRoom.code))
+    )
+    return [_serialize_room(r) for r in rooms]
+
+
+@router.post("/terms/{term_id}/rooms")
+def upsert_term_room(
+    term_id: int,
+    payload: TermRoomUpsertRequest,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Create or update a room on a term (matched by normalized room code)."""
+    _get_term_for_user(db, term_id, user)
+    clean_code = " ".join(payload.code.strip().split())
+    if not clean_code:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Room code cannot be blank.",
+        )
+    target_key = normalize_key(clean_code)
+    existing_rooms = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term_id)))
+    room = next((r for r in existing_rooms if normalize_key(r.code) == target_key), None)
+    clean_type = payload.room_type.strip() or "lecture_hall"
+    eff_room_types: list[str] = []
+    seen_rt: set[str] = set()
+    for raw_t in (clean_type, *(payload.room_types or ())):
+        val = str(raw_t or "").strip()
+        if val and val.casefold() not in seen_rt:
+            seen_rt.add(val.casefold())
+            eff_room_types.append(val)
+    is_lab = any("lab" in rt.casefold() for rt in eff_room_types)
+    campus_room = get_or_create_campus_room(
+        db,
+        code=clean_code,
+        display_name=payload.display_name.strip(),
+        building=payload.building.strip(),
+        capacity=payload.capacity,
+        room_type=clean_type,
+        room_types=eff_room_types,
+    )
+    if room is None:
+        room = TTRoom(
+            term_id=term_id,
+            code=clean_code,
+            building=payload.building.strip(),
+            capacity=payload.capacity,
+            room_type=clean_type,
+            room_types=eff_room_types,
+            display_name=payload.display_name.strip(),
+            is_lab=is_lab,
+            campus_room_id=campus_room.id,
+        )
+        db.add(room)
+        db.flush()
+    else:
+        room.building = payload.building.strip()
+        room.capacity = payload.capacity
+        room.room_type = clean_type
+        room.room_types = eff_room_types
+        room.display_name = payload.display_name.strip()
+        room.is_lab = is_lab
+        room.campus_room_id = campus_room.id
+        db.flush()
+
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="room_upsert",
+        entity_type="timetable_room",
+        entity_id=room.id,
+        details={
+            "term_id": term_id,
+            "code": room.code,
+            "capacity": room.capacity,
+            "room_type": room.room_type,
+        },
+    )
+    db.commit()
+    db.refresh(room)
+    _invalidate_bind_cache(db)
+    return _serialize_room(room)
+
+
+@router.delete("/terms/{term_id}/rooms/{room_id}")
+def delete_term_room(
+    term_id: int,
+    room_id: int,
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete a room from a term unless referenced by any class or exam placement."""
+    _get_term_for_user(db, term_id, user)
+    room = db.scalar(select(TTRoom).where(TTRoom.id == room_id, TTRoom.term_id == term_id))
+    if room is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
+
+    exam_refs = int(
+        db.scalar(select(func.count(TTExamPlacement.id)).where(TTExamPlacement.room_id == room.id))
+        or 0
+    )
+    class_refs = int(
+        db.scalar(select(func.count(TTPlacedSession.id)).where(TTPlacedSession.room_id == room.id))
+        or 0
+    )
+    if exam_refs > 0 or class_refs > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Cannot delete room '{room.code}': referenced by "
+                f"{exam_refs} exam placement(s) and {class_refs} class placement(s)."
+            ),
+        )
+
+    code = room.code
+    db.delete(room)
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="room_delete",
+        entity_type="timetable_room",
+        entity_id=room_id,
+        details={"term_id": term_id, "code": code},
+    )
+    db.commit()
+    _invalidate_bind_cache(db)
+    return {"deleted": True, "room_id": room_id}

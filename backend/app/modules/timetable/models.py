@@ -31,6 +31,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base, JSONBVariant
+from app.core.faculties import Faculty
 
 
 def _utcnow() -> datetime:
@@ -108,14 +109,82 @@ tt_exam_invigilator_links = Table(
 )
 
 
+# ------------------------------------------------------------------ campus shared registries
+
+
+class TTCampusRoom(Base):
+    __tablename__ = "tt_campus_rooms"
+    __table_args__ = (
+        UniqueConstraint("canonical_code", name="uq_tt_campus_rooms_canonical_code"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    canonical_code: Mapped[str] = mapped_column(String(64), nullable=False, index=True, unique=True)
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(150), nullable=False, default="")
+    building: Mapped[str] = mapped_column(String(150), nullable=False, default="")
+    capacity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    room_type: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    room_types: Mapped[list[str] | None] = mapped_column(JSONBVariant, nullable=True, default=list)
+    features: Mapped[list[str]] = mapped_column(JSONBVariant, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+
+class TTCampusLecturer(Base):
+    __tablename__ = "tt_campus_lecturers"
+    __table_args__ = (
+        Index(
+            "uq_tt_campus_lecturers_staff_id_not_null",
+            "staff_id",
+            unique=True,
+            postgresql_where=text("staff_id IS NOT NULL"),
+            sqlite_where=text("staff_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    staff_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    canonical_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(150), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+
+class TTCampusPublishLock(Base):
+    __tablename__ = "tt_campus_publish_locks"
+    __table_args__ = (
+        UniqueConstraint("lock_key", name="uq_tt_campus_publish_locks_lock_key"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    lock_key: Mapped[str] = mapped_column(String(150), nullable=False, index=True, unique=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+
 # ------------------------------------------------------------------ core term & master data
 
 
 class TTTerm(Base):
     __tablename__ = "tt_terms"
+    __table_args__ = (UniqueConstraint("faculty_id", "name", name="uq_tt_terms_faculty_name"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    name: Mapped[str] = mapped_column(String(150), unique=True, nullable=False)
+    faculty_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
     academic_year: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     semester: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     working_days: Mapped[list[int]] = mapped_column(
@@ -131,6 +200,8 @@ class TTTerm(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
     )
+
+    faculty: Mapped[Faculty] = relationship()
 
     time_blocks: Mapped[list[TTTimeBlock]] = relationship(
         back_populates="term", cascade="all, delete-orphan", order_by="TTTimeBlock.sort_order"
@@ -165,10 +236,18 @@ class TTTerm(Base):
 
 class TTDepartment(Base):
     __tablename__ = "tt_departments"
+    __table_args__ = (
+        UniqueConstraint("faculty_id", "code", name="uq_tt_departments_faculty_code"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    faculty_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
+
+    faculty: Mapped[Faculty | None] = relationship()
 
 
 class TTTimeBlock(Base):
@@ -203,12 +282,17 @@ class TTRoom(Base):
     building: Mapped[str] = mapped_column(String(150), nullable=False, default="")
     capacity: Mapped[int] = mapped_column(Integer, nullable=False)
     room_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    room_types: Mapped[list[str] | None] = mapped_column(JSONBVariant, nullable=True, default=list)
     is_lab: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     has_projector: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     features: Mapped[list[str]] = mapped_column(JSONBVariant, nullable=False, default=list)
+    campus_room_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("tt_campus_rooms.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     import_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     term: Mapped[TTTerm] = relationship(back_populates="rooms")
+    campus_room: Mapped[TTCampusRoom | None] = relationship()
 
 
 class TTSection(Base):
@@ -232,6 +316,12 @@ class TTSection(Base):
     group2_enrollment: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     home_room_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("tt_rooms.id", ondelete="SET NULL"), nullable=True
+    )
+    home_room_codes: Mapped[list[str] | None] = mapped_column(
+        JSONBVariant, nullable=True, default=list
+    )
+    reserved_slots: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONBVariant, nullable=True, default=list
     )
     import_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
@@ -282,9 +372,16 @@ class TTTeacher(Base):
     available_to_minute: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_minutes_per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_minutes_per_week: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    campus_lecturer_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("tt_campus_lecturers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     import_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     term: Mapped[TTTerm] = relationship(back_populates="teachers")
+    campus_lecturer: Mapped[TTCampusLecturer | None] = relationship()
 
 
 class TTOffering(Base):
@@ -310,6 +407,13 @@ class TTOffering(Base):
     required_room_type: Mapped[str] = mapped_column(String(64), nullable=False)
     required_features: Mapped[list[str]] = mapped_column(JSONBVariant, nullable=False, default=list)
     pair_key: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    parallel_lab_key: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    teacher_roles: Mapped[dict[str, str] | None] = mapped_column(
+        JSONBVariant, nullable=True, default=dict
+    )
+    instructor_attends_lab: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True
+    )
     import_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     term: Mapped[TTTerm] = relationship(back_populates="offerings")
@@ -515,8 +619,15 @@ class TTExamInvigilator(Base):
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     available_days: Mapped[list[str]] = mapped_column(JSONBVariant, nullable=False, default=list)
+    campus_lecturer_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("tt_campus_lecturers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     term: Mapped[TTTerm] = relationship(back_populates="exam_invigilators")
+    campus_lecturer: Mapped[TTCampusLecturer | None] = relationship()
 
 
 class TTExam(Base):
@@ -535,6 +646,8 @@ class TTExam(Base):
     allowed_slot_codes: Mapped[list[str] | None] = mapped_column(
         JSONBVariant, nullable=True, default=None
     )
+    fixed_day: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    fixed_slot_code: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
     import_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     term: Mapped[TTTerm] = relationship(back_populates="exams")

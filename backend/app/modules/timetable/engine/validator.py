@@ -11,7 +11,15 @@ from dataclasses import dataclass
 
 from .keys import normalize_key
 from .models import ImportData, Placement
-from .rules import band_aligned, day_name, half_of_block, occupied_group_keys
+from .rules import (
+    booked_teachers,
+    day_name,
+    half_of_block,
+    occupied_group_keys,
+    parallel_lab_key,
+    section_reserved_overlaps,
+    window_band_ok,
+)
 
 KINDS = (
     "teacher_clash",
@@ -32,6 +40,10 @@ KINDS = (
     "band",
     "pair",
     "lab_mix",
+    "external_room_clash",
+    "external_teacher_clash",
+    "parallel_lab",
+    "section_reserved",
 )
 
 
@@ -223,11 +235,11 @@ def validate(data: ImportData, placements: tuple[Placement, ...]) -> ValidationR
                 ),
                 None,
             )
-            if start_index_b is not None and not band_aligned(
+            if start_index_b is not None and not window_band_ok(
                 data.time_blocks,
                 start_index_b,
                 session.consecutive_periods,
-                True,
+                data.settings,
             ):
                 add(
                     "band",
@@ -245,12 +257,14 @@ def validate(data: ImportData, placements: tuple[Placement, ...]) -> ValidationR
                     f"{label} uses room '{room.code}' with capacity {room.capacity}, "
                     f"below the required {session.min_capacity}.",
                 )
-            if normalize_key(room.room_type) != normalize_key(
-                session.required_room_type
-            ):
+            eff_types = room.effective_room_types
+            if normalize_key(session.required_room_type) not in {
+                normalize_key(t) for t in eff_types
+            }:
+                types_display = ", ".join(eff_types) if eff_types else room.room_type
                 add(
                     "room_type",
-                    f"{label} uses room '{room.code}' of type '{room.room_type}', "
+                    f"{label} uses room '{room.code}' of type '{types_display}', "
                     f"but '{session.required_room_type}' is required.",
                 )
             available_features = {
@@ -268,7 +282,8 @@ def validate(data: ImportData, placements: tuple[Placement, ...]) -> ValidationR
                     f"{', '.join(missing)}.",
                 )
 
-        for name in session.teachers:
+        active_teachers = booked_teachers(session)
+        for name in active_teachers:
             teacher = data.teachers.get(normalize_key(name))
             if teacher is None:
                 add(
@@ -305,7 +320,7 @@ def validate(data: ImportData, placements: tuple[Placement, ...]) -> ValidationR
             teacher_week_minutes[normalize_key(name)] += duration
 
         interval = (placement.start, placement.end, label)
-        for name in session.teachers:
+        for name in active_teachers:
             teacher_slots[(normalize_key(name), placement.day)].append(interval)
         room_slots[(normalize_key(placement.room_code), placement.day)].append(interval)
         for group in occupied_group_keys(session):
@@ -363,8 +378,95 @@ def validate(data: ImportData, placements: tuple[Placement, ...]) -> ValidationR
     report_overlaps("group_clash", group_slots, group_names)
 
     _check_pairs(data, valid, add)
+    _check_parallel_labs(valid, add)
+    _check_section_reserved(data, valid, add)
     _check_lab_mix(data, valid, add)
+    _check_external_bookings(data, valid, add)
     return ValidationReport(tuple(violations))
+
+
+def _check_external_bookings(
+    data: ImportData, valid: list[tuple[Placement, object]], add
+) -> None:
+    """Check placements against other faculties' published class/exam bookings."""
+    bookings = getattr(data, "external_bookings", ())
+    if not bookings:
+        return
+    room_ext: dict[tuple[str, int], list[object]] = defaultdict(list)
+    teacher_ext: dict[tuple[str, int], list[object]] = defaultdict(list)
+    for b in bookings:
+        key = (normalize_key(b.resource_key), int(b.day))
+        if b.resource_kind == "room":
+            room_ext[key].append(b)
+        elif b.resource_kind == "teacher":
+            teacher_ext[key].append(b)
+
+    for placement, session in valid:
+        rk = normalize_key(placement.room_code)
+        room = data.rooms.get(rk)
+        room_display = room.code if room is not None else placement.room_code
+        for b in room_ext.get((rk, placement.day), ()):
+            if _overlap(placement.start, placement.end, b.start, b.end):
+                stype = "Exam" if b.schedule_type == "exam" else "Class"
+                add(
+                    "external_room_clash",
+                    f"Room {room_display} is booked by {b.holder_faculty} ({stype}) "
+                    f"on {day_name(b.day)}, {_hhmm(b.start)}-{_hhmm(b.end)}.",
+                )
+        for t_name in booked_teachers(session):  # type: ignore[arg-type]
+            tk = normalize_key(t_name)
+            teacher = data.teachers.get(tk)
+            t_display = teacher.name if teacher is not None else t_name
+            for b in teacher_ext.get((tk, placement.day), ()):
+                if _overlap(placement.start, placement.end, b.start, b.end):
+                    stype = "Exam" if b.schedule_type == "exam" else "Class"
+                    add(
+                        "external_teacher_clash",
+                        f"Instructor {t_display} is booked by {b.holder_faculty} ({stype}) "
+                        f"on {day_name(b.day)}, {_hhmm(b.start)}-{_hhmm(b.end)}.",
+                    )
+
+
+def _check_parallel_labs(valid: list[tuple[Placement, object]], add) -> None:
+    """Sessions sharing ``parallel_lab_key`` must run at the exact same day, start, and end."""
+    groups: dict[str, list[tuple[Placement, object]]] = defaultdict(list)
+    for placement, session in valid:
+        key = parallel_lab_key(session)  # type: ignore[arg-type]
+        if key:
+            groups[key.casefold()].append((placement, session))
+    for key, members in sorted(groups.items()):
+        if len(members) < 2:
+            continue
+        slots = {(p.day, p.start, p.end) for p, _s in members}
+        if len(slots) > 1:
+            desc = ", ".join(
+                f"{s.code} ({day_name(p.day)} {_hhmm(p.start)}-{_hhmm(p.end)})"  # type: ignore[attr-defined]
+                for p, s in members
+            )
+            add(
+                "parallel_lab",
+                f"Parallel lab '{key}' sessions must run at the exact same day and time: {desc}.",
+            )
+
+
+def _check_section_reserved(
+    data: ImportData, valid: list[tuple[Placement, object]], add
+) -> None:
+    """Reject placements overlapping any section-level reserved slot."""
+    for placement, session in valid:
+        for sec_code in session.section_codes:  # type: ignore[attr-defined]
+            section = data.sections.get(normalize_key(sec_code))
+            if section is None:
+                continue
+            for slot in section_reserved_overlaps(
+                section, placement.day, placement.start, placement.end
+            ):
+                add(
+                    "section_reserved",
+                    f"Section '{section.code}' overlaps reserved slot '{slot.label}' "
+                    f"on {day_name(placement.day)} {_hhmm(slot.start)}-{_hhmm(slot.end)} "
+                    f"({session.code}).",  # type: ignore[attr-defined]
+                )
 
 
 def _check_pairs(data: ImportData, valid: list[tuple[Placement, object]], add) -> None:
@@ -416,12 +518,18 @@ def _check_lab_mix(data: ImportData, valid: list[tuple[Placement, object]], add)
 
     placements = [placement for placement, _session in valid]
     for detail in lab_mix_details(data, placements):
+        groups_txt = (
+            f" ({', '.join(detail['groups'])})"  # type: ignore[arg-type]
+            if detail.get("groups")
+            else ""
+        )
         add(
             "lab_mix",
-            "Section %r on %s %s has %d lab blocks in one half-day; "
-            "at most one lab block per section half-day is allowed."
+            "Section %r%s on %s %s has %d lab blocks in one half-day; "
+            "at most one lab block per student group half-day is allowed."
             % (
                 detail["section"],
+                groups_txt,
                 detail["day_name"],
                 detail["half_day"],
                 detail["lab_blocks"],

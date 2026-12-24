@@ -154,13 +154,15 @@ def main() -> None:
 
                 # 8. Scenario #2 (Exam E2E): derive exam list from class offerings -> generate -> 0 violations -> publish -> public /exams
                 page.goto(f"{web_url}/staff/timetable/exams", wait_until="domcontentloaded")
+                page.get_by_role("tab", name="Import & Validate").click()
                 page.get_by_test_id("exam-import-tools").wait_for(timeout=10_000)
-                page.get_by_role("tab", name="From Class Offerings").click()
+                page.get_by_role("tab", name="Derive from Offerings").click()
                 page.get_by_role("button", name="Preview Exam List from Offerings").click()
                 page.get_by_test_id("exam-offerings-preview").wait_for(timeout=15_000)
                 page.get_by_role("button", name="Confirm & Save").click()
                 page.get_by_text("derived from class offerings").wait_for(timeout=15_000)
 
+                page.get_by_role("tab", name="Schedule & Versions").click()
                 page.get_by_label("Time Limit (seconds)").fill("20")
                 page.get_by_role("button", name="Generate Exam Schedule").click()
                 page.get_by_test_id("exam-job-panel").get_by_text("done", exact=True).wait_for(timeout=60_000)

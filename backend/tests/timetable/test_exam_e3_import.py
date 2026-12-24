@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit import AuditLog
 from app.core.db import Base, build_engine, get_db
+from app.core.faculties import get_or_create_default_faculty
 import app.core.models  # noqa: F401
 from app.core.imports import ImportBatch
 from app.core.roles import ALL_ROLES
@@ -54,6 +55,7 @@ def api_env(tmp_path: Path):
 
     application.dependency_overrides[get_db] = _override
     db = Local()
+    computing = get_or_create_default_faculty(db)
     users: dict[str, dict] = {}
     for role in ALL_ROLES:
         u = User(
@@ -61,6 +63,7 @@ def api_env(tmp_path: Path):
             email=None,
             password_hash=hash_password("Pass!123"),
             role=role,
+            faculty_id=computing.id if role == "timetable_officer" else None,
             is_active=True,
         )
         db.add(u)
@@ -345,7 +348,7 @@ def test_derive_exams_from_class_offerings_preview_confirm_and_generate(api_env)
     headers = users["timetable_officer"]["headers"]
 
     # Create term with 2 sections sharing a common course + 1 lab offering (lab should be excluded)
-    term = TTTerm(name="Offerings Derive Term", academic_year="2019", semester="I", working_days=[1, 2, 3, 4, 5])
+    term = TTTerm(faculty_id=get_or_create_default_faculty(db).id, name="Offerings Derive Term", academic_year="2019", semester="I", working_days=[1, 2, 3, 4, 5])
     db.add(term)
     db.flush()
     dept = TTDepartment(code="CS", name="Computer Science")
@@ -431,7 +434,7 @@ def test_validate_bdu_flat_exam_sheet_catches_all_planted_quirks_and_clashes(api
     assert SYNTHETIC_BDU_EXAM_XLSX.exists(), f"Missing synthetic fixture: {SYNTHETIC_BDU_EXAM_XLSX}"
 
     # Seed term with a subset of sections and rooms (deliberately missing EXT-HALL-9 and Cyber S sections)
-    term = TTTerm(name="BDU Flat Sheet Term", academic_year="2019", semester="I", working_days=[1, 2, 3, 4, 5])
+    term = TTTerm(faculty_id=get_or_create_default_faculty(db).id, name="BDU Flat Sheet Term", academic_year="2019", semester="I", working_days=[1, 2, 3, 4, 5])
     db.add(term)
     db.flush()
     d_cs = TTDepartment(code="CS", name="CS")
@@ -451,7 +454,7 @@ def test_validate_bdu_flat_exam_sheet_catches_all_planted_quirks_and_clashes(api
 
     raw = SYNTHETIC_BDU_EXAM_XLSX.read_bytes()
     resp = client.post(
-        f"/timetable/terms/{term.id}/exams/validate-sheet",
+        f"/timetable/terms/{term.id}/exams/validate-sheet?duration_minutes=180",
         headers=headers,
         files={
             "file": (
@@ -520,7 +523,7 @@ def test_validate_bdu_flat_exam_sheet_catches_all_planted_quirks_and_clashes(api
         assert "se-y2-a" not in v["message"], v["message"]
 
     resp_draft = client.post(
-        f"/timetable/terms/{term.id}/exams/validate-sheet?save_as_draft=true",
+        f"/timetable/terms/{term.id}/exams/validate-sheet?save_as_draft=true&duration_minutes=180",
         headers=headers,
         files={
             "file": (
@@ -556,7 +559,7 @@ def test_bdu_validator_polish_dates_collapse_messages_hint_and_utc(api_env) -> N
     db, client, users = api_env
     headers = users["timetable_officer"]["headers"]
 
-    term = TTTerm(name="Polish Term 2019", academic_year="2019", semester="I", working_days=[1, 2, 3, 4, 5])
+    term = TTTerm(faculty_id=get_or_create_default_faculty(db).id, name="Polish Term 2019", academic_year="2019", semester="I", working_days=[1, 2, 3, 4, 5])
     db.add(term)
     db.flush()
     d_it = TTDepartment(code="IT", name="IT")
@@ -617,7 +620,7 @@ def test_bdu_validator_polish_dates_collapse_messages_hint_and_utc(api_env) -> N
     body = resp.json()
     assert body["ok"] is False
     assert body["schedule_year"] == 2019
-    assert body["exam_duration_minutes"] == 180
+    assert body["exam_duration_minutes"] == 90
     assert body["room_capacity_checked"] is False
     assert "not checked" in body["room_capacity_note"].lower()
 

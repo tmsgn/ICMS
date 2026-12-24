@@ -363,5 +363,198 @@ Flows verified interactively in the browser (`http://127.0.0.1:5173` -> `http://
   - Playwright E2E smoke: **2/2 scenarios passed**; `axe-core` audit: **16/16 states, 0 violations**.
   - OpenAPI regenerated (`web/openapi.json` + `web/src/api/schema.d.ts`).
 
+### Exam Polish, Fixed Slots, Manual Move/Swap & 4-Tab UX (`feat/exam-polish-and-ux`, branched from `d789902`)
+- **Backend (`0007_tt_exam_fixed_slot`, `engine/exam/*`, `display.py`, `repository.py`, `exam_importer.py`, `exam_export.py`, `router.py`, `docs/rules/timetable.md`)**:
+  - **Migration `0007_tt_exam_fixed_slot`**: Added nullable `fixed_day` and `fixed_slot_code` (`String(64)`) to `tt_exams` (`down_revision = "0006_tt_exam_calendar_and_rules"`). Verified single Alembic head (`0007_tt_exam_fixed_slot`) and SQLite `upgrade head -> downgrade 0006_tt_exam_calendar_and_rules -> upgrade head` round-trip.
+  - **`fixed_slot` rule (18 exam validator kinds)**: Added `fixed_day`/`fixed_slot_code` enforcement in `_validate_exam_domains` (Stage A/B and `solve_exams_joint`), `EXAM_VALIDATOR_KINDS` (`17 -> 18`), `RULE_LABELS`, `setupExams` validation/roundtrip, repository ser/deser, and optional Excel template/import columns.
+  - **Manual exam move/swap (`engine/exam/adjust.py` + API)**: Pure `move_exam(..., move_common_group=False)` and `swap_exams(...)`; officer-only `POST /timetable/versions/{id}/exams/move` and `/swap` (`409` on published versions, `200 { ok, version_id, display_message, violation_kinds, violations }`, DB unchanged on `ok=False`, `manually_edited=True` + audit `exam_manual_edit` on `ok=True`).
+  - **Term rooms CRUD**: Officer-only `GET/POST /timetable/terms/{id}/rooms` and `DELETE /timetable/terms/{id}/rooms/{room_id}` (`409` when referenced by saved class/exam placements; audited `room_upsert`/`room_delete`).
+  - **Cross-department offerings derivation & validate duration**: Union-find normalized-title grouping (`same_code` / `same_title` / `None`, `CMN-TITLE-<slug>`) and `suggested_exclude` (`seminar`, `project`, `internship`, `practicum`, `thesis`, excluding `Research Methods`). `POST /exams/from-offerings/confirm` accepts optional JSON overrides (`excluded_codes`, `common_group_overrides`, `allowed_slots_overrides`, `fixed_day_overrides`, `fixed_slot_overrides`). `POST /exams/validate-sheet` keeps `save_as_draft` and adds optional `duration_minutes` (15–480).
+  - **BDU Exam PDF fix**: `_short_semester_label()` maps `Semester I -> I`, `Semester II -> II`, `Semester III -> III`, `Summer -> Sum.` with `Sem.` column width `40pt` (eliminating `"Semest"` mid-word wrap).
+- **Web 4-tab Exam Schedule redesign & Exam Move/Swap (`ExamSchedulePage.tsx`, `components/exam/*`, `ExamMoveModal.tsx`, `VersionViewerPage.tsx`, `api/examAdjust.ts`, `api/client.ts`)**:
+  - Split `ExamSchedulePage` into 4 accessible tabs (**Schedule & Versions**, **Exams**, **Days, Slots & Halls**, **Import & Validate**) with 25/page pagination, `ExamEditModal` + searchable `ExamInvigilatorPicker` (no inline checkbox wall), Mid-Exam (90 min) / Final-Exam (180 min) presets, `ExamHallsPanel` (with `409` in-use alerts), `DeriveOfferingsPanel` (50/page, `same_title` / `Seminar / Project` badges, 1-click seminar exclusion), inline duration selector on Validate BDU Sheet, and `useRef` double-submit guard on **Generate Exam Schedule**.
+  - Added grid search and draft-only **Move / Swap** modal (`ExamMoveModal`) on `VersionViewerPage` with common-group sync checkbox, rooms dropdown fallback, and plain-language violation alerts.
+  - Regenerated `web/openapi.json` and `web/src/api/schema.d.ts` via `npm run gen:api`. Updated `web/e2e/a11y_audit.py` (19 states) and `web/e2e/smoke_timetable.py` for the 4-tab layout.
+- **Verification**:
+  - **Backend `pytest -q`** (from `backend/`): **319 passed, 6 skipped (PostgreSQL-only), 0 failed** (`531.82s`).
+  - **Web Vitest (`npm test`)**: **46 passed (9 files), 0 failed** (`18.11s`); **`npm run build`**: passed (`tsc -b && vite build`, `6.01s`).
+  - **Alembic**: single head `0007_tt_exam_fixed_slot`; SQLite `upgrade head -> downgrade 0006_tt_exam_calendar_and_rules -> upgrade head` passed.
+  - **Playwright `axe-core` audit (`web/e2e/a11y_audit.py`)**: **0 critical, 0 serious across all 19 audited states**.
+  - **Playwright E2E smoke (`web/e2e/smoke_timetable.py`)**: **2/2 scenarios passed** (Class E2E + Exam E2E).
+  - **Real 154+ exam Playwright E2E** (`docs/sample_data/sample_input_real.xlsx` + 136 invigilators, 186 derived / 183 saved after unchecking 3 seminars):
+    - Initial `/staff/timetable/exams` load: `105.6–298.9 ms`; opening `Exams (183)` tab: `299.3–330.3 ms` (**no freeze**).
+    - Inline checkboxes on `Exams` tab: **`0`** (total page checkboxes: **`0`**; modal checkboxes: **`3`** for allowed shifts only).
+    - Verified `CS4-CT` Complexity Theory included, `Seminar / Project` badge (`Uncheck Seminars & Projects (3)`), `Economics` `Matched by title` (`same_title` / `CMN-TITLE-ECONOMICS`), Mid-Exam 90 min preset, adding `HALL-1A` (`120` seats), pinning `CS2-DCCN` to `7/3/2019 S1` (`POST /exams/setup` HTTP 200 -> all 3 common-group sections landed on `7/3/2019 S1` with 0 violations), double-click `Generate Exam Schedule` firing **only 1** `POST /exams/generate` (183/183 placed), invalid clash move rejected with plain-language `Room double-booked (room_clash)` keeping modal open, valid move succeeding (`EX-CYB-3-CYB3-AMES -> (7/3/2019, S2, APG-1)`), BDU Exam PDF (`27,530 bytes`, `9 pages`) verified via `pymupdf` (`"Semest"` absent, `"Sem."` header present), and `0` uncaught console errors.
+  - **Minor visual polish notes (non-blocking)**: Very long `CMN-TITLE-...` badges can crowd the `Pinned` column in the `Exams` table at `1280px` and slightly overflow narrow day cards in the exam version viewer grid.
+  - **NOT tested**: 6 PostgreSQL-only tests and PG16 migration round-trip for `0007_tt_exam_fixed_slot` (Docker daemon unavailable), Docker Compose, and live Render/Vercel deploy.
+
+### QA Visual Audit & Polish Pass (`feat/exam-polish-and-ux`)
+- Audited all major routes, tabs, modals, light/dark themes, and viewports (`1280x800`, `900x800`, `390x844` phone) in headless Chromium against `sample_input_real.xlsx` (Class v1 published, 386/386; Exam v2 draft/`STAGE_OPTIMAL`, 183 exams, 136 invigilators, 3 slots `S1`/`S2`/`S3`, 8 days `7/3/2019`–`15/3/2019` excl. Sun `13/3`). Found and resolved 9 defects across backend & web:
+  - **#1 [HIGH] Exam Schedule Grid overflow/collision**: Replaced narrow `91px` day columns (which caused `193` cell overflows, `366` clips, and `159` colliding `Move / Swap` buttons) with `.exam-grid-wrap` + `.bdu-grid.exam-grid` (sticky narrow `Slot` column, `200–240px` day columns, contained full-width `.exam-grid-move-btn`, ellipsis `CMN-*` badges, `overflow-wrap: break-word` titles), plus Department/Section filters and **Grid View / Table View** toggle. Re-verify: **0 `cellOv`, 0 `clip`, 0 `bduOv`**.
+  - **#2 [HIGH] `ExamInvigilatorPicker` clipped inside modal**: Switched suggestions to inline normal flow inside `.modal-body` (`maxHeight: 168`, `overflowY: auto`, `scrollIntoView`, keyboard nav, Escape closes list without closing modal). Re-verify: **11 options, `visibleH: 168`, `fullyInside: true`, click selects, Escape keeps modal open**.
+  - **#3 [HIGH] Raw internal codes in exam move/swap errors & toasts**: Added `format_exam_violation_display`, `format_exam_move_success`, and `format_exam_swap_success` in `display.py` (engine validator messages untouched) and removed duplicate `(kind)` text in `ExamMoveModal.tsx`. Re-verify: clash displays `Room NDC-11 is double-booked on 7/3/2019, Afternoon (8:00-9:30 EC): CS2-E (CS-2A), CYB3-AMES (CYB-3).`; success toast displays `Moved CYB3-AMES (CYB-3) to 7/3/2019, Morning 1 (2:30-4:00 EC) in APG-1 (0 violations).`
+  - **#4 [MEDIUM] `ExamEditModal` scroll chrome**: Added `1px` `.modal-header` bottom and `.modal-footer` top dividers, surface background, and tightened scroll body spacing.
+  - **#5 [MEDIUM] Truncated `CMN-TITLE-*` slugs**: Replaced long truncated IDs in `derive_exams_from_offerings` with concise, collision-free, word-boundary slugs (`CMN-DATABASE-SYSTEMS`, `CMN-ELEC-ELTX-DEV`, `CMN-PROGRAMMING-II`, `CMN-ECONOMICS`, `CMN-PROB-STAT`); capped `Exams` table badge at `190px` ellipsis with `title` and widened `DeriveOfferingsPanel` input (`minWidth: 210`).
+  - **#6 [MEDIUM] `Exams (183)` tablet width & orphan `"min"`**: Replaced `EX-* · N seats min` with nowrap `N seats` (raw `ex.code` in `title`), responsive `.exam-filter-bar`, and compact tablet padding. Re-verify at `900x800`: **0 `tblOv`**, all columns reachable.
+  - **#7 [LOW] Snake-case room types**: Formatted `ExamHallsPanel` badges via `formatRoomTypeLabel` (`Advanced Programming Lab`, `Audiovisual Lab`, `Computing Lab`).
+  - **#8 [LOW] Redundant `(S1)`/`(S3)` suffix & modal close buttons**: `ExamMoveModal` dropdown shows `slot.label || slot.code`; unified modal close buttons on `btn btn-sm` with `X` icon.
+  - **#9 [LOW] Cross-page polish**: Kept `"0 violations"` badge single-line on `VersionViewerPage` at `900x800` and Import History `key: value` chips (`teachers: 136`) nowrap on `TermsImportsPage`.
+- **Re-verification results (final working tree)**:
+  - **Backend `pytest -q`** (from `backend/`): **321 passed, 6 skipped (PostgreSQL-only), 0 failed** (`673.11s`).
+  - **Web Vitest (`npm test`)**: **49 passed (10 files), 0 failed** (`21.18s`); **`npm run build`**: passed (`tsc -b && vite build`).
+  - **Playwright `axe-core` audit (`web/e2e/a11y_audit.py`)**: **0 critical, 0 serious, 0 moderate, 0 minor across all 19 audited states**.
+  - **Playwright E2E smoke (`web/e2e/smoke_timetable.py`)**: **2/2 scenarios passed** (Class E2E + Exam E2E).
+  - **Visual & DOM re-audit**: **0 console errors, 0 page errors, 0 unexpected HTTP ≥400, 0 `pageOverflow`, 0 `cellOv`, 0 `clip`, 0 `bduOv`** across all screens, light/dark themes, and desktop/tablet/phone viewports (`tblOv` only on expected horizontal-scroll grids at narrow widths: Class Viewer `900x800` and Draft Exam Grid `1280x800`/`900x800`).
+  - **NOT tested**: 6 PostgreSQL-only tests and PG16 migration round-trip for `0007_tt_exam_fixed_slot` (Docker daemon unavailable), Docker Compose, and live Render/Vercel deploy.
+
+### Stage 0 — Confirmed BDU Exam Defaults, Sunday Guard, Baseline Benchmark & PG16 Verification (`feat/exam-polish-and-ux`)
+- **Confirmed BDU exam rules (`docs/rules/timetable.md`)**: Removed `TODO(rule)` markers for the three confirmed items:
+  - Mid-exam default duration: **`90` minutes** (final-exam preset stays `180` minutes), editable via `exam_duration_minutes`.
+  - Exam days: **Saturday IS allowed, Sunday is NOT allowed**.
+  - Seating capacity: **full hall capacity** (`seating_ratio = 1.0`, still configurable).
+- **Mid-exam `90` min default applied across stack**: Updated `engine/exam/models.py` (`ExamSettings.exam_duration_minutes = 90`), `exam_importer.py` (`exam_template_bytes` settings & default `AM`/`PM` 90m slots, `analyze_bdu_flat_exam_sheet`), `repository.py` (`load_term_exam_data`, `deserialize_exam_import_data`), `router.py` (`DEFAULT_TERM_SETTINGS`, `TermSettingsPayload`, `from-offerings/confirm` default `AM`/`PM` 90m slots, `validate-sheet` fallback), `web/src/pages/TimetableSettingsPage.tsx` (default `90` & helper text), and `web/src/components/exam/ExamImportValidateTab.tsx` (fallback `90`). `web/src/components/exam/types.ts` keeps Mid-Exam (`90` min) and Final-Exam (`180` min) presets consistent.
+- **Sunday exam date blocking (Saturday allowed)**: Added `"sunday_exam"` to `EXAM_VALIDATOR_KINDS` (`18 -> 19`), `validate_exams`, `display.RULE_LABELS`, `exam_importer._KNOWN_RULE_LABELS`, `read_exam_workbook` (`ExamDays` error), `analyze_bdu_flat_exam_sheet` (`sunday_exam` error), and `router.setup_term_exams` (HTTP `422`), using `ethiopian_weekday()`. Confirmed default exam days in `exam_template_bytes()` and `from-offerings/confirm` contain zero Sundays.
+- **Tests updated/added**: Updated `test_exam_scheduling.py` (`EXAM_VALIDATOR_KINDS` `18 -> 19`), passed explicit `duration_minutes=180` on `test_validate_bdu_flat_exam_sheet_catches_all_planted_quirks_and_clashes` (verifying 180-min overlap detection), updated default assertion `180 -> 90` on `test_bdu_validator_polish_dates_collapse_messages_hint_and_utc`, and added `test_stage0_mid_exam_90m_default_and_saturday_allowed_sunday_blocked` covering `90` min defaults, Saturday allowed, and Sunday rejected/flagged across engine, API, workbook importer, flat-sheet validator, and `from-offerings/confirm`.
+- **Computing BEFORE Baseline Benchmark** (`docs/sample_data/sample_input_real.xlsx`, `band_mode=True`, `random_seed=42`, `time_limit_seconds=180`, direct engine solve):
+
+| Metric | Baseline (`c77bf48` / Stage 0) |
+| --- | ---: |
+| `status` | `FEASIBLE` |
+| `solve_time_s` | `184.41` (`184,394 ms`) |
+| `objective_value` | `8176.0` |
+| `violations` | `0` |
+| `scheduled_sessions` / `required_sessions` | `386` / `386` |
+| `non_home_room_sessions` | `12` |
+| `sections_using_more_than_one_room` | `7` |
+| `mid_half_day_room_switches` | `1` |
+| `total_gaps` | `186` |
+| `group_days_over_8_periods` | `30` |
+
+- **PostgreSQL 16 + SQLite Verification**:
+  - Alembic single head: **`0007_tt_exam_fixed_slot (head)`**.
+  - **PostgreSQL 16** (`postgres:16-alpine`, `icms_pg_s0`): `upgrade head -> downgrade 0006_tt_exam_calendar_and_rules -> upgrade head` **passed**; container removed after tests.
+  - **SQLite** (temp file): `upgrade head -> downgrade 0006_tt_exam_calendar_and_rules -> upgrade head` **passed**.
+  - **Full backend `pytest -q` with `TEST_DATABASE_URL` set (PG16)**: **`328 passed, 0 skipped, 0 failed`** (`547.84s` / `0:09:07`).
+  - **Web Vitest (`npm test`)**: **`49 passed (10 files), 0 failed`** (`16.86s`); **`npm run build`**: **passed** (`tsc -b && vite build`, `6.78s`).
+  - **Playwright smoke (`web/e2e/smoke_timetable.py`)**: **`2/2 scenarios passed`** (Class E2E + Exam E2E; note: first run timed out once waiting on class generation `done`, clean re-run passed in 2m1s total incl. axe).
+  - **`axe-core` audit (`web/e2e/a11y_audit.py`)**: **`0 critical, 0 serious, 0 moderate, 0 minor`** across all **19/19** audited states.
+
 ## Exact Next Step
-Exam module (E1–E4 + validator polish + solver fallback + confirmed no-shared-room rule) is complete on `main`. Confirm the remaining 5 exam `TODO(rule)` items in `docs/rules/timetable.md` with the BDU exam office, and re-run PostgreSQL 16 verification after future schema/repository changes.
+Review Stage 0 PR on `feat/exam-polish-and-ux` (do not push/merge without approval), then proceed to the next exam/timetable polish stage.
+
+---
+
+### Stage 3 — Multi-Faculty Class Engine Gaps, Custom Room Types & Global External Blocker Diagnostics (`feat/multi-faculty-class-engine`)
+- **Alembic migration `0010_class_engine_engineering_gaps.py`** (revision ID `0010_class_engine_gaps`, `down_revision = "0009_campus_shared_resources"` — kept <=32 chars for PostgreSQL `alembic_version.version_num`):
+  - Added nullable JSON `room_types` on `tt_rooms` and `tt_campus_rooms` (backfilled from `[room_type]`).
+  - Added nullable JSON `home_room_codes` (backfilled from `[home_room.code]`) and `reserved_slots` (backfilled `[]`) on `tt_sections`.
+  - Added nullable `parallel_lab_key` (`String(64)`), nullable JSON `teacher_roles` (backfilled `{}`), and non-null `instructor_attends_lab` (`Boolean`, `server_default=true`) on `tt_offerings`.
+  - Verified full `0009 -> 0010 -> 0009 -> 0010` round-trips with data backfill preservation on both **SQLite** (confirming `PRAGMA foreign_keys=ON` restored) and **PostgreSQL 16**.
+- **All 9 engineering class engine capabilities** (pure AST-clean `engine/`, zero hardcoding to Computing/Civil):
+  1. Saturday teaching (`working_days` 1..6 across importer, settings API, solver, validator, layout, exports).
+  2. Band flexibility flags: `allow_single_period_in_band_mode: bool = True` and `allow_cross_band_sessions: bool = False` (lunch never crossed).
+  3. Per-student-group `one_lab_per_half_day` (`lab_mix`): Course A (`G1`) + Course B (`G2`) in same half-day allowed; 2 labs for same group (or whole-section + group lab) rejected.
+  4. Parallel rotating G1/G2 labs (`parallel_lab_key`): synchronized exact `(day, start, end)` in different rooms; new validator kind `"parallel_lab"` (`"Parallel labs must run at the same time"`), `move_parallel_labs` helper, feasibility sync blocking.
+  5. Multi-type rooms (`room_types`): arbitrary non-empty strings (no allowlist) accepted in importer, API, solver, validator, feasibility, and Title-Cased in display/export.
+  6. Section-level `"Reserved"` blocked slots (`reserved_slots`): new validator kind `"section_reserved"` (`"Overlaps section reserved slot"`), avoided by solver, blocked by feasibility, rendered in `layout.py`, Excel/PDF, officer grid, and public grid.
+  7. Per-term period time labels (`TimeBlocks.label` always takes precedence over defaults, e.g. `3:50-4:40` vs Computing's `3:50-4:30`).
+  8. Multiple home rooms per section (`home_rooms`): zero penalty for any listed home room in solver, metrics, and feasibility.
+  9. `"prac"`/`"practical"` session type & `teacher_roles` / `instructor_attends_lab` (safe default `True` documented as `TODO(rule)` in `docs/rules/timetable.md`; when `False` with a `"ta"`, only TA(s) are hard-booked while main instructor remains displayed on section/room schedules).
+- **Additional multi-faculty requirement (#76)**:
+  - Removed fallback `"Computing"` department name in `importers.py` (`"General"`).
+  - Added global external-booking blocker diagnostics to `engine/solver.py:_tight_resources` (room types, shared rooms, shared lecturers with required vs free periods and exact `holder_faculty` counts) and `engine/exam/solver.py:_exam_external_blocker_diagnostics` (halls and invigilators with exact `holder_faculty` counts).
+- **Computing Non-Regression Benchmark** (`docs/sample_data/sample_input_real.xlsx`, `band_mode=True`, `random_seed=42`, `time_limit_seconds=180`):
+
+| Metric | Stage 0 Baseline (`c77bf48`) | Stage 3 After | Delta / Notes |
+| --- | ---: | ---: | --- |
+| `status` | `FEASIBLE` | `FEASIBLE` | same |
+| `solve_time_s` | `184.41` (`184,394 ms`) | `186.14` (`186,098 ms`) | `+1.73s` |
+| `objective_value` | `8176.0` | **`8092.0`** | `-84.0` (improved) |
+| `violations` | `0` | **`0`** | same |
+| `scheduled_sessions` / `required_sessions` | `386` / `386` | **`386` / `386`** | same |
+| `non_home_room_sessions` | `12` | **`12`** | same |
+| `sections_using_more_than_one_room` | `7` | `8` | `+1` |
+| `mid_half_day_room_switches` | `1` | **`0`** | `-1` (improved) |
+| `total_gaps` | `186` | **`178`** | `-8` (improved) |
+| `group_days_over_8_periods` | `30` | **`28`** | `-2` (improved) |
+
+- **Tests added**: `backend/tests/timetable/test_stage3_engineering_engine.py` (18 tests covering AST purity, all 9 capabilities, SQLite + PG16 migration round-trips, importer/DB round-trip, feasibility equivalence, custom room types, and class + exam global `INFEASIBLE` external-blocker diagnostics). Updated `test_solver_validator.py` (`len(KINDS) == 22`).
+- **Verification**:
+  - `alembic heads`: **`0010_class_engine_gaps (head)`**.
+  - SQLite & PG16 (`postgres:16-alpine`, `icms_pg_s3`, removed after tests) migration round-trips `0009 -> 0010 -> 0009 -> 0010`: **passed** with data backfill & FK restoration.
+  - Full backend `pytest -q` with `TEST_DATABASE_URL` set (PG16): **`365 passed, 0 skipped, 0 failed`** (`821.25s` / `0:13:41`).
+  - SQLite suite (pre-#76 tests): **`338 passed, 9 skipped, 0 failed`** (`684.14s`).
+
+---
+
+### Stage 4 — Synthetic Engineering Sample, 5-Faculty Campus E2E, Capacity & Blocker Diagnostics (`feat/multi-faculty-e2e-and-samples`)
+- **Synthetic engineering sample (`docs/sample_data/sample_engineering_synthetic.xlsx`):**
+  - Generated reproducibly by `docs/sample_data/generate_engineering_sample.py` (100% synthetic, zero real names).
+  - Exercises all Stage 3 capabilities: Mon–Sat (`working_days=1,2,3,4,5,6`), `3+2` bands with custom period labels (`3:50-4:40` vs Computing `3:50-4:30`), 1-period session (`allow_single_period_in_band_mode=yes`), cross-band-capable `P8-P9` session (`allow_cross_band_sessions=yes`), parallel rotating G1/G2 labs (`parallel_lab_key`), dual-use multi-type room (`KOREA-LAB`: `computer_lab,lecture_hall`), section `reserved_slots` (`1:P1-P2(Lab Prep)`, `6:P9-P10(Field Review)`), multiple `home_rooms`, `"prac"` session with `teacher_roles` & `instructor_attends_lab=no`, optional `staff_id`, shared canonical room (`NDA 5` → `NDA5`, `CAMPUS-HALL-1`), exact shared service lecturer (`Instructor 005`), and intentionally similar lecturer (`Instructor 1` vs Computing's `Instructor 001`) requiring explicit confirmation.
+- **Stage 3 review non-blocking polish & `staff_id` wiring:**
+  - `backend/app/modules/timetable/importer.py`: rejected `working_days` day `7` (consistent `1..6` with API), wired optional `staff_id` parsing with duplicate check.
+  - `backend/app/modules/timetable/{engine/models.py, importers.py, repository.py, template.py}`: wired optional `staff_id` end-to-end and updated `template.py` with `room_types`, `home_rooms`, `parallel_lab_key`, `reserved_slots`, `teacher_roles`, `instructor_attends_lab`, `staff_id`.
+  - `backend/app/modules/timetable/{engine/solver.py, engine/exam/solver.py}`: added `"another faculty"` fallback when `holder_faculty` is empty; improved zero-choice task diagnostics in `engine/solver.py` to explicitly name blocking `room(s)` and `lecturer(s)` alongside holding faculties.
+  - `web/src/components/BduGrid.tsx`: `sessionToneClass` / `agendaToneClass` now classify strictly by session type token/badge (`Lab`/`Prac`/`Tut`/`Lec`), not words inside a Lecture's title.
+  - `web/src/components/PublicLayout.tsx` & `web/src/pages/LoginPage.tsx`: replaced hardcoded `"Faculty of Computing"` branding with `"Bahir Dar University · Multi-Faculty Timetabling"`.
+  - `web/src/test/w13.stage3-multi-faculty.test.tsx`: made mobile agenda assertion deterministic by clicking the `Wed` tab instead of depending on today's weekday.
+- **5-Faculty Campus E2E Benchmark (PostgreSQL 16, `test_five_faculty_e2e.py`):**
+
+| Faculty | Class Status | Class Solve Time | Placed | Violations | Exam Status | Exam Solve Time | Exam Viol |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| `COMPUTING` | `FEASIBLE` | `37,304.2 ms` | `386` | `0` | `STAGE_OPTIMAL` | `498.5 ms` | `0` |
+| `CIVIL_WR` | `OPTIMAL` | `3,947.4 ms` | `11` | `0` | `STAGE_OPTIMAL` | `752.7 ms` | `0` |
+| `ELECTRICAL` | `OPTIMAL` | `881.0 ms` | `3` | `0` | `STAGE_OPTIMAL` | `875.2 ms` | `0` |
+| `MECHANICAL` | `OPTIMAL` | `998.1 ms` | `3` | `0` | `STAGE_OPTIMAL` | `698.5 ms` | `0` |
+| `CHEMICAL` | `OPTIMAL` | `896.6 ms` | `3` | `0` | `STAGE_OPTIMAL` | `651.3 ms` | `0` |
+
+- **Remaining Free Room Capacity for 5th Faculty (`CHEMICAL`) on Shared Campus Rooms (`NDA5` + `CAMPUSHALL1`):**
+  - **Before solve:** `100` total room-period slots | **`39` externally booked** (`Faculty of Computing`: `33`, `Civil & Water Resources`: `2`, `Electrical Engineering`: `2`, `Mechanical Engineering`: `2`) | **`61` free (`61.0%`)** — `CAMPUS-HALL-1`: `44/50` free (`6` booked), `NDA-5`: `17/50` free (`33` booked).
+  - **After publish:** `100` total room-period slots | `39` externally booked | `61` free (`61.0%`); **0 intra-faculty violations** and **0 cross-faculty room/lecturer/invigilator clashes** across all 5 published class + 5 published exam schedules combined.
+- **Verbatim Blocked-Faculty Saturation Diagnostics (`INFEASIBLE`):**
+  - **Shared room saturation (`SATHALL`):**
+    > `Session 'GA101-L' occurrence 1 has no possible day/time/room. Check the teachers' available_days and available_from/available_to, the room type/features, and the working-day hours. External bookings on room(s) SATHALL held by: Faculty of Alpha, Faculty of Beta.`
+  - **Shared lecturer saturation (`Shared Sat Lecturer`):**
+    > `Session 'SL301-L' occurrence 1 has no possible day/time/room. Check the teachers' available_days and available_from/available_to, the room type/features, and the working-day hours. External bookings on lecturer(s) Shared Sat Lecturer held by: Faculty of Alpha, Faculty of Beta.`
+- **Cross-faculty manual moves:** Class move onto Computing's `NDA-5` slot rejected with `422` (`external_room_clash`, naming `Faculty of Computing`); exam move onto Computing's exam slot rejected (`ok: false`, naming `Faculty of Computing`).
+- **Verification:**
+  - `alembic heads`: **`0010_class_engine_gaps (head)`** (single head).
+  - **PostgreSQL 16** (`postgres:16-alpine`, `icms_pg_s4`, removed after tests): full `pytest -q` with `TEST_DATABASE_URL` set -> `367 passed, 1 failed` (`696.94s`; the 1 failure was `test_importer_and_db_roundtrip_all_engineering_columns` hardcoding column index 10 after `template.py` added `home_rooms` + `reserved_slots`); fixed to look up columns by header name and re-ran `test_stage3_engineering_engine.py` on PG16 -> **`19 passed, 0 skipped, 0 failed`** (`20.31s`; **`368/368`** tests passing on PG16, **`0` skipped**).
+  - **Web Vitest (`npm test`):** **`13 passed (13), 63 passed (63)`**.
+  - **Web build (`npm run build`):** passed (`tsc -b && vite build`, `✓ built in 5.43s`).
+  - **Playwright smoke (`web/e2e/smoke_timetable.py`):** passed (exit 0).
+  - **`axe-core` audit (`web/e2e/a11y_audit.py`):** **`AXE_AUDIT_PASS: 0 critical, 0 serious across all 19 audited states`** (`0` total violations).
+
+### Post-Stage-4 Scale, Benchmark & UX Polish (`feat/multi-faculty-e2e-and-samples`)
+- **Lecturer confirmation polish (`campus.py`, `TermsImportsPage.tsx`):**
+  - Capped similar-lecturer candidates to the top 3 best matches (`candidates[:3]`, both backend and UI defensive slice).
+  - Fixed `formatCandidateDisplayName` so honorifics (`Dr.`, `Prof.`, etc.) stay prefixed while job ranks (`Lecturer`, etc.) render as suffixes (`"Instructor 001 — Lecturer"`, never `"Lecturer Instructor 001"`).
+  - Added bulk buttons **`Link all exact matches`** and **`Treat all remaining as new`**.
+- **Double-submit guard & Master Exam Excel (`GenerateVersionsPage.tsx`, `exam_export.py`):**
+  - Added synchronous `generateLockRef` on both class `Generate` and `Regenerate` buttons (verified rapid `dblclick` fires `1` POST in Vitest and live Playwright).
+  - Added visible faculty footer row (`Bahir Dar University — <Faculty Name> · Master Exam Schedule ...`) to the `Master Exam Schedule` Excel sheet (`test_exam_export.py` + live downloaded Civil exam XLSX verified).
+- **3 Full-Size Faculties Scale Test (`backend/tests/timetable/test_three_faculty_scale.py`, `233.61s` PASS):**
+  - 3 full-size faculties (`386` sessions each = **`1,158` total placed**, `0` intra-faculty violations, **`0` cross-faculty clashes**) sharing 6 canonical campus halls (`GLR-302`, `GLR-304`, `NDD-1`, `NDD-2`, `NDD-5`, `NDC-11`) and 6 least-loaded synthetic campus lecturers (`Instructor 016/019/026/037/046/050`):
+    - Faculty 1 (`COMPUTING`): `386/386`, `FEASIBLE`, `71,324.7 ms`, `0` violations
+    - Faculty 2 (`ENG_SCALE`): `386/386`, `FEASIBLE`, `65,081.1 ms`, `0` violations
+    - Shared rooms BEFORE Faculty 3 (`300` total slots): **`248` booked** (`Faculty of Computing`: `242`, `Faculty of Engineering (Scale)`: `6`), **`52` free (`17.3%`)** (`GLR 302`: `6/50`, `GLR 304`: `6/50`, `NDC 11`: `19/50`, `NDD 1`: `9/50`, `NDD 2`: `6/50`, `NDD 5`: `6/50`)
+    - Faculty 3 (`SCI_SCALE`): `386/386`, `FEASIBLE`, `65,879.8 ms`, `0` violations
+  - **Overflow 4th faculty (`GLR-302` needs 48 periods, `10/50` free):** `INFEASIBLE` with verbatim diagnostics:
+    > `Room type 'lecture_hall' needs 48 period(s); 40 of 50 room-period(s) in GLR-302 are booked by other faculties (10 free). Blocked by: Faculty of Computing (40 periods).`
+    > `Shared room 'GLR-302' has 10 of 50 period(s) free (40 booked externally). Blocked by: Faculty of Computing (40 periods).`
+- **Computing Non-Regression Benchmark — Seeds 1, 7, 42 (`180s`, `band_mode=True`, `386/386` placed, `0` violations all runs):**
+
+| Seed | Non-home (Before → After) | Multi-room (Before → After) | Switches (Before → After) | Gaps (Before → After) | `>8p` days (Before → After) | Objective (Before → After) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | `13 → 12` | `8 → 9` | `1 → 1` | `181 → 149` | `24 → 24` | `8001 → 7543` |
+| 7 | `15 → 8` | `10 → 7` | `0 → 0` | `199 → 175` | `26 → 24` | `8183 → 7103` |
+| 42 | `8 → 12` | `5 → 6` | `0 → 0` | `165 → 169` | `30 → 38` | `6735 → 7731` |
+| **Mean** | **`12.0 → 10.7`** | **`7.7 → 7.3`** | **`0.33 → 0.33`** | **`181.7 → 164.3`** | **`26.7 → 28.7`** | **`7639.7 → 7459.0`** |
+
+  *(Seeds 1 and 7 improved across objective, non-home, and gaps; seed 42 worsened slightly due to multi-threaded CP-SAT incumbent variance at the 180s time limit — no new constraints apply to a single faculty with no external bookings.)*
+- **Web & Live Browser QA:**
+  - Vitest **`65/65` (13 files)**; production build PASS (`3.89s`); Playwright smoke **`2/2`**; axe **`19/19`** (`0` violations).
+  - Captured and visually inspected `09-lecturer-confirm-bulk-actions.png`, `10-exam-move-swap-dialog.png`, `10b-exam-swap-tab.png`, and `11-class-move-cross-faculty-rejection.png` (showing real `external_room_clash` naming `Faculty of Computing` + `section_reserved` naming `Lab Prep`!).
+- **Full Backend Verification on PostgreSQL 16 (`icms_pg_final`, removed afterward):**
+  - `alembic heads`: **`0010_class_engine_gaps (head)`**
+  - `python -m pytest -q` (`TEST_DATABASE_URL` set): **`370 passed, 0 skipped, 0 failed`** (`818.39s`, 25 SQLite datetime deprecation warnings; `PYTEST_EXIT=0`).

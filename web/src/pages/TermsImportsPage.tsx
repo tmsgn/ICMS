@@ -3,19 +3,26 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
+  Building2,
   CalendarPlus,
   CheckCircle2,
   Download,
   FileSpreadsheet,
   History,
+  Plus,
   Upload,
+  X,
 } from "lucide-react";
 import {
   api,
   ApiError,
+  FacultySummary,
+  LecturerMatchCandidateItem,
+  LecturerResolutionsMap,
   TermImportPreviewResponse,
   TermSummary,
 } from "../api/client";
+import { useOptionalAuth } from "../auth/AuthContext";
 import { EmptyState, FileDropzone, useDocumentTitle } from "../components/ui";
 import { formatLocalDateTime } from "../utils/datetime";
 import { triggerBlobDownload } from "../utils/download";
@@ -46,11 +53,79 @@ function formatSettingValue(key: string, value: unknown): string {
   return String(value);
 }
 
+const HONORIFIC_PREFIX_RE = /^(?:dr|prof|mr|mrs|ms|miss|eng|ato|w\/ro|w\/t)\.?$/i;
+
+function formatCandidateDisplayName(cand: LecturerMatchCandidateItem): string {
+  const title = (cand.title || "").trim();
+  const name = (cand.canonical_name || "").trim();
+  if (!title) return name;
+  const normTitle = title.toLowerCase().replace(/\.$/, "");
+  const normName = name.toLowerCase();
+  if (
+    normName.startsWith(`${normTitle}. `) ||
+    normName.startsWith(`${normTitle} `) ||
+    normName === normTitle
+  ) {
+    return name;
+  }
+  if (HONORIFIC_PREFIX_RE.test(title)) {
+    return `${title} ${name}`;
+  }
+  return `${name} — ${title}`;
+}
+
+function normalizeNameForMatch(value: string): string {
+  return (value || "")
+    .toLowerCase()
+    .replace(/\b(?:dr|prof|mr|mrs|ms|miss|eng|ato|w\/ro|w\/t)\.?\s+/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function isExactCandidateMatch(incomingName: string, cand: LecturerMatchCandidateItem): boolean {
+  if (cand.reason === "exact_name_different_staff_id" || cand.reason === "exact_name") {
+    return true;
+  }
+  if (Number.isFinite(cand.score) && cand.score >= 0.99) {
+    return true;
+  }
+  const incNorm = normalizeNameForMatch(incomingName);
+  const candNorm = normalizeNameForMatch(cand.canonical_name);
+  return Boolean(incNorm && candNorm && incNorm === candNorm);
+}
+
+function formatCandidateScore(score: number): string {
+  if (!Number.isFinite(score)) return "";
+  const pct = score <= 1 ? Math.round(score * 100) : Math.round(score);
+  return `${pct}% match`;
+}
+
+function formatCandidateReason(reason: string): string {
+  const cleaned = (reason || "").trim().replace(/_/g, " ");
+  if (!cleaned) return "";
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
 export function TermsImportsPage() {
   useDocumentTitle("Terms & Imports");
 
   const queryClient = useQueryClient();
+  const auth = useOptionalAuth();
+  const user = auth?.user ?? null;
+  const isAdmin = user?.role === "admin";
+  const isOfficer = user?.role === "timetable_officer";
+
   const [selectedTermId, setSelectedTermId] = useState<number | null>(() => getSavedTermId());
+  const [filterFacultyId, setFilterFacultyId] = useState<number | null>(null);
+  const [createFacultyId, setCreateFacultyId] = useState<number | null>(null);
+
+  // Add Faculty modal state (admin only)
+  const [showAddFaculty, setShowAddFaculty] = useState(false);
+  const [newFacultyCode, setNewFacultyCode] = useState("");
+  const [newFacultyName, setNewFacultyName] = useState("");
+  const [newFacultyShortName, setNewFacultyShortName] = useState("");
+  const [facultyModalError, setFacultyModalError] = useState<string | null>(null);
+  const [facultySuccess, setFacultySuccess] = useState<string | null>(null);
 
   // Create term form state
   const [name, setName] = useState("");
@@ -63,13 +138,43 @@ export function TermsImportsPage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<TermImportPreviewResponse | null>(null);
   const [allowDelete, setAllowDelete] = useState(false);
+  const [lecturerResolutions, setLecturerResolutions] = useState<LecturerResolutionsMap>({});
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [templateError, setTemplateError] = useState<string | null>(null);
 
+  const facultiesQuery = useQuery({
+    queryKey: ["timetable", "faculties"],
+    queryFn: () => api.listFaculties(),
+    enabled: Boolean(isAdmin || isOfficer),
+    retry: false,
+  });
+
+  const faculties = facultiesQuery.data ?? [];
+
+  useEffect(() => {
+    if (!isAdmin || faculties.length === 0) return;
+    if (!createFacultyId || !faculties.some((f) => f.id === createFacultyId)) {
+      setCreateFacultyId(faculties[0].id);
+    }
+  }, [isAdmin, faculties, createFacultyId]);
+
+  useEffect(() => {
+    if (!showAddFaculty) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowAddFaculty(false);
+        setFacultyModalError(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showAddFaculty]);
+
   const termsQuery = useQuery({
-    queryKey: ["timetable", "terms"],
-    queryFn: () => api.listTerms(),
+    queryKey: ["timetable", "terms", isAdmin ? filterFacultyId : null],
+    queryFn: () => api.listTerms(isAdmin && filterFacultyId ? filterFacultyId : undefined),
+    retry: false,
   });
 
   useEffect(() => {
@@ -92,9 +197,36 @@ export function TermsImportsPage() {
     setSelectedTermId(id);
     setSavedTermId(id);
     setPreview(null);
+    setLecturerResolutions({});
     setImportError(null);
     setImportSuccess(null);
   };
+
+  const createFacultyMutation = useMutation({
+    mutationFn: () =>
+      api.createFaculty({
+        code: newFacultyCode.trim().toUpperCase(),
+        name: newFacultyName.trim(),
+        short_name: newFacultyShortName.trim() || null,
+      }),
+    onSuccess: (created: FacultySummary) => {
+      setFacultyModalError(null);
+      setNewFacultyCode("");
+      setNewFacultyName("");
+      setNewFacultyShortName("");
+      setShowAddFaculty(false);
+      queryClient.setQueryData<FacultySummary[]>(["timetable", "faculties"], (prev) => {
+        const list = prev ?? [];
+        return list.some((f) => f.id === created.id) ? list : [...list, created];
+      });
+      setCreateFacultyId(created.id);
+      setFacultySuccess(`Added faculty ${created.name} (${created.code}).`);
+      queryClient.invalidateQueries({ queryKey: ["timetable", "faculties"] });
+    },
+    onError: (err: unknown) => {
+      setFacultyModalError(err instanceof ApiError ? err.message : "Could not create faculty.");
+    },
+  });
 
   const createTermMutation = useMutation({
     mutationFn: () =>
@@ -103,6 +235,7 @@ export function TermsImportsPage() {
         academic_year: academicYear.trim(),
         semester: semester.trim(),
         working_days: workingDays,
+        ...(isAdmin && createFacultyId ? { faculty_id: createFacultyId } : {}),
       }),
     onSuccess: (created: TermSummary) => {
       setCreateError(null);
@@ -123,6 +256,7 @@ export function TermsImportsPage() {
     onSuccess: (data) => {
       setImportError(null);
       setImportSuccess(null);
+      setLecturerResolutions({});
       setPreview(data);
       queryClient.invalidateQueries({
         queryKey: ["timetable", "terms", data.term_id, "import-batches"],
@@ -130,6 +264,7 @@ export function TermsImportsPage() {
     },
     onError: (err: unknown) => {
       setPreview(null);
+      setLecturerResolutions({});
       setImportError(err instanceof ApiError ? err.message : "Failed to preview workbook.");
     },
   });
@@ -139,14 +274,17 @@ export function TermsImportsPage() {
       termId,
       batchId,
       del,
+      resolutions,
     }: {
       termId: number;
       batchId: number;
       del: boolean;
-    }) => api.confirmTermWorkbook(termId, batchId, del),
+      resolutions?: LecturerResolutionsMap;
+    }) => api.confirmTermWorkbook(termId, batchId, del, resolutions),
     onSuccess: (res) => {
       setImportError(null);
       setPreview(null);
+      setLecturerResolutions({});
       setSelectedFile(null);
       const summary = Object.entries(res.counts)
         .filter(([k]) => k !== "term_id")
@@ -170,6 +308,7 @@ export function TermsImportsPage() {
       api.cancelTermWorkbook(termId, batchId),
     onSuccess: (res) => {
       setPreview(null);
+      setLecturerResolutions({});
       setSelectedFile(null);
       setImportError(null);
       setImportSuccess(`Preview batch #${res.batch_id} cancelled.`);
@@ -182,6 +321,7 @@ export function TermsImportsPage() {
     },
     onError: () => {
       setPreview(null);
+      setLecturerResolutions({});
       setSelectedFile(null);
     },
   });
@@ -233,8 +373,82 @@ export function TermsImportsPage() {
     cancelMutation.mutate({ termId: preview.term_id, batchId: preview.batch_id });
   };
 
+  const handleAddFacultySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFacultyCode.trim() || !newFacultyName.trim()) {
+      setFacultyModalError("Faculty code and name are required.");
+      return;
+    }
+    createFacultyMutation.mutate();
+  };
+
   const terms = termsQuery.data ?? [];
   const activeTerm = terms.find((t) => t.id === selectedTermId) ?? null;
+  const matchGroups = preview?.lecturer_match_candidates ?? [];
+  const hasMatchCandidates = matchGroups.length > 0;
+  const resolvedMatchCount = matchGroups.filter((g) => {
+    const res = lecturerResolutions[g.incoming_name];
+    if (!res) return false;
+    if (res.action === "create_new") return true;
+    return res.action === "link" && typeof res.campus_lecturer_id === "number";
+  }).length;
+  const unresolvedMatchCount = matchGroups.length - resolvedMatchCount;
+  const hasUnresolvedMatches = unresolvedMatchCount > 0;
+  const exactMatchGroups = matchGroups
+    .map((group) => {
+      const topExact = group.candidates
+        .slice(0, 3)
+        .find((cand) => isExactCandidateMatch(group.incoming_name, cand));
+      return topExact ? { incomingName: group.incoming_name, campusLecturerId: topExact.campus_lecturer_id } : null;
+    })
+    .filter((entry): entry is { incomingName: string; campusLecturerId: number } => entry !== null);
+
+  const handleLinkAllExact = () => {
+    if (exactMatchGroups.length === 0) return;
+    setLecturerResolutions((prev) => {
+      const next = { ...prev };
+      for (const entry of exactMatchGroups) {
+        const cur = next[entry.incomingName];
+        const alreadyResolved =
+          cur?.action === "create_new" ||
+          (cur?.action === "link" && typeof cur.campus_lecturer_id === "number");
+        if (!alreadyResolved) {
+          next[entry.incomingName] = {
+            action: "link",
+            campus_lecturer_id: entry.campusLecturerId,
+          };
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleTreatRemainingAsNew = () => {
+    if (matchGroups.length === 0) return;
+    setLecturerResolutions((prev) => {
+      const next = { ...prev };
+      for (const g of matchGroups) {
+        const cur = next[g.incoming_name];
+        const alreadyResolved =
+          cur?.action === "create_new" ||
+          (cur?.action === "link" && typeof cur.campus_lecturer_id === "number");
+        if (!alreadyResolved) {
+          next[g.incoming_name] = { action: "create_new" };
+        }
+      }
+      return next;
+    });
+  };
+
+  const officerFacultyLabel =
+    user?.faculty_name || user?.faculty_code || faculties[0]?.name || faculties[0]?.code || "";
+  const isUnscoped403 =
+    (termsQuery.isError &&
+      termsQuery.error instanceof ApiError &&
+      termsQuery.error.status === 403) ||
+    (facultiesQuery.isError &&
+      facultiesQuery.error instanceof ApiError &&
+      facultiesQuery.error.status === 403);
 
   return (
     <div>
@@ -246,6 +460,19 @@ export function TermsImportsPage() {
           </p>
         </div>
         <div className="row">
+          {isAdmin && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setFacultyModalError(null);
+                setShowAddFaculty(true);
+              }}
+            >
+              <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
+              <span>Add Faculty</span>
+            </button>
+          )}
           <button type="button" className="btn btn-sm" onClick={handleDownloadTemplate}>
             <Download size={15} strokeWidth={1.5} aria-hidden="true" />
             <span>Download Blank Excel Template (.xlsx)</span>
@@ -257,6 +484,23 @@ export function TermsImportsPage() {
           )}
         </div>
       </div>
+
+      {isUnscoped403 && (
+        <div className="alert alert-error" role="alert" data-testid="faculty-access-error">
+          <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+          <div className="alert-body">
+            No faculty is assigned to your account. Ask an administrator to assign your faculty
+            before managing academic terms.
+          </div>
+        </div>
+      )}
+
+      {facultySuccess && (
+        <div className="alert alert-success" role="status">
+          <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
+          <div className="alert-body">{facultySuccess}</div>
+        </div>
+      )}
 
       {templateError && (
         <div className="alert alert-error" role="alert">
@@ -590,18 +834,288 @@ export function TermsImportsPage() {
                   </div>
                 )}
 
-                <div className="row" style={{ justifyContent: "space-between", marginTop: 16 }}>
-                  <label className="check-chip">
-                    <input
-                      type="checkbox"
-                      checked={allowDelete}
-                      onChange={(e) => setAllowDelete(e.target.checked)}
-                    />
-                    <span>
-                      Remove records missing from this workbook (re-imports update and add by
-                      default)
-                    </span>
-                  </label>
+                {hasMatchCandidates && (
+                  <section
+                    aria-labelledby="lecturer-match-heading"
+                    data-testid="lecturer-match-panel"
+                    style={{
+                      marginBottom: 16,
+                      padding: 16,
+                      borderRadius: "var(--radius-md)",
+                      border: `1px solid ${hasUnresolvedMatches ? "var(--warning-border)" : "var(--success-border)"}`,
+                      background: hasUnresolvedMatches ? "var(--warning-soft)" : "var(--success-soft)",
+                    }}
+                  >
+                    <div
+                      className="row"
+                      style={{
+                        justifyContent: "space-between",
+                        alignItems: "flex-start",
+                        gap: 12,
+                        marginBottom: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <div>
+                        <h4
+                          id="lecturer-match-heading"
+                          style={{
+                            margin: 0,
+                            fontSize: "0.9375rem",
+                            fontWeight: 600,
+                            color: "var(--text)",
+                          }}
+                        >
+                          Confirm similar lecturer matches (required)
+                        </h4>
+                        <p
+                          style={{
+                            margin: "4px 0 0",
+                            fontSize: "0.8125rem",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          Similar lecturers already exist in the campus directory. Nothing is
+                          auto-merged — choose whether to link each incoming lecturer to an existing
+                          record or create a separate lecturer.
+                        </p>
+                      </div>
+                      <span
+                        className={`badge ${hasUnresolvedMatches ? "badge-warning" : "badge-success"}`}
+                        data-testid="lecturer-match-progress"
+                      >
+                        {resolvedMatchCount} of {matchGroups.length} resolved
+                      </span>
+                    </div>
+
+                    <div
+                      className="row"
+                      style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}
+                      data-testid="lecturer-match-bulk-actions"
+                    >
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={exactMatchGroups.length === 0 || !hasUnresolvedMatches}
+                        onClick={handleLinkAllExact}
+                      >
+                        Link all exact matches
+                        {exactMatchGroups.length > 0 ? ` (${exactMatchGroups.length})` : ""}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={!hasUnresolvedMatches}
+                        onClick={handleTreatRemainingAsNew}
+                      >
+                        Treat all remaining as new
+                      </button>
+                    </div>
+
+                    <div className="stack" style={{ gap: 12, marginTop: 12 }}>
+                      {matchGroups.map((group, groupIdx) => {
+                        const current = lecturerResolutions[group.incoming_name];
+                        const isResolved =
+                          current?.action === "create_new" ||
+                          (current?.action === "link" &&
+                            typeof current.campus_lecturer_id === "number");
+                        const radioGroupName = `lecturer-match-${groupIdx}`;
+                        return (
+                          <fieldset
+                            key={group.incoming_name}
+                            data-testid={`lecturer-match-group-${groupIdx}`}
+                            style={{
+                              margin: 0,
+                              padding: "12px 14px",
+                              borderRadius: "var(--radius-sm)",
+                              border: `1px solid ${isResolved ? "var(--border-strong)" : "var(--warning-border)"}`,
+                              background: "var(--bg-surface)",
+                            }}
+                          >
+                            <legend
+                              style={{
+                                padding: "0 6px",
+                                fontSize: "0.875rem",
+                                fontWeight: 600,
+                                color: "var(--text)",
+                              }}
+                            >
+                              <span>{group.incoming_name}</span>
+                              {group.staff_id && (
+                                <span
+                                  className="mono badge badge-neutral"
+                                  style={{ marginLeft: 8, fontWeight: 500 }}
+                                >
+                                  Staff ID: {group.staff_id}
+                                </span>
+                              )}
+                            </legend>
+
+                            <div className="stack" style={{ gap: 8, marginTop: 4 }}>
+                              {group.candidates.slice(0, 3).map((cand) => {
+                                const selected =
+                                  current?.action === "link" &&
+                                  current.campus_lecturer_id === cand.campus_lecturer_id;
+                                const displayName = formatCandidateDisplayName(cand);
+                                const facultiesText = cand.faculties.join(", ");
+                                const reasonLabel = formatCandidateReason(cand.reason);
+                                const scoreLabel = formatCandidateScore(cand.score);
+                                return (
+                                  <label
+                                    key={cand.campus_lecturer_id}
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "flex-start",
+                                      gap: 10,
+                                      padding: "8px 10px",
+                                      borderRadius: "var(--radius-sm)",
+                                      border: `1px solid ${selected ? "var(--brand-border)" : "var(--border)"}`,
+                                      background: selected ? "var(--brand-soft)" : "var(--bg-subtle)",
+                                      cursor: "pointer",
+                                      color: "var(--text)",
+                                    }}
+                                  >
+                                    <input
+                                      type="radio"
+                                      name={radioGroupName}
+                                      checked={selected}
+                                      onChange={() =>
+                                        setLecturerResolutions((prev) => ({
+                                          ...prev,
+                                          [group.incoming_name]: {
+                                            action: "link",
+                                            campus_lecturer_id: cand.campus_lecturer_id,
+                                          },
+                                        }))
+                                      }
+                                      style={{
+                                        marginTop: 3,
+                                        accentColor: "var(--brand)",
+                                        flexShrink: 0,
+                                      }}
+                                    />
+                                    <span
+                                      style={{
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        gap: 4,
+                                        minWidth: 0,
+                                      }}
+                                    >
+                                      <span style={{ fontSize: "0.84rem", fontWeight: 500 }}>
+                                        Link to existing campus lecturer:{" "}
+                                        <strong>{displayName}</strong>
+                                        {facultiesText ? ` (${facultiesText})` : ""}
+                                      </span>
+                                      <span
+                                        style={{
+                                          display: "flex",
+                                          flexWrap: "wrap",
+                                          alignItems: "center",
+                                          gap: 6,
+                                          fontSize: "0.75rem",
+                                          color: "var(--text-secondary)",
+                                        }}
+                                      >
+                                        {cand.staff_id && (
+                                          <span className="mono badge badge-neutral">
+                                            ID: {cand.staff_id}
+                                          </span>
+                                        )}
+                                        {(reasonLabel || scoreLabel) && (
+                                          <span className="badge badge-warning">
+                                            {[reasonLabel, scoreLabel].filter(Boolean).join(" · ")}
+                                          </span>
+                                        )}
+                                      </span>
+                                    </span>
+                                  </label>
+                                );
+                              })}
+
+                              <label
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 10,
+                                  padding: "8px 10px",
+                                  borderRadius: "var(--radius-sm)",
+                                  border: `1px solid ${
+                                    current?.action === "create_new"
+                                      ? "var(--brand-border)"
+                                      : "var(--border)"
+                                  }`,
+                                  background:
+                                    current?.action === "create_new"
+                                      ? "var(--brand-soft)"
+                                      : "var(--bg-subtle)",
+                                  cursor: "pointer",
+                                  color: "var(--text)",
+                                }}
+                              >
+                                <input
+                                  type="radio"
+                                  name={radioGroupName}
+                                  checked={current?.action === "create_new"}
+                                  onChange={() =>
+                                    setLecturerResolutions((prev) => ({
+                                      ...prev,
+                                      [group.incoming_name]: { action: "create_new" },
+                                    }))
+                                  }
+                                  style={{ accentColor: "var(--brand)", flexShrink: 0 }}
+                                />
+                                <span style={{ fontSize: "0.84rem", fontWeight: 500 }}>
+                                  Create as separate lecturer
+                                </span>
+                              </label>
+                            </div>
+                          </fieldset>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                <div
+                  className="row"
+                  style={{
+                    justifyContent: "space-between",
+                    alignItems: "flex-end",
+                    marginTop: 16,
+                    gap: 12,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div className="stack" style={{ gap: 8 }}>
+                    <label className="check-chip">
+                      <input
+                        type="checkbox"
+                        checked={allowDelete}
+                        onChange={(e) => setAllowDelete(e.target.checked)}
+                      />
+                      <span>
+                        Remove records missing from this workbook (re-imports update and add by
+                        default)
+                      </span>
+                    </label>
+                    {preview.ok && hasUnresolvedMatches && (
+                      <p
+                        role="status"
+                        data-testid="lecturer-match-helper"
+                        style={{
+                          margin: 0,
+                          fontSize: "0.8125rem",
+                          color: "var(--warning)",
+                          fontWeight: 500,
+                        }}
+                      >
+                        Confirm Import is disabled until all {unresolvedMatchCount} remaining
+                        similar lecturer match{unresolvedMatchCount === 1 ? " is" : "es are"}{" "}
+                        resolved above.
+                      </p>
+                    )}
+                  </div>
 
                   <div className="row">
                     <button
@@ -615,12 +1129,13 @@ export function TermsImportsPage() {
                     <button
                       type="button"
                       className="btn btn-primary"
-                      disabled={!preview.ok || confirmMutation.isPending}
+                      disabled={!preview.ok || confirmMutation.isPending || hasUnresolvedMatches}
                       onClick={() =>
                         confirmMutation.mutate({
                           termId: preview.term_id,
                           batchId: preview.batch_id,
                           del: allowDelete,
+                          resolutions: hasMatchCandidates ? lecturerResolutions : undefined,
                         })
                       }
                     >
@@ -690,8 +1205,8 @@ export function TermsImportsPage() {
                           </span>
                         </td>
                         <td style={{ color: "var(--text-muted)" }}>
-                          {Object.entries(b.counts || {})
-                            .filter(([k]) =>
+                          {(() => {
+                            const entries = Object.entries(b.counts || {}).filter(([k]) =>
                               [
                                 "sections",
                                 "courses",
@@ -700,9 +1215,17 @@ export function TermsImportsPage() {
                                 "offerings",
                                 "errors",
                               ].includes(k)
-                            )
-                            .map(([k, v]) => `${k}: ${v}`)
-                            .join(" · ") || "—"}
+                            );
+                            if (entries.length === 0) return "—";
+                            return entries.map(([k, v], i) => (
+                              <React.Fragment key={k}>
+                                {i > 0 && " · "}
+                                <span style={{ whiteSpace: "nowrap" }}>
+                                  {k}: {v}
+                                </span>
+                              </React.Fragment>
+                            ));
+                          })()}
                         </td>
                         <td
                           className="mono"
@@ -736,16 +1259,40 @@ export function TermsImportsPage() {
               </h2>
             </div>
 
+            {isAdmin && faculties.length > 0 && (
+              <div className="field" style={{ marginBottom: 14 }}>
+                <label htmlFor="terms-faculty-filter">Filter by Faculty</label>
+                <select
+                  id="terms-faculty-filter"
+                  className="select"
+                  value={filterFacultyId ?? ""}
+                  onChange={(e) => {
+                    const val = e.target.value ? Number(e.target.value) : null;
+                    setFilterFacultyId(val);
+                    setPreview(null);
+                    setLecturerResolutions({});
+                  }}
+                >
+                  <option value="">All faculties</option>
+                  {faculties.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {termsQuery.isLoading && (
               <p style={{ color: "var(--text-muted)", margin: 0 }}>Loading terms…</p>
             )}
-            {termsQuery.isError && (
+            {termsQuery.isError && !isUnscoped403 && (
               <div className="alert alert-error" role="alert">
                 <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
                 <div className="alert-body">Failed to load terms.</div>
               </div>
             )}
-            {!termsQuery.isLoading && terms.length === 0 && (
+            {!termsQuery.isLoading && !termsQuery.isError && terms.length === 0 && (
               <EmptyState
                 icon={<CalendarPlus size={18} strokeWidth={1.5} />}
                 title="No academic terms yet"
@@ -758,13 +1305,21 @@ export function TermsImportsPage() {
                 {terms.map((t) => {
                   const isActive = t.id === selectedTermId;
                   const daysStr = formatWorkingDays(t.working_days);
+                  const facultyLabel = t.faculty_name || t.faculty_code;
                   return (
                     <div
                       key={t.id}
                       className={`term-row${isActive ? " term-row-active" : ""}`}
                     >
                       <div className="term-row-info">
-                        <div className="term-row-name">{t.name}</div>
+                        <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                          <div className="term-row-name">{t.name}</div>
+                          {facultyLabel && (
+                            <span className="badge badge-neutral" title={t.faculty_code}>
+                              {facultyLabel}
+                            </span>
+                          )}
+                        </div>
                         <div className="term-row-meta">
                           {[t.academic_year, t.semester, daysStr].filter(Boolean).join(" · ")}
                         </div>
@@ -814,6 +1369,47 @@ export function TermsImportsPage() {
             )}
 
             <form onSubmit={handleCreateSubmit} className="stack" style={{ gap: 14 }}>
+              {isAdmin && (
+                <div className="field">
+                  <label htmlFor="term-faculty">Faculty</label>
+                  <select
+                    id="term-faculty"
+                    className="select"
+                    value={createFacultyId ?? ""}
+                    onChange={(e) =>
+                      setCreateFacultyId(e.target.value ? Number(e.target.value) : null)
+                    }
+                    disabled={faculties.length === 0}
+                  >
+                    {faculties.length === 0 ? (
+                      <option value="">No faculties available</option>
+                    ) : (
+                      faculties.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name} ({f.code})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              )}
+
+              {isOfficer && officerFacultyLabel && (
+                <div className="field">
+                  <span
+                    style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", fontWeight: 500 }}
+                  >
+                    Faculty
+                  </span>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className="badge badge-neutral" data-testid="officer-term-faculty-badge">
+                      <Building2 size={13} strokeWidth={1.5} aria-hidden="true" />
+                      <span>{officerFacultyLabel}</span>
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div className="field">
                 <label htmlFor="term-name">Term Name</label>
                 <input
@@ -873,7 +1469,7 @@ export function TermsImportsPage() {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={createTermMutation.isPending}
+                disabled={createTermMutation.isPending || isUnscoped403}
                 style={{ width: "100%" }}
               >
                 <CalendarPlus size={15} strokeWidth={1.5} aria-hidden="true" />
@@ -883,6 +1479,116 @@ export function TermsImportsPage() {
           </section>
         </div>
       </div>
+
+      {isAdmin && showAddFaculty && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-faculty-modal-title"
+          data-testid="add-faculty-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowAddFaculty(false);
+              setFacultyModalError(null);
+            }
+          }}
+        >
+          <div className="modal-panel" style={{ maxWidth: 480 }}>
+            <div className="modal-header">
+              <div>
+                <h2 id="add-faculty-modal-title" className="card-title">
+                  Add Faculty
+                </h2>
+                <p className="card-desc">
+                  Create a new faculty to isolate its terms, departments, and published schedules
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                aria-label="Close Add Faculty modal"
+                onClick={() => {
+                  setShowAddFaculty(false);
+                  setFacultyModalError(null);
+                }}
+              >
+                <X size={16} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddFacultySubmit}>
+              <div className="modal-body">
+                {facultyModalError && (
+                  <div className="alert alert-error" role="alert">
+                    <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <div className="alert-body">{facultyModalError}</div>
+                  </div>
+                )}
+
+                <div className="field">
+                  <label htmlFor="faculty-code">Faculty Code</label>
+                  <input
+                    id="faculty-code"
+                    className="input mono"
+                    autoComplete="off"
+                    placeholder="e.g. ENGINEERING"
+                    value={newFacultyCode}
+                    onChange={(e) => setNewFacultyCode(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="faculty-name">Faculty Name</label>
+                  <input
+                    id="faculty-name"
+                    className="input"
+                    autoComplete="off"
+                    placeholder="e.g. Faculty of Engineering"
+                    value={newFacultyName}
+                    onChange={(e) => setNewFacultyName(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="faculty-short-name">Short Name (optional)</label>
+                  <input
+                    id="faculty-short-name"
+                    className="input"
+                    autoComplete="off"
+                    placeholder="e.g. Engineering"
+                    value={newFacultyShortName}
+                    onChange={(e) => setNewFacultyShortName(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setShowAddFaculty(false);
+                    setFacultyModalError(null);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={createFacultyMutation.isPending}
+                >
+                  <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>{createFacultyMutation.isPending ? "Creating…" : "Create Faculty"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -16,10 +16,12 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from .campus import get_or_create_campus_lecturer_exact
 from .display import rule_label
 from .engine.ethiopian import (
     ETHIOPIAN_MONTHS_EN,
     EthiopianDate,
+    ethiopian_weekday,
     format_ethiopian_clock,
     format_ethiopian_short,
     parse_ethiopian_clock,
@@ -180,7 +182,7 @@ def exam_template_bytes() -> bytes:
     ws_set.title = "ExamSettings"
     ws_set.append(["key", "value"])
     for key, val in [
-        ("exam_duration_minutes", 180),
+        ("exam_duration_minutes", 90),
         ("w_exam_room_stability", 30),
         ("min_rest_days", 0),
         ("min_rest_days_hard", "no"),
@@ -193,8 +195,8 @@ def exam_template_bytes() -> bytes:
     ws_slots = wb.create_sheet("ExamSlots")
     ws_slots.append(["code", "label", "start_time", "duration_minutes", "sort_order"])
     for row in [
-        ("AM", "Morning (2:30-5:30 EC)", "2:30", 180, 0),
-        ("PM", "Afternoon (8:00-11:00 EC)", "8:00", 180, 1),
+        ("AM", "Morning (2:30-4:00 EC)", "2:30", 90, 0),
+        ("PM", "Afternoon (8:00-9:30 EC)", "8:00", 90, 1),
     ]:
         ws_slots.append(list(row))
     for r in range(2, ws_slots.max_row + 1):
@@ -223,14 +225,20 @@ def exam_template_bytes() -> bytes:
             "allowed_slots",
             "min_capacity",
             "invigilators",
+            "fixed_date",
+            "fixed_slot",
         ]
     )
     for row in [
-        ("Computing", 3, "SE-3A", "SE301", "Database Systems", "CMN-SE301", "AM", 0, "Invigilator 1"),
-        ("Computing", 3, "CS-3A", "SE301", "Database Systems", "CMN-SE301", "AM", 0, "Invigilator 2"),
-        ("Computing", 3, "SE-3A", "SE302", "Operating Systems", "", "AM", 0, ""),
+        ("Computing", 3, "SE-3A", "SE301", "Database Systems", "CMN-SE301", "AM", 0, "Invigilator 1", "", ""),
+        ("Computing", 3, "CS-3A", "SE301", "Database Systems", "CMN-SE301", "AM", 0, "Invigilator 2", "", ""),
+        ("Computing", 3, "SE-3A", "SE302", "Operating Systems", "", "AM", 0, "", "", ""),
     ]:
         ws_ex.append(list(row))
+    for r in range(2, ws_ex.max_row + 1):
+        c_fd = ws_ex.cell(r, 10)
+        c_fd.data_type = "s"
+        c_fd.number_format = "@"
 
     for ws in wb.worksheets:
         for col_idx in range(1, ws.max_column + 1):
@@ -512,6 +520,16 @@ def read_exam_workbook(
             if any(ch in txt for ch in ("/", "-")) and any(ch.isdigit() for ch in txt):
                 try:
                     ed = parse_ethiopian_date(txt)
+                    if ethiopian_weekday(ed) == "Sunday":
+                        errors.append(
+                            Issue(
+                                "ExamDays",
+                                r_num,
+                                "date",
+                                f"Exam day '{txt}' falls on a Sunday; Sunday exams are not allowed (Saturday is allowed).",
+                            )
+                        )
+                        continue
                     txt = format_ethiopian_short(ed)
                 except ValueError as exc:
                     errors.append(Issue("ExamDays", r_num, "date", str(exc)))
@@ -540,6 +558,51 @@ def read_exam_workbook(
             allowed_slots = _split_csv(_cell(row, h_ex, "allowed_slots"))
             min_cap_raw = _cell(row, h_ex, "min_capacity")
             invigs = _split_csv(_cell(row, h_ex, "invigilators"))
+            fixed_date_raw = _cell(row, h_ex, "fixed_date")
+            fixed_slot_val = _clean(_cell(row, h_ex, "fixed_slot"))
+
+            fixed_day_val = ""
+            if isinstance(fixed_date_raw, (datetime, date)):
+                d_str = fixed_date_raw.strftime("%Y-%m-%d")
+                errors.append(
+                    Issue(
+                        "Exams",
+                        r_num,
+                        "fixed_date",
+                        f"Cell contains an Excel date ({d_str}) instead of Ethiopian text D/M/YYYY.",
+                    )
+                )
+            else:
+                fd_txt = _clean(fixed_date_raw)
+                if fd_txt:
+                    if any(ch in fd_txt for ch in ("/", "-")) and any(ch.isdigit() for ch in fd_txt):
+                        try:
+                            fd_txt = format_ethiopian_short(parse_ethiopian_date(fd_txt))
+                        except ValueError as exc:
+                            errors.append(Issue("Exams", r_num, "fixed_date", str(exc)))
+                            fd_txt = ""
+                    if fd_txt:
+                        if normalize_key(fd_txt) not in seen_days:
+                            errors.append(
+                                Issue(
+                                    "Exams",
+                                    r_num,
+                                    "fixed_date",
+                                    f"Fixed date '{fd_txt}' is not defined in ExamDays.",
+                                )
+                            )
+                        else:
+                            fixed_day_val = fd_txt
+
+            if fixed_slot_val and normalize_key(fixed_slot_val) not in seen_slots:
+                errors.append(
+                    Issue(
+                        "Exams",
+                        r_num,
+                        "fixed_slot",
+                        f"Fixed slot '{fixed_slot_val}' is not defined in ExamSlots.",
+                    )
+                )
 
             if not course_code:
                 errors.append(Issue("Exams", r_num, "course_code", "'course_code' is required."))
@@ -619,6 +682,8 @@ def read_exam_workbook(
                     "allowed_slots": allowed_slots,
                     "min_capacity": min_cap,
                     "invigilators": invigs,
+                    "fixed_day": fixed_day_val,
+                    "fixed_slot_code": fixed_slot_val,
                 }
             )
 
@@ -696,14 +761,18 @@ def upsert_exam_workbook_into_term(
         k = normalize_key(inv["name"])
         seen_invigs.add(k)
         obj = existing_invigs.get(k)
+        campus_lec = get_or_create_campus_lecturer_exact(db, name=inv["name"])
         if obj is None:
             obj = TTExamInvigilator(
                 term_id=term.id,
                 name=inv["name"],
                 available_days=list(inv.get("available_days") or []),
+                campus_lecturer_id=campus_lec.id,
             )
             db.add(obj)
             existing_invigs[k] = obj
+        elif obj.campus_lecturer_id is None:
+            obj.campus_lecturer_id = campus_lec.id
     db.flush()
 
     sections_by_code = {
@@ -725,6 +794,8 @@ def upsert_exam_workbook_into_term(
         sec_objs = [sections_by_code[normalize_key(sc)] for sc in item["section_codes"] if normalize_key(sc) in sections_by_code]
         inv_objs = [existing_invigs[normalize_key(n)] for n in item["invigilators"] if normalize_key(n) in existing_invigs]
         allowed = item.get("allowed_slots") or None
+        fixed_day = (item.get("fixed_day") or "").strip() or None
+        fixed_slot_code = (item.get("fixed_slot_code") or "").strip() or None
         obj = existing_exams.get(k)
         if obj is None:
             obj = TTExam(
@@ -735,6 +806,8 @@ def upsert_exam_workbook_into_term(
                 common_group=item.get("common_group") or "",
                 min_capacity=int(item.get("min_capacity") or 0),
                 allowed_slot_codes=allowed,
+                fixed_day=fixed_day,
+                fixed_slot_code=fixed_slot_code,
                 import_batch_id=import_batch_id,
             )
             obj.sections = sec_objs
@@ -746,6 +819,8 @@ def upsert_exam_workbook_into_term(
             obj.common_group = item.get("common_group") or ""
             obj.min_capacity = int(item.get("min_capacity") or 0)
             obj.allowed_slot_codes = allowed
+            obj.fixed_day = fixed_day
+            obj.fixed_slot_code = fixed_slot_code
             obj.import_batch_id = import_batch_id
             obj.sections = sec_objs
             obj.invigilators = inv_objs
@@ -795,8 +870,187 @@ def upsert_exam_workbook_into_term(
 # ------------------------------------------------------------------ derive exams from class offerings
 
 
+_SUGGESTED_EXCLUDE_RE = re.compile(r"\b(?:seminar|project|internship|practicum|thesis)\b")
+
+
+def _normalize_course_title(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", title.casefold().replace("&", " and ")).strip()
+
+
+_TITLE_STOP_WORDS = frozenset(
+    {
+        "of",
+        "and",
+        "in",
+        "for",
+        "to",
+        "the",
+        "a",
+        "an",
+        "with",
+        "on",
+        "introduction",
+        "intro",
+        "fundamentals",
+        "fundamental",
+        "principles",
+        "basic",
+        "basics",
+        "general",
+    }
+)
+
+_TITLE_ABBREVS: dict[str, str] = {
+    "algorithm": "ALGO",
+    "algorithms": "ALGO",
+    "analysis": "ANL",
+    "anthropology": "ANTH",
+    "application": "APP",
+    "applications": "APP",
+    "architecture": "ARCH",
+    "artificial": "ART",
+    "calculus": "CALC",
+    "chemistry": "CHEM",
+    "circuit": "CKT",
+    "circuits": "CKT",
+    "communication": "COMM",
+    "communications": "COMM",
+    "communicative": "COMM",
+    "compiler": "CMPL",
+    "computer": "COMP",
+    "computing": "COMP",
+    "database": "DB",
+    "databases": "DB",
+    "design": "DSN",
+    "development": "DEV",
+    "device": "DEV",
+    "devices": "DEV",
+    "differential": "DIFF",
+    "digital": "DIG",
+    "discrete": "DISC",
+    "distributed": "DIST",
+    "economics": "ECON",
+    "education": "EDU",
+    "electricity": "ELEC",
+    "electronic": "ELTX",
+    "electronics": "ELTX",
+    "embedded": "EMB",
+    "emerging": "EMRG",
+    "engineering": "ENG",
+    "english": "ENG",
+    "entrepreneurship": "ENTR",
+    "equations": "EQ",
+    "ethics": "ETH",
+    "geography": "GEOG",
+    "graphics": "GFX",
+    "history": "HIST",
+    "inclusiveness": "INCL",
+    "information": "INFO",
+    "intelligence": "AI",
+    "laboratory": "LAB",
+    "language": "LANG",
+    "learning": "LRN",
+    "logic": "LOG",
+    "machine": "ML",
+    "management": "MGMT",
+    "mathematics": "MATH",
+    "methods": "METH",
+    "microcontroller": "UCTRL",
+    "microprocessor": "UPROC",
+    "mobile": "MOB",
+    "network": "NET",
+    "networking": "NET",
+    "networks": "NET",
+    "numerical": "NUM",
+    "object": "OBJ",
+    "operating": "OP",
+    "organization": "ORG",
+    "oriented": "ORI",
+    "physics": "PHYS",
+    "probability": "PROB",
+    "professional": "PROF",
+    "programming": "PROG",
+    "psychology": "PSYC",
+    "research": "RES",
+    "science": "SCI",
+    "sciences": "SCI",
+    "security": "SEC",
+    "skill": "SKL",
+    "skills": "SKL",
+    "software": "SW",
+    "statistical": "STAT",
+    "statistics": "STAT",
+    "structure": "STR",
+    "structures": "STR",
+    "system": "SYS",
+    "systems": "SYS",
+    "technical": "TECH",
+    "technologies": "TECH",
+    "technology": "TECH",
+    "wireless": "WL",
+    "writing": "WRT",
+}
+
+_ROMAN_OR_NUM_RE = re.compile(r"^(?:i|ii|iii|iv|v|\d+)$")
+
+
+def _fit_tokens(tokens: list[str], max_len: int) -> str:
+    """Join whole tokens with '-' up to ``max_len``, never slicing mid-word.
+
+    Preserves a trailing numeral/Roman suffix (e.g. 'I', 'II') when present.
+    """
+    if not tokens:
+        return "COMMON"
+    joined = "-".join(tokens)
+    if len(joined) <= max_len:
+        return joined
+
+    suffix = tokens[-1] if len(tokens) > 1 and _ROMAN_OR_NUM_RE.fullmatch(tokens[-1].casefold()) else None
+    body = tokens[:-1] if suffix is not None else tokens
+    reserve = len(suffix) + 1 if suffix is not None else 0
+
+    kept: list[str] = []
+    used = 0
+    for tok in body:
+        add_len = len(tok) if not kept else len(tok) + 1
+        if used + add_len + reserve <= max_len:
+            kept.append(tok)
+            used += add_len
+        elif not kept:
+            # First word alone exceeds max_len: fall back to keeping its upper stem
+            kept.append(tok[: max(1, max_len - reserve)])
+            break
+        else:
+            break
+    if suffix is not None:
+        kept.append(suffix)
+    return "-".join(kept)
+
+
+def _title_slug(norm_title: str, *, max_len: int = 20) -> str:
+    """Build a concise, readable, word-boundary slug for cross-dept common titles."""
+    all_tokens = [t for t in norm_title.split() if t]
+    if not all_tokens:
+        return "COMMON"
+    meaningful = [t for t in all_tokens if t not in _TITLE_STOP_WORDS] or all_tokens
+
+    full_upper = [t.upper() for t in meaningful]
+    full_joined = "-".join(full_upper)
+    if len(full_joined) <= max_len:
+        return full_joined
+
+    abbrev_tokens = [_TITLE_ABBREVS.get(t, t.upper()) for t in meaningful]
+    return _fit_tokens(abbrev_tokens, max_len)
+
+
 def derive_exams_from_offerings(db: Session, term: TTTerm) -> dict[str, Any]:
-    """Derive one exam per (section, course) with a lecture offering, detecting common courses."""
+    """Derive one exam per (section, course) with a lecture offering, detecting common courses.
+
+    Groups exams sharing the same ``course_code`` across 2+ sections
+    (``grouping_reason = "same_code"``) and cross-department courses sharing
+    identical normalized ``course_title`` across 2+ sections
+    (``grouping_reason = "same_title"``) cleanly via union-find.
+    """
     offerings = list(
         db.scalars(
             select(TTOffering)
@@ -812,7 +1066,6 @@ def derive_exams_from_offerings(db: Session, term: TTTerm) -> dict[str, Any]:
 
     # Collect unique (section_code, course_code) pairs from lecture / lec_tut offerings
     pairs: dict[tuple[str, str], tuple[TTSection, str, str]] = {}
-    sections_per_course: dict[str, set[str]] = defaultdict(set)
     for off in offerings:
         if off.session_type.casefold() not in {"lecture", "lec_tut"}:
             continue
@@ -822,18 +1075,88 @@ def derive_exams_from_offerings(db: Session, term: TTTerm) -> dict[str, Any]:
         for sec in off.sections:
             sk = normalize_key(sec.code)
             pairs.setdefault((sk, ck), (sec, course_code, course_name))
-            sections_per_course[ck].add(sk)
+
+    sorted_entries = sorted(pairs.items(), key=lambda kv: (kv[1][0].code, kv[1][1]))
+    parent = list(range(len(sorted_entries)))
+
+    def _find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def _union(i: int, j: int) -> None:
+        ri, rj = _find(i), _find(j)
+        if ri != rj:
+            parent[rj] = ri
+
+    by_code_idx: dict[str, list[int]] = defaultdict(list)
+    by_title_idx: dict[str, list[int]] = defaultdict(list)
+    norm_titles: list[str] = []
+    for idx, ((_sk, ck), (_sec, _cc, cname)) in enumerate(sorted_entries):
+        by_code_idx[ck].append(idx)
+        nt = _normalize_course_title(cname)
+        norm_titles.append(nt)
+        if nt:
+            by_title_idx[nt].append(idx)
+
+    # First union exact same course_code; then union exact same normalized course_title
+    for idxs in by_code_idx.values():
+        for j in idxs[1:]:
+            _union(idxs[0], j)
+    for idxs in by_title_idx.values():
+        for j in idxs[1:]:
+            _union(idxs[0], j)
+
+    components: dict[int, list[int]] = defaultdict(list)
+    for idx in range(len(sorted_entries)):
+        components[_find(idx)].append(idx)
+
+    group_info: dict[int, tuple[str, str | None]] = {}
+    used_group_ids: set[str] = set()
+    sorted_components = sorted(components.values(), key=lambda ids: ids[0])
+
+    # Pass 1: assign same_code groups first so they own CMN-{course_code} cleanly.
+    same_title_components: list[list[int]] = []
+    for comp_idxs in sorted_components:
+        sec_keys = {sorted_entries[i][0][0] for i in comp_idxs}
+        if len(sec_keys) < 2:
+            for i in comp_idxs:
+                group_info[i] = ("", None)
+            continue
+        code_keys = {sorted_entries[i][0][1] for i in comp_idxs}
+        if len(code_keys) == 1:
+            cc = sorted_entries[comp_idxs[0]][1][1]
+            cg = f"CMN-{cc}"
+            used_group_ids.add(normalize_key(cg))
+            for i in comp_idxs:
+                group_info[i] = (cg, "same_code")
+        else:
+            same_title_components.append(comp_idxs)
+
+    # Pass 2: assign concise, collision-free, word-boundary CMN-* IDs for same_title groups.
+    for comp_idxs in same_title_components:
+        nt = next((norm_titles[i] for i in comp_idxs if norm_titles[i]), "COMMON")
+        base_slug = _title_slug(nt) or "COMMON"
+        cg = f"CMN-{base_slug}"
+        cnt = 2
+        while normalize_key(cg) in used_group_ids:
+            suffix = f"-{cnt}"
+            trimmed = _fit_tokens(base_slug.split("-"), max_len=max(4, 24 - len(suffix)))
+            cg = f"CMN-{trimmed}{suffix}"
+            cnt += 1
+        used_group_ids.add(normalize_key(cg))
+        for i in comp_idxs:
+            group_info[i] = (cg, "same_title")
 
     items: list[dict[str, Any]] = []
     common_groups_used: set[str] = set()
-    for (_sk, ck), (sec, course_code, course_name) in sorted(
-        pairs.items(), key=lambda kv: (kv[1][0].code, kv[1][1])
-    ):
-        is_common = len(sections_per_course[ck]) >= 2
-        common_group = f"CMN-{course_code}" if is_common else ""
+    for idx, ((_sk, _ck), (sec, course_code, course_name)) in enumerate(sorted_entries):
+        common_group, grouping_reason = group_info[idx]
         if common_group:
             common_groups_used.add(common_group)
         min_cap = max(1, math.ceil(sec.enrollment * seating_ratio)) if sec.enrollment > 0 else 0
+        suggested_exclude = bool(_SUGGESTED_EXCLUDE_RE.search(norm_titles[idx]))
         items.append(
             {
                 "code": f"EX-{sec.code}-{course_code}",
@@ -843,9 +1166,13 @@ def derive_exams_from_offerings(db: Session, term: TTTerm) -> dict[str, Any]:
                 "course_code": course_code,
                 "course_name": course_name,
                 "common_group": common_group,
+                "grouping_reason": grouping_reason,
+                "suggested_exclude": suggested_exclude,
                 "min_capacity": min_cap,
                 "allowed_slots": [],
                 "invigilators": [],
+                "fixed_day": None,
+                "fixed_slot_code": None,
             }
         )
 
@@ -961,7 +1288,7 @@ def analyze_bdu_flat_exam_sheet(
     *,
     term_sections: list[TTSection],
     term_rooms: list[TTRoom],
-    default_duration: int = 180,
+    default_duration: int = 90,
     use_ethiopian_clock: bool = True,
     expected_year: int | None = None,
 ) -> dict[str, Any]:
@@ -1279,6 +1606,17 @@ def analyze_bdu_flat_exam_sheet(
                 )
             else:
                 valid_months[ed.month] += 1
+                if ethiopian_weekday(ed) == "Sunday" and not (
+                    item["slot_code"] and item["room_code"] != "UNKNOWN"
+                ):
+                    add_issue(
+                        "error",
+                        item["row"],
+                        "Date",
+                        "sunday_exam",
+                        f"Row {item['row']}: Date '{item['day_label']}' falls on a Sunday; "
+                        "Sunday exams are not allowed (Saturday is allowed).",
+                    )
 
         # Off-month date warning against dominant exam month (e.g. 10/7/2019 among Hidar/month 3)
         dominant_month = valid_months.most_common(1)[0][0] if valid_months else None
@@ -1459,6 +1797,12 @@ def analyze_bdu_flat_exam_sheet(
                     f"{r0['sec_display']} has {len(refs)} exams on {r0['day_label']} "
                     f"({names}); at most one exam per section per day is allowed."
                 )
+            if v_kind == "sunday_exam" and refs:
+                r0 = refs[0]
+                return (
+                    f"Date '{r0['day_label']}' falls on a Sunday ({_human_exam_ref(r0)}); "
+                    "Sunday exams are not allowed (Saturday is allowed)."
+                )
             # Fallback sanitizer: strip internal exam/slot/room/section codes
             msg = raw_msg
             for code in sorted(item_by_exam_code, key=len, reverse=True):
@@ -1527,6 +1871,8 @@ _KNOWN_RULE_LABELS = frozenset(
         "day",
         "slot",
         "allowed_slot",
+        "fixed_slot",
+        "sunday_exam",
         "room",
         "room_capacity",
         "room_clash",

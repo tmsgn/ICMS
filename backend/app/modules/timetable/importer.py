@@ -17,6 +17,7 @@ from .engine.models import (
     ImportData,
     ImportResult,
     Issue,
+    ReservedSlot,
     Room,
     Section,
     Session,
@@ -64,10 +65,22 @@ SHEET_COLUMNS: dict[str, tuple[str, ...]] = {
         "required_features",
     ),
 }
-SESSION_TYPES = {"lecture", "tutorial", "lab", "lec_tut"}
+SESSION_TYPES = {"lecture", "tutorial", "lab", "lec_tut", "prac", "practical"}
 SCOPES = {"whole_section", "group"}
 BLOCK_KINDS = {"teaching", "lunch"}
 TIME_PATTERN = re.compile(r"^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$")
+_DAY_TOKENS: dict[str, int] = {
+    "1": 1, "mon": 1, "monday": 1,
+    "2": 2, "tue": 2, "tues": 2, "tuesday": 2,
+    "3": 3, "wed": 3, "wednesday": 3,
+    "4": 4, "thu": 4, "thur": 4, "thurs": 4, "thursday": 4,
+    "5": 5, "fri": 5, "friday": 5,
+    "6": 6, "sat": 6, "saturday": 6,
+    "7": 7, "sun": 7, "sunday": 7,
+}
+_RESERVED_SPEC_RE = re.compile(
+    r"^\s*([A-Za-z0-9]+)\s*:\s*([A-Za-z0-9_]+)(?:\s*[-–]\s*([A-Za-z0-9_]+))?\s*(?:\(([^)]*)\))?\s*$"
+)
 
 
 def normalize_key(value: str) -> str:
@@ -266,6 +279,8 @@ _EXPLICIT_SETTING_KEYS: frozenset[str] = frozenset(
         "solver_time_limit_seconds",
         "ethiopian_time_labels",
         "band_mode",
+        "allow_single_period_in_band_mode",
+        "allow_cross_band_sessions",
         "w_gap",
         "w_day_length",
         "w_home_room",
@@ -319,13 +334,16 @@ def _parse_settings(
         parsed: list[int] = []
         for part in split_list(raw):
             day = _as_integer(part)
-            if day is None or not 1 <= day <= 7:
+            # Keep consistent with the API (router._validate_working_days):
+            # 1=Monday .. 6=Saturday; Sunday (7) is not a teaching day.
+            if day is None or not 1 <= day <= 6:
                 errors.append(
                     Issue(
                         "Settings",
                         row,
                         "value",
-                        f"Invalid working day {part!r}; use numbers 1-7 separated by commas.",
+                        f"Invalid working day {part!r}; use numbers 1-6 "
+                        "(1=Monday .. 6=Saturday) separated by commas.",
                     )
                 )
             elif day in parsed:
@@ -385,6 +403,42 @@ def _parse_settings(
         else:
             errors.append(
                 Issue("Settings", row, "value", "'band_mode' must be yes or no.")
+            )
+
+    allow_single_period_in_band_mode = True
+    if "allow_single_period_in_band_mode" in values:
+        row, raw = values["allow_single_period_in_band_mode"]
+        text = _text(raw).casefold()
+        if text in {"yes", "true", "1", ""}:
+            allow_single_period_in_band_mode = True
+        elif text in {"no", "false", "0"}:
+            allow_single_period_in_band_mode = False
+        else:
+            errors.append(
+                Issue(
+                    "Settings",
+                    row,
+                    "value",
+                    "'allow_single_period_in_band_mode' must be yes or no.",
+                )
+            )
+
+    allow_cross_band_sessions = False
+    if "allow_cross_band_sessions" in values:
+        row, raw = values["allow_cross_band_sessions"]
+        text = _text(raw).casefold()
+        if text in {"yes", "true", "1"}:
+            allow_cross_band_sessions = True
+        elif text in {"no", "false", "0", ""}:
+            allow_cross_band_sessions = False
+        else:
+            errors.append(
+                Issue(
+                    "Settings",
+                    row,
+                    "value",
+                    "'allow_cross_band_sessions' must be yes or no.",
+                )
             )
 
     # Stage 9 optional objective-weight keys (non-negative integers; defaults)
@@ -474,6 +528,8 @@ def _parse_settings(
             random_seed,
             w_extra_room=w_extra_room,
             w_room_switch=w_room_switch,
+            allow_single_period_in_band_mode=allow_single_period_in_band_mode,
+            allow_cross_band_sessions=allow_cross_band_sessions,
         ),
         frozenset(provided_keys),
     )
@@ -629,6 +685,7 @@ def _parse_teachers(
     warnings: list[Issue],
 ) -> dict[str, Teacher]:
     teachers: dict[str, Teacher] = {}
+    staff_ids_seen: dict[str, Teacher] = {}
     for reader in _iter_rows("Teachers", rows, headers, errors):
         name = reader.text("name")
         if not name:
@@ -699,10 +756,30 @@ def _parse_teachers(
                 "max_minutes_per_week", required=False
             ),
             row=reader.row,
+            staff_id=_staff_id_text(reader.raw("staff_id")),
         )
+        if teacher.staff_id:
+            sid_key = teacher.staff_id.casefold()
+            first_with_sid = staff_ids_seen.get(sid_key)
+            if first_with_sid is not None:
+                reader.error(
+                    "staff_id",
+                    f"Staff ID '{teacher.staff_id}' is already used by "
+                    f"'{first_with_sid.name}' (row {first_with_sid.row}); "
+                    "each lecturer needs a unique staff_id.",
+                )
+                continue
+            staff_ids_seen[sid_key] = teacher
         teachers[key] = teacher
     _warn_near_duplicate_teachers(teachers, warnings)
     return teachers
+
+
+def _staff_id_text(value: object) -> str:
+    """Return an optional staff ID as text (numeric Excel cells keep no '.0')."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return _text(value)
 
 
 _TEACHER_HONORIFIC_RE = re.compile(
@@ -785,6 +862,13 @@ def _parse_rooms(
             continue
         if capacity is None or not room_type:
             continue
+        room_types_list: list[str] = []
+        seen_rtypes: set[str] = set()
+        for rt in [room_type, *reader.list("room_types")]:
+            norm_rt = normalize_key(rt)
+            if norm_rt and norm_rt not in seen_rtypes:
+                seen_rtypes.add(norm_rt)
+                room_types_list.append(rt)
         rooms[key] = Room(
             code=code,
             building=reader.text("building", required=False),
@@ -793,8 +877,57 @@ def _parse_rooms(
             features=tuple(features),
             row=reader.row,
             display_name=reader.text("display_name", required=False),
+            room_types=tuple(room_types_list),
         )
     return rooms, feature_names
+
+
+def _parse_reserved_slots(
+    reader: RowReader,
+    blocks: tuple[TimeBlock, ...],
+) -> tuple[ReservedSlot, ...]:
+    raw = _text(reader.raw("reserved_slots"))
+    if not raw:
+        return ()
+    by_code = {normalize_key(b.code): b for b in blocks if b.kind == "teaching"}
+    out: list[ReservedSlot] = []
+    for part in re.split(r"\s*;\s*", raw):
+        token = part.strip()
+        if not token:
+            continue
+        m = _RESERVED_SPEC_RE.match(token)
+        if not m:
+            reader.error(
+                "reserved_slots",
+                f"Invalid reserved slot '{token}'; expected format like '1:P1-P3(Lab Prep)'.",
+            )
+            continue
+        day_raw, start_code, end_code, label_raw = m.groups()
+        day = _DAY_TOKENS.get(day_raw.casefold())
+        if day is None:
+            reader.error(
+                "reserved_slots",
+                f"Invalid day '{day_raw}' in reserved slot '{token}'; use 1-7 or Mon-Sun.",
+            )
+            continue
+        s_blk = by_code.get(normalize_key(start_code))
+        e_blk = by_code.get(normalize_key(end_code or start_code))
+        if s_blk is None or e_blk is None:
+            missing = start_code if s_blk is None else (end_code or start_code)
+            reader.error(
+                "reserved_slots",
+                f"Unknown teaching time block '{missing}' in reserved slot '{token}'.",
+            )
+            continue
+        if e_blk.end <= s_blk.start:
+            reader.error(
+                "reserved_slots",
+                f"Reserved slot '{token}' end block must not precede start block.",
+            )
+            continue
+        label = (label_raw or "").strip() or "Reserved"
+        out.append(ReservedSlot(day=day, start=s_blk.start, end=e_blk.end, label=label))
+    return tuple(out)
 
 
 def _parse_sections(
@@ -803,6 +936,7 @@ def _parse_sections(
     errors: list[Issue],
     rooms: dict[str, Room],
     warnings: list[Issue],
+    blocks: tuple[TimeBlock, ...] = (),
 ) -> dict[str, Section]:
     sections: dict[str, Section] = {}
     for reader in _iter_rows("Sections", rows, headers, errors):
@@ -824,19 +958,23 @@ def _parse_sections(
             continue
         if None in (year, enrollment, group1, group2) or not program or not department:
             continue
-        # Stage 8: optional home_room. Unknown room = error; small/lab room = warning.
-        home_room = reader.text("home_room", required=False)
-        home_key = normalize_key(home_room)
-        if home_room:
+        # Optional home_room (single or comma-separated) and optional home_rooms column.
+        resolved_homes: list[str] = []
+        seen_homes: set[str] = set()
+        raw_home_tokens = reader.list("home_room") + reader.list("home_rooms")
+        for token in raw_home_tokens:
+            home_key = normalize_key(token)
+            if not home_key or home_key in seen_homes:
+                continue
             room = rooms.get(home_key)
             if room is None:
                 reader.error(
                     "home_room",
-                    f"Unknown home_room '{home_room}'; it must match a room code.",
+                    f"Unknown home_room '{token}'; it must match a room code.",
                 )
-                home_room = ""
             else:
-                home_room = room.code
+                seen_homes.add(home_key)
+                resolved_homes.append(room.code)
                 if room.capacity < enrollment:
                     warnings.append(
                         Issue(
@@ -857,6 +995,8 @@ def _parse_sections(
                             f"(room_type '{room.room_type}').",
                         )
                     )
+        reserved_slots = _parse_reserved_slots(reader, blocks)
+        primary_home = resolved_homes[0] if resolved_homes else ""
         sections[key] = Section(
             code,
             program,
@@ -867,7 +1007,9 @@ def _parse_sections(
             group2,
             reader.row,
             reader.text("display_name", required=False),
-            home_room,
+            primary_home,
+            home_rooms=tuple(resolved_homes),
+            reserved_slots=reserved_slots,
         )
     return sections
 
@@ -930,7 +1072,11 @@ def _parse_sessions(
 ) -> tuple[Session, ...]:
     sessions: list[Session] = []
     seen_codes: dict[str, int] = {}
-    room_types = {normalize_key(room.room_type) for room in rooms.values()}
+    room_types = {
+        normalize_key(rt)
+        for room in rooms.values()
+        for rt in room.effective_room_types
+    }
 
     for reader in _iter_rows("Sessions", rows, headers, errors):
         before = len(errors)
@@ -957,7 +1103,7 @@ def _parse_sessions(
         if session_type and session_type not in SESSION_TYPES:
             reader.error(
                 "session_type",
-                f"Session type must be lecture, tutorial, lab or lec_tut (got '{session_type}').",
+                f"Session type must be lecture, tutorial, lab, prac, or lec_tut (got '{session_type}').",
             )
         weekly_frequency = reader.integer("weekly_frequency")
         consecutive = reader.integer("consecutive_periods")
@@ -1058,7 +1204,8 @@ def _parse_sessions(
             matching = [
                 room
                 for room in rooms.values()
-                if normalize_key(room.room_type) == normalize_key(required_type)
+                if normalize_key(required_type)
+                in {normalize_key(rt) for rt in room.effective_room_types}
             ]
             capacity_ok = [
                 room for room in matching if room.capacity >= min_capacity
@@ -1091,21 +1238,18 @@ def _parse_sessions(
         if consecutive is not None:
             starts = possible_start_blocks(blocks, consecutive)
             if settings.band_mode:
-                # band mode: starts restricted to band starts; whole consecutive
-                # bands inside one half-day; length need not equal exactly one band
-                from .engine.rules import allowed_lengths, band_starts, window_starts
+                from .engine.rules import allowed_lengths, window_band_ok, window_starts
 
-                band_start_set = band_starts(blocks, True)
                 allowed = allowed_lengths(blocks, True)
-                lengths_ok = consecutive in allowed
+                if settings.allow_single_period_in_band_mode and 1 not in allowed:
+                    allowed = sorted([1, *allowed])
                 window_starts_full = window_starts(blocks, consecutive)
                 starts = [
                     blocks[index]
                     for index in window_starts_full
-                    if index in band_start_set
-                    and _band_end_ok(blocks, index, consecutive)
+                    if window_band_ok(blocks, index, consecutive, settings)
                 ]
-                if not lengths_ok or not starts:
+                if not starts:
                     reader.error(
                         "consecutive_periods",
                         f"No {consecutive}-period window fits this session in band "
@@ -1120,6 +1264,62 @@ def _parse_sessions(
                     f"No {consecutive}-period window fits this session: "
                     "possible starts: none. A session must use back-to-back "
                     "teaching blocks and may not cross a lunch block.",
+                )
+
+        pair_key_val = _text(reader.raw("pair_key"))
+        parallel_lab_key_val = _text(reader.raw("parallel_lab_key"))
+        if pair_key_val and parallel_lab_key_val:
+            reader.error(
+                "parallel_lab_key",
+                "Set either 'pair_key' (back-to-back same room) or 'parallel_lab_key' (simultaneous different rooms), not both.",
+            )
+
+        teacher_roles_list: list[tuple[str, str]] = []
+        raw_roles = _text(reader.raw("teacher_roles"))
+        if raw_roles:
+            listed_map = {normalize_key(tn): tn for tn in teacher_names}
+            seen_role_keys: set[str] = set()
+            for entry in re.split(r"\s*[;,]\s*", raw_roles):
+                if not entry:
+                    continue
+                if ":" not in entry:
+                    reader.error(
+                        "teacher_roles",
+                        f"Invalid teacher_roles entry '{entry}'; expected 'Name:instructor' or 'Name:ta'.",
+                    )
+                    continue
+                r_name, r_role = (p.strip() for p in entry.rsplit(":", 1))
+                r_norm = normalize_key(r_name)
+                r_role_cf = r_role.casefold()
+                if r_role_cf not in {"instructor", "ta"}:
+                    reader.error(
+                        "teacher_roles",
+                        f"Invalid role '{r_role}' for '{r_name}'; must be 'instructor' or 'ta'.",
+                    )
+                    continue
+                canonical_t = listed_map.get(r_norm)
+                if canonical_t is None:
+                    reader.error(
+                        "teacher_roles",
+                        f"Teacher '{r_name}' in teacher_roles is not listed in 'teachers'.",
+                    )
+                    continue
+                if r_norm not in seen_role_keys:
+                    seen_role_keys.add(r_norm)
+                    teacher_roles_list.append((canonical_t, r_role_cf))
+
+        instructor_attends_lab = True
+        raw_attends = _text(reader.raw("instructor_attends_lab"))
+        if raw_attends:
+            att_cf = raw_attends.casefold()
+            if att_cf in {"yes", "true", "1"}:
+                instructor_attends_lab = True
+            elif att_cf in {"no", "false", "0"}:
+                instructor_attends_lab = False
+            else:
+                reader.error(
+                    "instructor_attends_lab",
+                    "'instructor_attends_lab' must be yes or no.",
                 )
 
         if len(errors) != before:
@@ -1141,11 +1341,15 @@ def _parse_sessions(
                 required_features=tuple(required_features),
                 row=reader.row,
                 possible_starts=tuple(block.code for block in starts),
-                pair_key=_text(reader.raw("pair_key")),
+                pair_key=pair_key_val,
+                parallel_lab_key=parallel_lab_key_val,
+                teacher_roles=tuple(teacher_roles_list),
+                instructor_attends_lab=instructor_attends_lab,
             )
         )
     sessions_tuple = tuple(sessions)
     _validate_pairs(sessions_tuple, blocks, errors)
+    _validate_parallel_labs(sessions_tuple, errors)
     return sessions_tuple
 
 
@@ -1291,13 +1495,82 @@ def _validate_pairs(
                 )
 
 
+def _validate_parallel_labs(
+    sessions: tuple[Session, ...],
+    errors: list[Issue],
+) -> None:
+    """Validate sessions sharing a non-empty ``parallel_lab_key``."""
+    groups: dict[str, list[Session]] = {}
+    for session in sessions:
+        key = (session.parallel_lab_key or "").strip()
+        if key:
+            groups.setdefault(normalize_key(key), []).append(session)
+    for _key, members in sorted(groups.items()):
+        original_key = members[0].parallel_lab_key.strip()
+        if len(members) < 2:
+            errors.append(
+                Issue(
+                    "Sessions",
+                    members[0].row,
+                    "parallel_lab_key",
+                    f"Parallel lab '{original_key}' has only 1 session; expected at least 2.",
+                )
+            )
+            continue
+        for member in members:
+            if member.scope != "group":
+                errors.append(
+                    Issue(
+                        "Sessions",
+                        member.row,
+                        "parallel_lab_key",
+                        f"Parallel lab '{original_key}': session '{member.code}' must have scope=group.",
+                    )
+                )
+            if member.weekly_frequency != 1:
+                errors.append(
+                    Issue(
+                        "Sessions",
+                        member.row,
+                        "parallel_lab_key",
+                        f"Parallel lab '{original_key}': session '{member.code}' must have weekly_frequency=1.",
+                    )
+                )
+        lengths = {m.consecutive_periods for m in members}
+        if len(lengths) > 1:
+            errors.append(
+                Issue(
+                    "Sessions",
+                    members[0].row,
+                    "parallel_lab_key",
+                    f"Parallel lab '{original_key}': all sessions must have the same consecutive_periods.",
+                )
+            )
+        seen_groups: set[tuple[tuple[str, ...], str | None]] = set()
+        for member in members:
+            sec_tup = tuple(sorted(normalize_key(sc) for sc in member.section_codes))
+            sig = (sec_tup, member.group)
+            if sig in seen_groups:
+                errors.append(
+                    Issue(
+                        "Sessions",
+                        member.row,
+                        "parallel_lab_key",
+                        f"Parallel lab '{original_key}': duplicate student group '{member.group}' for the same section(s).",
+                    )
+                )
+            seen_groups.add(sig)
+
+
 def _load_warnings(data: ImportData) -> list[Issue]:
+    from .engine.rules import booked_teachers
+
     warnings: list[Issue] = []
     teacher_minutes: dict[str, int] = {}
     group_periods: dict[str, int] = {}
 
     for session in data.sessions:
-        for teacher_name in session.teachers:
+        for teacher_name in booked_teachers(session):
             key = normalize_key(teacher_name)
             teacher_minutes[key] = (
                 teacher_minutes.get(key, 0)
@@ -1415,7 +1688,7 @@ def read_workbook(source: str | Path | object) -> ImportResult:
             sheets_found["Rooms"], headers["Rooms"], errors
         )
         sections = _parse_sections(
-            sheets_found["Sections"], headers["Sections"], errors, rooms, warnings
+            sheets_found["Sections"], headers["Sections"], errors, rooms, warnings, blocks
         )
         courses = _parse_courses(
             sheets_found["Courses"], headers["Courses"], errors

@@ -100,7 +100,9 @@ def build_resource_spans(
         if session is None:
             raise LayoutError(f"Unknown session '{placement.session_code}'.")
         if teacher_key is not None:
-            if teacher_key not in {normalize_key(name) for name in session.teachers}:
+            from .engine.rules import booked_teachers
+
+            if teacher_key not in {normalize_key(name) for name in booked_teachers(session)}:
                 continue
         elif normalize_key(placement.room_code) != room_key:
             continue
@@ -181,8 +183,9 @@ class DayCell:
     end_block: int  # exclusive
     rowspan: int
     colspan: int
-    entries: tuple[DayEntry, ...]  # sorted; empty = empty cell
-    kind: str  # "session" / "empty"
+    entries: tuple[DayEntry, ...]  # sorted; empty = empty or reserved cell
+    kind: str  # "session" / "empty" / "reserved"
+    label: str = ""
 
 
 @dataclass(frozen=True)
@@ -335,7 +338,9 @@ def build_day_grid(
         items = sorted(per_day[day], key=lambda t: t[2].order)  # type: ignore[index]
         # connected components of overlapping block ranges on this day column
         regions = _merge_regions(items, total_rows)
+        session_occupied_rows: set[int] = set()
         for rs, re_, entries in regions:
+            session_occupied_rows.update(range(rs, re_))
             cells.append(
                 DayCell(
                     day=day,
@@ -348,6 +353,46 @@ def build_day_grid(
                     kind="session",
                 )
             )
+        # Render section-level reserved slots in unoccupied block ranges
+        if kind == "section":
+            sec = data.sections.get(normalize_key(code))
+            if sec is not None:
+                for rslot in getattr(sec, "reserved_slots", ()) or ():
+                    if int(rslot.day) != int(day):
+                        continue
+                    covered_idxs = [
+                        i
+                        for i, blk in enumerate(blocks)
+                        if blk.kind == "teaching" and rslot.start < blk.end and blk.start < rslot.end
+                    ]
+                    if not covered_idxs:
+                        continue
+                    # Group contiguous non-lunch indices not already covered by a session
+                    runs: list[list[int]] = []
+                    for i in covered_idxs:
+                        if i in session_occupied_rows:
+                            continue
+                        if not runs or i != runs[-1][-1] + 1:
+                            runs.append([i])
+                        else:
+                            runs[-1].append(i)
+                    for run in runs:
+                        rs = run[0]
+                        re_ = run[-1] + 1
+                        session_occupied_rows.update(run)
+                        cells.append(
+                            DayCell(
+                                day=day,
+                                col=col,
+                                start_block=rs,
+                                end_block=re_,
+                                rowspan=max(1, re_ - rs),
+                                colspan=1,
+                                entries=(),
+                                kind="reserved",
+                                label=rslot.label or "Reserved",
+                            )
+                        )
 
     return DayGrid(
         title=data.settings.title,
@@ -364,7 +409,9 @@ def _applies(kind, session, placement, code, data) -> bool:
     if kind == "section":
         return key in {normalize_key(c) for c in session.section_codes}
     if kind == "teacher":
-        return key in {normalize_key(name) for name in session.teachers}
+        from .engine.rules import booked_teachers
+
+        return key in {normalize_key(name) for name in booked_teachers(session)}
     if kind == "room":
         return key == normalize_key(placement.room_code)
     return True
@@ -545,11 +592,14 @@ def grid_to_matrix(grid: DayGrid, *, header_rows: int = 2) -> tuple[list, list]:
                 if (r, c) in covered:
                     raise LayoutError("Overlapping cells in day grid.")
                 covered.add((r, c))
-        lines: list[str] = []
-        for entry_index, entry in enumerate(cell.entries):
-            if entry_index:
-                lines.append("")  # small gap between stacked entries
-            lines.extend(entry.lines)
+        if cell.kind == "reserved":
+            lines = [cell.label or "Reserved"]
+        else:
+            lines = []
+            for entry_index, entry in enumerate(cell.entries):
+                if entry_index:
+                    lines.append("")  # small gap between stacked entries
+                lines.extend(entry.lines)
         matrix[row][col] = lines
         if cell.rowspan > 1 or cell.colspan > 1:
             merges.append((col, row, col + cell.colspan - 1, row + cell.rowspan - 1))

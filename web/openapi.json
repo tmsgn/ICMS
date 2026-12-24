@@ -333,13 +333,14 @@
         ]
       }
     },
-    "/timetable/terms": {
+    "/timetable/faculties": {
       "get": {
         "tags": [
           "timetable"
         ],
-        "summary": "List Terms",
-        "operationId": "list_terms_timetable_terms_get",
+        "summary": "List Faculties",
+        "description": "List active faculties (all for admin; own faculty only for timetable_officer).",
+        "operationId": "list_faculties_timetable_faculties_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -351,7 +352,7 @@
                     "type": "object"
                   },
                   "type": "array",
-                  "title": "Response List Terms Timetable Terms Get"
+                  "title": "Response List Faculties Timetable Faculties Get"
                 }
               }
             }
@@ -367,13 +368,14 @@
         "tags": [
           "timetable"
         ],
-        "summary": "Create Term",
-        "operationId": "create_term_timetable_terms_post",
+        "summary": "Create Faculty",
+        "description": "Create a new faculty (admin only).",
+        "operationId": "create_faculty_timetable_faculties_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateTermRequest"
+                "$ref": "#/components/schemas/CreateFacultyRequest"
               }
             }
           },
@@ -387,7 +389,7 @@
                 "schema": {
                   "additionalProperties": true,
                   "type": "object",
-                  "title": "Response Create Term Timetable Terms Post"
+                  "title": "Response Create Faculty Timetable Faculties Post"
                 }
               }
             }
@@ -408,6 +410,111 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/timetable/terms": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Create Term",
+        "operationId": "create_term_timetable_terms_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTermRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Create Term Timetable Terms Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "List Terms",
+        "operationId": "list_terms_timetable_terms_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "faculty_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Faculty Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Terms Timetable Terms Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/timetable/terms/{term_id}/settings": {
@@ -666,6 +773,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ConfirmImportRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2181,6 +2305,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FromOfferingsConfirmRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2238,6 +2379,24 @@
               "type": "boolean",
               "default": false,
               "title": "Save As Draft"
+            }
+          },
+          {
+            "name": "duration_minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 480,
+                  "minimum": 15
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Duration Minutes"
             }
           }
         ],
@@ -2570,6 +2729,350 @@
         }
       }
     },
+    "/timetable/versions/{version_id}/exams/move": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Manual Move Exam",
+        "description": "Move one exam (and optionally its common-course partners) on a draft exam version.",
+        "operationId": "manual_move_exam_timetable_versions__version_id__exams_move_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExamMoveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Manual Move Exam Timetable Versions  Version Id  Exams Move Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/versions/{version_id}/exams/swap": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Manual Swap Exams",
+        "description": "Swap day, shift, and room between two exams on a draft exam version.",
+        "operationId": "manual_swap_exams_timetable_versions__version_id__exams_swap_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExamSwapRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Manual Swap Exams Timetable Versions  Version Id  Exams Swap Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/terms/{term_id}/rooms": {
+      "get": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "List Term Rooms",
+        "description": "List all rooms registered on a term ordered by code.",
+        "operationId": "list_term_rooms_timetable_terms__term_id__rooms_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Term Rooms Timetable Terms  Term Id  Rooms Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Upsert Term Room",
+        "description": "Create or update a room on a term (matched by normalized room code).",
+        "operationId": "upsert_term_room_timetable_terms__term_id__rooms_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermRoomUpsertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Upsert Term Room Timetable Terms  Term Id  Rooms Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/timetable/terms/{term_id}/rooms/{room_id}": {
+      "delete": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Delete Term Room",
+        "description": "Delete a room from a term unless referenced by any class or exam placement.",
+        "operationId": "delete_term_room_timetable_terms__term_id__rooms__room_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          },
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Room Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Term Room Timetable Terms  Term Id  Rooms  Room Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/public/timetable/faculties": {
+      "get": {
+        "tags": [
+          "public-timetable"
+        ],
+        "summary": "List Public Faculties",
+        "description": "List active faculties that have at least one published class timetable.",
+        "operationId": "list_public_faculties_public_timetable_faculties_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Public Faculties Public Timetable Faculties Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/public/timetable/exams/faculties": {
+      "get": {
+        "tags": [
+          "public-timetable"
+        ],
+        "summary": "List Public Exam Faculties",
+        "description": "List active faculties that have at least one published exam schedule.",
+        "operationId": "list_public_exam_faculties_public_timetable_exams_faculties_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Public Exam Faculties Public Timetable Exams Faculties Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/public/timetable/departments": {
       "get": {
         "tags": [
@@ -2593,6 +3096,22 @@
                 }
               ],
               "title": "Term Id"
+            }
+          },
+          {
+            "name": "faculty_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Faculty Code"
             }
           }
         ],
@@ -2667,6 +3186,22 @@
               ],
               "title": "Term Id"
             }
+          },
+          {
+            "name": "faculty_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Faculty Code"
+            }
           }
         ],
         "responses": {
@@ -2718,6 +3253,22 @@
                 }
               ],
               "title": "Term Id"
+            }
+          },
+          {
+            "name": "faculty_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Faculty Code"
             }
           }
         ],
@@ -2791,6 +3342,22 @@
                 }
               ],
               "title": "Term Id"
+            }
+          },
+          {
+            "name": "faculty_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Faculty Code"
             }
           }
         ],
@@ -2904,6 +3471,65 @@
         ],
         "title": "Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post"
       },
+      "ConfirmImportRequest": {
+        "properties": {
+          "allow_delete": {
+            "type": "boolean",
+            "title": "Allow Delete",
+            "default": false
+          },
+          "lecturer_resolutions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/LecturerResolutionItem"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lecturer Resolutions"
+          }
+        },
+        "type": "object",
+        "title": "ConfirmImportRequest"
+      },
+      "CreateFacultyRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "short_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "CreateFacultyRequest"
+      },
       "CreateTermRequest": {
         "properties": {
           "name": {
@@ -2933,6 +3559,17 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Default Settings"
+          },
+          "faculty_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Faculty Id"
           }
         },
         "type": "object",
@@ -3006,6 +3643,28 @@
             },
             "type": "array",
             "title": "Allowed Slots"
+          },
+          "fixed_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Day"
+          },
+          "fixed_slot_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Slot Code"
           }
         },
         "type": "object",
@@ -3016,6 +3675,39 @@
           "section_codes"
         ],
         "title": "ExamItemIn"
+      },
+      "ExamMoveRequest": {
+        "properties": {
+          "exam_code": {
+            "type": "string",
+            "title": "Exam Code"
+          },
+          "target_day": {
+            "type": "string",
+            "title": "Target Day"
+          },
+          "target_slot_code": {
+            "type": "string",
+            "title": "Target Slot Code"
+          },
+          "target_room_code": {
+            "type": "string",
+            "title": "Target Room Code"
+          },
+          "move_common_group": {
+            "type": "boolean",
+            "title": "Move Common Group",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "exam_code",
+          "target_day",
+          "target_slot_code",
+          "target_room_code"
+        ],
+        "title": "ExamMoveRequest"
       },
       "ExamSetupRequest": {
         "properties": {
@@ -3121,6 +3813,82 @@
         ],
         "title": "ExamSlotIn"
       },
+      "ExamSwapRequest": {
+        "properties": {
+          "exam_code_a": {
+            "type": "string",
+            "title": "Exam Code A"
+          },
+          "exam_code_b": {
+            "type": "string",
+            "title": "Exam Code B"
+          }
+        },
+        "type": "object",
+        "required": [
+          "exam_code_a",
+          "exam_code_b"
+        ],
+        "title": "ExamSwapRequest"
+      },
+      "FromOfferingsConfirmRequest": {
+        "properties": {
+          "excluded_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Excluded Codes"
+          },
+          "common_group_overrides": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Common Group Overrides"
+          },
+          "allowed_slots_overrides": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Allowed Slots Overrides"
+          },
+          "fixed_day_overrides": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Fixed Day Overrides"
+          },
+          "fixed_slot_overrides": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Fixed Slot Overrides"
+          }
+        },
+        "type": "object",
+        "title": "FromOfferingsConfirmRequest"
+      },
       "GenerateRequest": {
         "properties": {
           "time_limit_seconds": {
@@ -3161,6 +3929,34 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "LecturerResolutionItem": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "link",
+              "create_new"
+            ],
+            "title": "Action"
+          },
+          "campus_lecturer_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campus Lecturer Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "LecturerResolutionItem"
       },
       "LoginRequest": {
         "properties": {
@@ -3217,6 +4013,39 @@
           "role": {
             "type": "string",
             "title": "Role"
+          },
+          "faculty_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Faculty Id"
+          },
+          "faculty_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Faculty Code"
+          },
+          "faculty_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Faculty Name"
           }
         },
         "type": "object",
@@ -3326,8 +4155,65 @@
         ],
         "title": "SwapRequest"
       },
+      "TermRoomUpsertRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code"
+          },
+          "building": {
+            "type": "string",
+            "title": "Building",
+            "default": ""
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Capacity"
+          },
+          "room_type": {
+            "type": "string",
+            "title": "Room Type",
+            "default": "lecture_hall"
+          },
+          "room_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Types"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "capacity"
+        ],
+        "title": "TermRoomUpsertRequest"
+      },
       "TermSettingsPayload": {
         "properties": {
+          "working_days": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Working Days"
+          },
           "solver_time_limit_seconds": {
             "type": "integer",
             "maximum": 600.0,
@@ -3389,6 +4275,16 @@
             "title": "Band Mode",
             "default": false
           },
+          "allow_single_period_in_band_mode": {
+            "type": "boolean",
+            "title": "Allow Single Period In Band Mode",
+            "default": true
+          },
+          "allow_cross_band_sessions": {
+            "type": "boolean",
+            "title": "Allow Cross Band Sessions",
+            "default": false
+          },
           "one_lab_per_half_day": {
             "type": "boolean",
             "title": "One Lab Per Half Day",
@@ -3412,7 +4308,7 @@
             "maximum": 360.0,
             "minimum": 30.0,
             "title": "Exam Duration Minutes",
-            "default": 180
+            "default": 90
           },
           "w_exam_room_stability": {
             "type": "integer",
@@ -3472,6 +4368,20 @@
       },
       "TermSettingsUpdateRequest": {
         "properties": {
+          "working_days": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Days"
+          },
           "solver_time_limit_seconds": {
             "anyOf": [
               {
@@ -3586,6 +4496,28 @@
               }
             ],
             "title": "Band Mode"
+          },
+          "allow_single_period_in_band_mode": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Single Period In Band Mode"
+          },
+          "allow_cross_band_sessions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Cross Band Sessions"
           },
           "one_lab_per_half_day": {
             "anyOf": [

@@ -16,7 +16,7 @@ class ExamSettings:
     exam_days: tuple[str, ...]
     solver_time_limit_seconds: int = 60
     random_seed: int | None = None
-    exam_duration_minutes: int = 180
+    exam_duration_minutes: int = 90
     w_exam_room_stability: int = 30
     min_rest_days: int = 0
     min_rest_days_hard: bool = False
@@ -72,6 +72,8 @@ class ExamItem:
     min_capacity: int
     row: int
     allowed_slot_codes: tuple[str, ...] = ()
+    fixed_day: str = ""
+    fixed_slot_code: str = ""
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,21 @@ class ExamPlacement:
 
 
 @dataclass(frozen=True)
+class ExamExternalBooking:
+    """One exam slot or time window occupied by another faculty's published schedule."""
+
+    resource_kind: str  # "room" | "invigilator"
+    resource_key: str  # local room code or invigilator name (normalized key)
+    day: str  # Ethiopian date or day label
+    start_minute: int  # -1 when untimed (slot_code match only)
+    end_minute: int  # -1 when untimed (slot_code match only)
+    slot_code: str = ""
+    holder_faculty: str = ""
+    schedule_type: str = "exam"  # "class" | "exam"
+    label: str = ""
+
+
+@dataclass(frozen=True)
 class ExamImportData:
     settings: ExamSettings
     slots: tuple[ExamSlot, ...]
@@ -90,6 +107,7 @@ class ExamImportData:
     sections: dict[str, ExamSection]
     invigilators: dict[str, ExamInvigilator]
     exams: tuple[ExamItem, ...]
+    external_bookings: tuple[ExamExternalBooking, ...] = ()
 
 
 @dataclass(frozen=True)

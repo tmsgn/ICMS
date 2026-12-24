@@ -119,7 +119,11 @@ def solved():
 
 
 def test_validator_has_all_18_rule_kinds():
-    assert len(KINDS) == 18
+    assert len(KINDS) == 22
+    assert "external_room_clash" in KINDS
+    assert "external_teacher_clash" in KINDS
+    assert "parallel_lab" in KINDS
+    assert "section_reserved" in KINDS
 
 
 def test_tiny_case_solves_and_validator_reports_zero(solved):

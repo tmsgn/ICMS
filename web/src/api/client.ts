@@ -148,6 +148,30 @@ export interface AuthUser {
   id: number;
   username: string;
   role: UserRole;
+  faculty_id?: number | null;
+  faculty_code?: string | null;
+  faculty_name?: string | null;
+}
+
+export interface FacultySummary {
+  id: number;
+  code: string;
+  name: string;
+  short_name: string | null;
+  is_active: boolean;
+}
+
+export interface PublicFacultyInfo {
+  code: string;
+  name: string;
+  short_name: string | null;
+}
+
+export interface PublicFacultySummary {
+  code: string;
+  name: string;
+  short_name: string | null;
+  departments_count: number;
 }
 
 export interface LoginResponse {
@@ -162,9 +186,13 @@ export interface TermSummary {
   academic_year: string;
   semester: string;
   working_days: number[];
+  faculty_id?: number;
+  faculty_code?: string;
+  faculty_name?: string;
 }
 
 export interface TermSettings {
+  working_days?: number[];
   solver_time_limit_seconds: number;
   w_gap: number;
   w_day_length: number;
@@ -174,6 +202,8 @@ export interface TermSettings {
   w_afternoon: number;
   w_start: number;
   band_mode: boolean;
+  allow_single_period_in_band_mode?: boolean;
+  allow_cross_band_sessions?: boolean;
   one_lab_per_half_day: boolean;
   random_seed: number | null;
   exam_duration_minutes?: number;
@@ -212,6 +242,29 @@ export interface ImportSettingChange {
   new_value: unknown;
 }
 
+export interface LecturerMatchCandidateItem {
+  campus_lecturer_id: number;
+  canonical_name: string;
+  title: string;
+  staff_id: string | null;
+  faculties: string[];
+  score: number;
+  reason: string;
+}
+
+export interface LecturerMatchGroup {
+  incoming_name: string;
+  staff_id: string | null;
+  candidates: LecturerMatchCandidateItem[];
+}
+
+export interface LecturerResolution {
+  action: "link" | "create_new";
+  campus_lecturer_id?: number;
+}
+
+export type LecturerResolutionsMap = Record<string, LecturerResolution>;
+
 export interface TermImportPreviewResponse {
   batch_id: number;
   term_id: number;
@@ -232,6 +285,7 @@ export interface TermImportPreviewResponse {
   duplicates?: Array<{ row: number; key: string; message: string }>;
   changed_values?: Array<{ row: number; changes: Record<string, { old: unknown; new: unknown }> }>;
   looks_like_exam_sheet?: boolean;
+  lecturer_match_candidates?: LecturerMatchGroup[];
 }
 
 export interface ImportBatchItem {
@@ -293,6 +347,13 @@ export interface VersionSummary {
   metrics?: VersionSummaryMetrics;
 }
 
+export interface ReservedSlotInfo {
+  day: number;
+  start: number;
+  end: number;
+  label: string;
+}
+
 export interface VersionResourcesResponse {
   version_id: number;
   term_id: number;
@@ -303,6 +364,8 @@ export interface VersionResourcesResponse {
     department: string;
     program: string;
     year: number;
+    home_rooms?: string[];
+    reserved_slots?: ReservedSlotInfo[];
   }>;
   teachers: Array<{
     key: string;
@@ -315,6 +378,7 @@ export interface VersionResourcesResponse {
     display_name: string;
     building: string;
     room_type: string;
+    room_types?: string[];
     capacity: number;
   }>;
 }
@@ -336,6 +400,9 @@ export interface OfficerGridEntry {
   session_type: string;
   group: string | null;
   pair_key?: string | null;
+  parallel_lab_key?: string | null;
+  teacher_roles?: Record<string, string>;
+  instructor_attends_lab?: boolean;
   is_lab_pair?: boolean;
   is_combined?: boolean;
   teachers: string[];
@@ -348,7 +415,7 @@ export interface OfficerGridEntry {
 }
 
 export interface OfficerGridCell {
-  type: "time" | "empty" | "lunch" | "session";
+  type: "time" | "empty" | "lunch" | "reserved" | "session";
   code?: string;
   label?: string;
   time?: string;
@@ -497,6 +564,27 @@ export interface ExamPlacement {
   room_code: string;
 }
 
+export interface TermRoom {
+  id: number;
+  code: string;
+  building: string;
+  capacity: number;
+  room_type: string;
+  room_types?: string[];
+  display_name: string;
+  canonical_code?: string;
+  campus_room_id?: number | null;
+}
+
+export interface TermRoomUpsertPayload {
+  code: string;
+  building?: string;
+  capacity: number;
+  room_type?: string;
+  room_types?: string[] | null;
+  display_name?: string;
+}
+
 export interface ExamSetupResponse {
   term_id: number;
   has_setup: boolean;
@@ -519,6 +607,8 @@ export interface ExamSetupResponse {
     invigilators: string[];
     min_capacity: number;
     allowed_slots?: string[];
+    fixed_day?: string | null;
+    fixed_slot_code?: string | null;
   }>;
 }
 
@@ -604,7 +694,17 @@ export interface ExamFromOfferingsPreviewResponse {
     course_name: string;
     common_group: string;
     min_capacity: number;
+    grouping_reason?: "same_code" | "same_title" | null;
+    suggested_exclude?: boolean;
   }>;
+}
+
+export interface ConfirmExamsFromOfferingsPayload {
+  excluded_codes?: string[];
+  common_group_overrides?: Record<string, string>;
+  allowed_slots_overrides?: Record<string, string[]>;
+  fixed_day_overrides?: Record<string, string | null>;
+  fixed_slot_overrides?: Record<string, string | null>;
 }
 
 export interface BduExamSheetValidationResponse {
@@ -684,6 +784,7 @@ export interface PublicSectionExams {
   term_name: string;
   academic_year: string;
   semester: string;
+  faculty?: PublicFacultyInfo;
   department: { code: string; name: string };
   section: { code: string; display_name: string; program: string; year: number };
   exams: PublicExamRow[];
@@ -694,6 +795,7 @@ export interface PublicDepartment {
   id: number;
   code: string;
   name: string;
+  faculty?: PublicFacultyInfo;
   sections: Array<{
     code: string;
     display_name: string;
@@ -703,9 +805,11 @@ export interface PublicDepartment {
 }
 
 export interface PublicGridCell {
-  type: "time" | "empty" | "lunch" | "session";
+  type: "time" | "empty" | "lunch" | "reserved" | "session";
   label?: string;
   time?: string;
+  day?: number;
+  start_block?: string;
   rowspan?: number;
   colspan?: number;
   lines?: string[];
@@ -713,11 +817,23 @@ export interface PublicGridCell {
 
 export interface PublicSectionTimetable {
   term_name: string;
+  faculty?: PublicFacultyInfo;
   department: { code: string; name: string };
   section: { code: string; display_name: string; program: string; year: number };
   days: string[];
   rows: PublicGridCell[][];
   published_at: string | null;
+}
+
+function buildQuery(params: Record<string, string | number | null | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== "") {
+      qs.set(k, String(v));
+    }
+  }
+  const s = qs.toString();
+  return s ? `?${s}` : "";
 }
 
 export const api = {
@@ -730,13 +846,20 @@ export const api = {
 
   me: () => apiRequest<AuthUser>("/auth/me"),
 
-  listTerms: () => apiRequest<TermSummary[]>("/timetable/terms"),
+  listFaculties: () => apiRequest<FacultySummary[]>("/timetable/faculties"),
+
+  createFaculty: (payload: { code: string; name: string; short_name?: string | null }) =>
+    apiRequest<FacultySummary>("/timetable/faculties", { method: "POST", body: payload }),
+
+  listTerms: (facultyId?: number | null) =>
+    apiRequest<TermSummary[]>(`/timetable/terms${buildQuery({ faculty_id: facultyId })}`),
 
   createTerm: (payload: {
     name: string;
     academic_year: string;
     semester: string;
     working_days?: number[];
+    faculty_id?: number | null;
   }) => apiRequest<TermSummary>("/timetable/terms", { method: "POST", body: payload }),
 
   downloadTemplate: () =>
@@ -751,10 +874,23 @@ export const api = {
     });
   },
 
-  confirmTermWorkbook: (termId: number, batchId: number, allowDelete = false) =>
+  confirmTermWorkbook: (
+    termId: number,
+    batchId: number,
+    allowDelete = false,
+    lecturerResolutions?: LecturerResolutionsMap
+  ) =>
     apiRequest<{ batch_id: number; term_id: number; status: string; counts: Record<string, number> }>(
       `/timetable/terms/${termId}/import/${batchId}/confirm?allow_delete=${allowDelete}`,
-      { method: "POST" }
+      lecturerResolutions !== undefined
+        ? {
+            method: "POST",
+            body: {
+              allow_delete: allowDelete,
+              lecturer_resolutions: lecturerResolutions,
+            },
+          }
+        : { method: "POST" }
     ),
 
   cancelTermWorkbook: (termId: number, batchId: number) =>
@@ -968,27 +1104,60 @@ export const api = {
       { method: "POST" }
     ),
 
+  listTermRooms: (termId: number) =>
+    apiRequest<TermRoom[]>(`/timetable/terms/${termId}/rooms`),
+
+  upsertTermRoom: (termId: number, payload: TermRoomUpsertPayload) =>
+    apiRequest<TermRoom>(`/timetable/terms/${termId}/rooms`, {
+      method: "POST",
+      body: payload,
+    }),
+
+  deleteTermRoom: (termId: number, roomId: number) =>
+    apiRequest<{ deleted: boolean; room_id: number }>(
+      `/timetable/terms/${termId}/rooms/${roomId}`,
+      { method: "DELETE" }
+    ),
+
   previewExamsFromOfferings: (termId: number) =>
     apiRequest<ExamFromOfferingsPreviewResponse>(
       `/timetable/terms/${termId}/exams/from-offerings/preview`,
       { method: "POST" }
     ),
 
-  confirmExamsFromOfferings: (termId: number, allowDelete = false) =>
+  confirmExamsFromOfferings: (
+    termId: number,
+    payload?: ConfirmExamsFromOfferingsPayload,
+    allowDelete = false
+  ) =>
     apiRequest<{
       term_id: number;
       counts: Record<string, number>;
       warnings: string[];
     }>(
       `/timetable/terms/${termId}/exams/from-offerings/confirm${allowDelete ? "?allow_delete=true" : ""}`,
-      { method: "POST" }
+      {
+        method: "POST",
+        body: payload ?? {},
+      }
     ),
 
-  validateBduExamSheet: (termId: number, file: File, saveAsDraft = false) => {
+  validateBduExamSheet: (
+    termId: number,
+    file: File,
+    saveDraft = false,
+    durationMinutes?: number
+  ) => {
     const fd = new FormData();
     fd.append("file", file);
+    const params = new URLSearchParams();
+    if (saveDraft) params.set("save_as_draft", "true");
+    if (durationMinutes != null && Number.isFinite(durationMinutes)) {
+      params.set("duration_minutes", String(durationMinutes));
+    }
+    const qs = params.toString();
     return apiRequest<BduExamSheetValidationResponse>(
-      `/timetable/terms/${termId}/exams/validate-sheet${saveAsDraft ? "?save_as_draft=true" : ""}`,
+      `/timetable/terms/${termId}/exams/validate-sheet${qs ? `?${qs}` : ""}`,
       { method: "POST", formData: fd }
     );
   },
@@ -1017,6 +1186,8 @@ export const api = {
         invigilators: string[];
         min_capacity: number;
         allowed_slots?: string[];
+        fixed_day?: string | null;
+        fixed_slot_code?: string | null;
       }>;
     }
   ) =>
@@ -1047,27 +1218,43 @@ export const api = {
     ),
 
   // Public unauthenticated endpoints
-  listPublicDepartments: (termId?: number) =>
+  listPublicFaculties: () =>
+    apiRequest<PublicFacultySummary[]>("/public/timetable/faculties", { auth: false }),
+
+  listPublicExamFaculties: () =>
+    apiRequest<PublicFacultySummary[]>("/public/timetable/exams/faculties", { auth: false }),
+
+  listPublicDepartments: (facultyCode?: string, termId?: number) =>
     apiRequest<PublicDepartment[]>(
-      `/public/timetable/departments${termId ? `?term_id=${termId}` : ""}`,
+      `/public/timetable/departments${buildQuery({ faculty_code: facultyCode, term_id: termId })}`,
       { auth: false }
     ),
 
-  getPublicSectionTimetable: (departmentCode: string, sectionCode: string, termId?: number) =>
+  getPublicSectionTimetable: (
+    departmentCode: string,
+    sectionCode: string,
+    facultyCode?: string,
+    termId?: number
+  ) =>
     apiRequest<PublicSectionTimetable>(
-      `/public/timetable/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${termId ? `?term_id=${termId}` : ""}`,
+      `/public/timetable/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${buildQuery({ faculty_code: facultyCode, term_id: termId })}`,
       { auth: false }
     ),
 
-  listPublicExamDepartments: (termId?: number) =>
+  listPublicExamDepartments: (facultyCode?: string, termId?: number) =>
     apiRequest<PublicDepartment[]>(
-      `/public/timetable/exams/departments${termId ? `?term_id=${termId}` : ""}`,
+      `/public/timetable/exams/departments${buildQuery({ faculty_code: facultyCode, term_id: termId })}`,
       { auth: false }
     ),
 
-  getPublicSectionExams: (departmentCode: string, sectionCode: string, termId?: number) =>
+  getPublicSectionExams: (
+    departmentCode: string,
+    sectionCode: string,
+    facultyCode?: string,
+    termId?: number
+  ) =>
     apiRequest<PublicSectionExams>(
-      `/public/timetable/exams/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${termId ? `?term_id=${termId}` : ""}`,
+      `/public/timetable/exams/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${buildQuery({ faculty_code: facultyCode, term_id: termId })}`,
       { auth: false }
     ),
 };

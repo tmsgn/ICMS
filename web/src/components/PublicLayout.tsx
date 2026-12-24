@@ -90,7 +90,7 @@ export function PublicLayout({
         <div className="site-footer-inner">
           <div>
             <span style={{ color: "var(--text)", fontWeight: 500 }}>
-              Bahir Dar University, Faculty of Computing
+              Bahir Dar University · Multi-Faculty Timetabling
             </span>{" "}
             — Integrated Campus Management System
           </div>

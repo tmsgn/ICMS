@@ -81,6 +81,78 @@ def find_pair_partner_index(
     return members[1] if members[0] == idx else members[0]
 
 
+def find_parallel_lab_partner_indices(
+    data: ImportData,
+    placements: tuple[Placement, ...],
+    session_code: str,
+    occurrence: int = 0,
+) -> list[int]:
+    """Return placement indices of other sessions sharing a non-empty ``parallel_lab_key``."""
+    sessions = {normalize_key(s.code): s for s in data.sessions}
+    session = sessions.get(normalize_key(session_code))
+    if session is None:
+        return []
+    pkey = (getattr(session, "parallel_lab_key", "") or "").strip().casefold()
+    if not pkey:
+        return []
+    idx = _find_placement_index(placements, session_code, occurrence)
+    return [
+        i
+        for i, p in enumerate(placements)
+        if i != idx
+        and (
+            (s := sessions.get(normalize_key(p.session_code))) is not None
+            and (getattr(s, "parallel_lab_key", "") or "").strip().casefold() == pkey
+        )
+    ]
+
+
+def move_parallel_labs(
+    data: ImportData,
+    placements: tuple[Placement, ...],
+    *,
+    session_code: str,
+    occurrence: int = 0,
+    day: int,
+    start_block: str,
+    room_code: str,
+    partner_rooms: dict[str, str] | None = None,
+) -> AdjustResult:
+    """Move a session and all its ``parallel_lab_key`` partners to the same day/start, then re-validate."""
+    sessions = {normalize_key(s.code): s for s in data.sessions}
+    primary_session = sessions.get(normalize_key(session_code))
+    if primary_session is None:
+        raise ValueError(f"Unknown session '{session_code}'.")
+    primary_idx = _find_placement_index(placements, session_code, occurrence)
+    partner_indices = find_parallel_lab_partner_indices(data, placements, session_code, occurrence)
+    if not partner_indices:
+        raise ValueError(f"Session '{session_code}' is not part of a parallel lab group.")
+    block = _resolve_block(data, start_block)
+    room_map = {normalize_key(k): v for k, v in (partner_rooms or {}).items()}
+    updated = list(placements)
+    updated[primary_idx] = replace(
+        updated[primary_idx],
+        day=int(day),
+        start=block.start,
+        end=block.start + primary_session.duration_minutes,
+        room_code=room_code,
+    )
+    for p_idx in partner_indices:
+        p_place = updated[p_idx]
+        p_sess = sessions[normalize_key(p_place.session_code)]
+        p_room = room_map.get(normalize_key(p_place.session_code), p_place.room_code)
+        updated[p_idx] = replace(
+            p_place,
+            day=int(day),
+            start=block.start,
+            end=block.start + p_sess.duration_minutes,
+            room_code=p_room,
+        )
+    new_placements = _sort_placements(updated)
+    report = validate(data, new_placements)
+    return AdjustResult(placements=new_placements, report=report)
+
+
 def _resolve_block(data: ImportData, start_block: str):
     block_key = normalize_key(start_block)
     block = next(

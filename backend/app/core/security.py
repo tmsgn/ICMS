@@ -10,7 +10,7 @@ import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import Boolean, DateTime, Index, Integer, String, delete, func, select, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, delete, func, select, text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .config import settings
@@ -45,6 +45,9 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    faculty_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("faculties.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
@@ -95,6 +98,7 @@ class CurrentUser:
     id: int
     role: str
     username: str
+    faculty_id: int | None = None
 
 
 def hash_password(password: str) -> str:
@@ -129,6 +133,7 @@ def create_access_token(
         "sub": str(user.id),
         "username": user.username,
         "role": user.role,
+        "faculty_id": getattr(user, "faculty_id", None),
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=minutes)).timestamp()),
     }
@@ -171,4 +176,9 @@ def get_current_user(
             detail="User account is inactive or no longer exists.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return CurrentUser(id=user.id, role=user.role, username=user.username)
+    return CurrentUser(
+        id=user.id,
+        role=user.role,
+        username=user.username,
+        faculty_id=user.faculty_id,
+    )

@@ -85,7 +85,7 @@ export function LoginPage() {
         </div>
 
         <div style={{ fontSize: "0.75rem", color: "var(--aside-muted)" }}>
-          Faculty of Computing — Staff access only
+          Bahir Dar University · Multi-Faculty Timetabling — Staff access only
         </div>
       </aside>
 
@@ -123,7 +123,7 @@ export function LoginPage() {
               ICMS Staff Sign In
             </h1>
             <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.875rem" }}>
-              Bahir Dar University, Faculty of Computing
+              Bahir Dar University · Multi-Faculty Timetabling
             </p>
           </div>
 

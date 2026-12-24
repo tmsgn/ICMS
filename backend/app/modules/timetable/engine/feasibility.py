@@ -10,11 +10,17 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from .adjust import _find_placement_index, find_pair_partner_index, swap_sessions
+from .adjust import (
+    _find_placement_index,
+    find_pair_partner_index,
+    find_parallel_lab_partner_indices,
+    swap_sessions,
+)
 from .keys import normalize_key
 from .models import ImportData, Placement, Room, Session, TimeBlock
 from .rules import (
     band_aligned,
+    booked_teachers,
     day_name,
     half_of_block,
     is_lab_session,
@@ -22,6 +28,8 @@ from .rules import (
     occupied_group_keys,
     paired_lab_keys,
     room_fits,
+    section_reserved_overlaps,
+    window_band_ok,
 )
 
 
@@ -108,6 +116,9 @@ def _check_window(
     duration_minutes: int,
     lunch_blocks: tuple[TimeBlock, ...],
     band_mode: bool,
+    *,
+    allow_single_period_in_band_mode: bool = True,
+    allow_cross_band_sessions: bool = False,
 ) -> tuple[list[BlockingReason], int, int]:
     """Check lunch, block contiguity, and band alignment for a single session window."""
     reasons: list[BlockingReason] = []
@@ -154,22 +165,31 @@ def _check_window(
         )
         block_ok = False
 
-    if band_mode and block_ok and not band_aligned(blocks, start_idx, count, True):
-        allowed_codes = [
-            blocks[i].code
-            for i, b in enumerate(blocks)
-            if b.kind == "teaching" and band_aligned(blocks, i, count, True)
-        ]
-        if allowed_codes:
-            starts_txt = (
-                " or ".join(allowed_codes)
-                if len(allowed_codes) <= 2
-                else ", ".join(allowed_codes[:-1]) + f", or {allowed_codes[-1]}"
-            )
-            band_msg = f"{count}-period sessions must start at {starts_txt}."
-        else:
-            band_msg = f"No teaching band fits a {count}-period session here."
-        reasons.append(BlockingReason("band", band_msg))
+    if band_mode and block_ok:
+        from types import SimpleNamespace
+
+        pseudo_settings = SimpleNamespace(
+            band_mode=True,
+            allow_single_period_in_band_mode=allow_single_period_in_band_mode,
+            allow_cross_band_sessions=allow_cross_band_sessions,
+        )
+        if not window_band_ok(blocks, start_idx, count, pseudo_settings):  # type: ignore[arg-type]
+            allowed_codes = [
+                blocks[i].code
+                for i, b in enumerate(blocks)
+                if b.kind == "teaching"
+                and window_band_ok(blocks, i, count, pseudo_settings)  # type: ignore[arg-type]
+            ]
+            if allowed_codes:
+                starts_txt = (
+                    " or ".join(allowed_codes)
+                    if len(allowed_codes) <= 2
+                    else ", ".join(allowed_codes[:-1]) + f", or {allowed_codes[-1]}"
+                )
+                band_msg = f"{count}-period sessions must start at {starts_txt}."
+            else:
+                band_msg = f"No teaching band fits a {count}-period session here."
+            reasons.append(BlockingReason("band", band_msg))
 
     return reasons, start, end
 
@@ -181,6 +201,9 @@ def resolve_pair_window(
     partner: Session,
     lunch_blocks: tuple[TimeBlock, ...],
     band_mode: bool,
+    *,
+    allow_single_period_in_band_mode: bool = True,
+    allow_cross_band_sessions: bool = False,
 ) -> tuple[int | None, int | None, list[BlockingReason]]:
     """Map a drop slot ``clicked_idx`` to a back-to-back same-half-day (primary_idx, partner_idx).
 
@@ -212,10 +235,24 @@ def resolve_pair_window(
         if half_of_block(blocks, p_idx) != clicked_half or half_of_block(blocks, q_idx) != clicked_half:
             continue
         r_p, p_start, p_end = _check_window(
-            blocks, p_idx, p_cnt, primary.duration_minutes, lunch_blocks, band_mode
+            blocks,
+            p_idx,
+            p_cnt,
+            primary.duration_minutes,
+            lunch_blocks,
+            band_mode,
+            allow_single_period_in_band_mode=allow_single_period_in_band_mode,
+            allow_cross_band_sessions=allow_cross_band_sessions,
         )
         r_q, q_start, q_end = _check_window(
-            blocks, q_idx, q_cnt, partner.duration_minutes, lunch_blocks, band_mode
+            blocks,
+            q_idx,
+            q_cnt,
+            partner.duration_minutes,
+            lunch_blocks,
+            band_mode,
+            allow_single_period_in_band_mode=allow_single_period_in_band_mode,
+            allow_cross_band_sessions=allow_cross_band_sessions,
         )
         back_to_back = p_end == q_start or q_end == p_start
         combined = r_p + r_q
@@ -267,7 +304,15 @@ class _ScheduleIndex:
         self.teacher_day_minutes: dict[tuple[str, int], int] = defaultdict(int)
         self.teacher_week_minutes: dict[str, int] = defaultdict(int)
         self.other_session_days: dict[str, set[int]] = defaultdict(set)
-        self.section_half_labs: dict[tuple[str, int, int], set[str]] = defaultdict(set)
+        self.group_half_labs: dict[tuple[str, str, int, int], set[str]] = defaultdict(set)
+        self.external_room_slots: dict[tuple[str, int], list[object]] = defaultdict(list)
+        self.external_teacher_slots: dict[tuple[str, int], list[object]] = defaultdict(list)
+        for b in getattr(data, "external_bookings", ()):
+            ek = (normalize_key(b.resource_key), int(b.day))
+            if b.resource_kind == "room":
+                self.external_room_slots[ek].append(b)
+            elif b.resource_kind == "teacher":
+                self.external_teacher_slots[ek].append(b)
 
         # Metric indices over ALL placements (for fast delta computation)
         self.all_group_day_pos: dict[tuple[str, int], Counter[int]] = defaultdict(Counter)
@@ -302,7 +347,7 @@ class _ScheduleIndex:
             self.other_session_days[normalize_key(s.code)].add(p.day)
             duration = max(0, p.end - p.start)
             entry = (p.start, p.end, p, s)
-            for t_name in s.teachers:
+            for t_name in booked_teachers(s):
                 tk = normalize_key(t_name)
                 self.teacher_slots[(tk, p.day)].append(entry)
                 self.teacher_day_minutes[(tk, p.day)] += duration
@@ -314,10 +359,12 @@ class _ScheduleIndex:
             if is_lab_session(s) and s_blk_idx is not None:
                 half = half_of_block(self.blocks, s_blk_idx)
                 b_key = lab_block_key(s, self.paired_keys)
+                grps = ("G1", "G2") if s.scope == "whole_section" else ((s.group or "G1").upper(),)
                 for sc in s.section_codes:
                     sk = normalize_key(sc)
                     if sk in self.section_keys:
-                        self.section_half_labs[(sk, p.day, half)].add(b_key)
+                        for grp in grps:
+                            self.group_half_labs[(sk, grp, p.day, half)].add(b_key)
 
     def _course_name(self, session: Session) -> str:
         c = self.data.courses.get(normalize_key(session.course_code))
@@ -407,8 +454,12 @@ class _ScheduleIndex:
             room_changes_delta += new_distinct - old_distinct
 
             sec = self.data.sections.get(sk)
-            if sec is not None and sec.home_room:
-                hk = normalize_key(sec.home_room)
+            eff_home_keys = (
+                {normalize_key(h) for h in sec.effective_home_rooms}
+                if sec is not None
+                else set()
+            )
+            if eff_home_keys:
                 old_rooms_moved = [
                     normalize_key(p.room_code)
                     for p, s in old_items
@@ -423,9 +474,11 @@ class _ScheduleIndex:
                     and len(s.section_codes) == 1
                     and normalize_key(s.section_codes[0]) == sk
                 ]
-                if any(r == hk for r in new_rooms_moved):
+                if any(r in eff_home_keys for r in new_rooms_moved):
                     uses_home = True
-                elif any(r == hk for r in old_rooms_moved) and all(r != hk for r in new_rooms_moved):
+                elif any(r in eff_home_keys for r in old_rooms_moved) and all(
+                    r not in eff_home_keys for r in new_rooms_moved
+                ):
                     leaves_home = True
 
         idle_delta = new_gaps - old_gaps
@@ -501,9 +554,20 @@ def _check_unit_slot(
                 f"{index._course_name(session)} already has another session on {day_name(day)}.",
             )
 
+        # 1b. Section reserved slots
+        for sc in session.section_codes:
+            sec_obj = data.sections.get(normalize_key(sc))
+            if sec_obj is None:
+                continue
+            for rslot in section_reserved_overlaps(sec_obj, day, start, end):
+                add(
+                    "section_reserved",
+                    f"Overlaps {sec_obj.code} reserved slot '{rslot.label}' on {day_name(day)} {_hhmm(rslot.start)}-{_hhmm(rslot.end)}.",
+                )
+
         # 2. Teacher availability + teacher_clash + accumulate workload
         duration = max(0, end - start)
-        for t_name in session.teachers:
+        for t_name in booked_teachers(session):
             tk = normalize_key(t_name)
             teacher = data.teachers.get(tk)
             if teacher is None:
@@ -535,6 +599,15 @@ def _check_unit_slot(
                         f"{teacher.name} is teaching {index._course_name(o_sess)} ({secs}) then.",
                     )
                     colliders.add((o_place.session_code, o_place.occurrence))
+
+            for b in index.external_teacher_slots.get((tk, day), ()):
+                if _overlap(start, end, b.start, b.end):
+                    stype = "Exam" if b.schedule_type == "exam" else "Class"
+                    add(
+                        "external_teacher_clash",
+                        f"Instructor {teacher.name} is booked by {b.holder_faculty} ({stype}) "
+                        f"on {day_name(b.day)}, {_hhmm(b.start)}-{_hhmm(b.end)}.",
+                    )
 
         # 3. Student group clash (merge identical per-group clashes for the same section & course)
         clashed_by_occ: dict[tuple[str, int], tuple[Session, list[str]]] = {}
@@ -571,19 +644,21 @@ def _check_unit_slot(
             verb = "has" if len(merged_labels) == 1 else "have"
             add("group_clash", f"{subject} {verb} {index._course_name(o_sess)} then.")
 
-        # 4. Lab mix (one_lab_per_half_day)
+        # 4. Lab mix (one_lab_per_half_day, per student group G1/G2)
         if getattr(data.settings, "one_lab_per_half_day", True) and is_lab_session(session):
             half = half_of_block(index.blocks, block_idx)
             b_key = lab_block_key(session, index.paired_keys)
             half_label = "afternoon" if half >= 1 else "morning"
+            grps = ("G1", "G2") if session.scope == "whole_section" else ((session.group or "G1").upper(),)
             for sc in session.section_codes:
                 sec_k = normalize_key(sc)
-                existing_labs = index.section_half_labs.get((sec_k, day, half), set())
-                if existing_labs and any(k != b_key for k in existing_labs):
-                    add(
-                        "lab_mix",
-                        f"{index._section_label(sc)} already has a lab on {day_name(day)} {half_label}.",
-                    )
+                for grp in grps:
+                    existing_labs = index.group_half_labs.get((sec_k, grp, day, half), set())
+                    if existing_labs and any(k != b_key for k in existing_labs):
+                        add(
+                            "lab_mix",
+                            f"{index._section_label(sc)} ({grp}) already has a lab on {day_name(day)} {half_label}.",
+                        )
 
     # 5. Teacher workload (checked after summing all members of the unit)
     for tk, add_min in added_day_minutes.items():
@@ -632,15 +707,18 @@ def _check_room_for_unit(
                     f"Room {room.code} holds {room.capacity}, below required {session.min_capacity}.",
                 )
             )
+        eff_types = room.effective_room_types
         if (
-            normalize_key(room.room_type) != normalize_key(session.required_room_type)
+            normalize_key(session.required_room_type)
+            not in {normalize_key(t) for t in eff_types}
             and "room_type" not in seen_kinds
         ):
             seen_kinds.add("room_type")
+            types_display = ", ".join(eff_types) if eff_types else room.room_type
             reasons.append(
                 BlockingReason(
                     "room_type",
-                    f"Room {room.code} is {room.room_type}, requires {session.required_room_type}.",
+                    f"Room {room.code} is {types_display}, requires {session.required_room_type}.",
                 )
             )
         missing = [
@@ -665,6 +743,17 @@ def _check_room_for_unit(
                             f"Room {room.code} is occupied by {index._course_name(o_sess)} then.",
                         )
                     )
+        for b in index.external_room_slots.get((rk, day), ()):
+            if _overlap(start, end, b.start, b.end) and "external_room_clash" not in seen_kinds:
+                seen_kinds.add("external_room_clash")
+                stype = "Exam" if b.schedule_type == "exam" else "Class"
+                reasons.append(
+                    BlockingReason(
+                        "external_room_clash",
+                        f"Room {room.code} is booked by {b.holder_faculty} ({stype}) "
+                        f"on {day_name(b.day)}, {_hhmm(b.start)}-{_hhmm(b.end)}.",
+                    )
+                )
 
     return reasons, colliders
 
@@ -706,6 +795,9 @@ def check_candidate_fast(
     if b_idx is None:
         return False, (BlockingReason("block", f"Unknown teaching block '{start_block}'."),)
 
+    allow_single = bool(getattr(data.settings, "allow_single_period_in_band_mode", True))
+    allow_cross = bool(getattr(data.settings, "allow_cross_band_sessions", False))
+
     all_reasons: list[BlockingReason] = []
     r_p, p_start, p_end = _check_window(
         index.blocks,
@@ -714,6 +806,8 @@ def check_candidate_fast(
         primary.duration_minutes,
         index.lunch_blocks,
         data.settings.band_mode,
+        allow_single_period_in_band_mode=allow_single,
+        allow_cross_band_sessions=allow_cross,
     )
     all_reasons.extend(r_p)
     unit: list[tuple[Session, int, int, int]] = [(primary, b_idx, p_start, p_end)]
@@ -739,6 +833,8 @@ def check_candidate_fast(
             partner.duration_minutes,
             index.lunch_blocks,
             data.settings.band_mode,
+            allow_single_period_in_band_mode=allow_single,
+            allow_cross_band_sessions=allow_cross,
         )
         all_reasons.extend(r_q)
         if half_of_block(index.blocks, b_idx) != half_of_block(index.blocks, q_idx):
@@ -761,6 +857,18 @@ def check_candidate_fast(
             all_reasons.append(BlockingReason("pair", "Lab pair must be back-to-back with no gap."))
         if normalize_key(room_code) != normalize_key(partner_place.room_code):
             all_reasons.append(BlockingReason("pair", "Lab pair must use the same lab room."))
+
+    parallel_partner_idxs = find_parallel_lab_partner_indices(data, placements, session_code, occurrence)
+    for pp_idx in parallel_partner_idxs:
+        pp_place = placements[pp_idx]
+        if (day, p_start, p_end) != (pp_place.day, pp_place.start, pp_place.end):
+            all_reasons.append(
+                BlockingReason(
+                    "parallel_lab",
+                    f"Parallel lab must run at the same time as {pp_place.session_code} ({day_name(pp_place.day)} {_hhmm(pp_place.start)}-{_hhmm(pp_place.end)}).",
+                )
+            )
+            break
 
     slot_reasons, _ = _check_unit_slot(index, unit, day)
     all_reasons.extend(slot_reasons)
@@ -812,13 +920,16 @@ def compute_feasible_moves(
     if is_pair and partner_place is not None and partner_session is not None:
         old_items.append((partner_place, partner_session))
 
-    # Determine section home room for best-first room ranking
-    home_room_key: str | None = None
+    # Determine section home room(s) for best-first room ranking
+    home_room_keys: frozenset[str] = frozenset()
     if not is_lab_session(primary) and len(primary.section_codes) == 1:
         sec = data.sections.get(normalize_key(primary.section_codes[0]))
-        if sec is not None and sec.home_room:
-            home_room_key = normalize_key(sec.home_room)
+        if sec is not None:
+            home_room_keys = frozenset(normalize_key(h) for h in sec.effective_home_rooms)
     current_room_key = normalize_key(primary_place.room_code)
+    allow_single = bool(getattr(data.settings, "allow_single_period_in_band_mode", True))
+    allow_cross = bool(getattr(data.settings, "allow_cross_band_sessions", False))
+    parallel_partner_idxs = find_parallel_lab_partner_indices(data, placements, session_code, occurrence)
 
     # Pre-filter statically compatible rooms for the moved unit
     unit_sessions = [primary] + ([partner_session] if is_pair and partner_session is not None else [])
@@ -831,7 +942,7 @@ def compute_feasible_moves(
 
     def _room_rank(room: Room) -> tuple[int, int, int, str]:
         rk = normalize_key(room.code)
-        is_home = 0 if (home_room_key is not None and rk == home_room_key) else 1
+        is_home = 0 if rk in home_room_keys else 1
         is_cur = 0 if rk == current_room_key else 1
         waste = max(0, room.capacity - req_cap)
         return (is_home, is_cur, waste, room.code.casefold())
@@ -858,8 +969,14 @@ def compute_feasible_moves(
         if other_sess is None:
             swap_cache[ck] = None
             return None
-        # Do not suggest swapping with a lab-pair member (would break pair rule)
+        # Do not suggest swapping with a lab-pair member or parallel-lab member
+        if parallel_partner_idxs:
+            swap_cache[ck] = None
+            return None
         if find_pair_partner_index(data, placements, other_place.session_code, other_place.occurrence) is not None:
+            swap_cache[ck] = None
+            return None
+        if find_parallel_lab_partner_indices(data, placements, other_place.session_code, other_place.occurrence):
             swap_cache[ck] = None
             return None
         # Quick O(1) static & window pre-screen before full swap_sessions() validation
@@ -887,6 +1004,8 @@ def compute_feasible_moves(
             primary.duration_minutes,
             index.lunch_blocks,
             data.settings.band_mode,
+            allow_single_period_in_band_mode=allow_single,
+            allow_cross_band_sessions=allow_cross,
         )
         w2, o_new_s, o_new_e = _check_window(
             index.blocks,
@@ -895,6 +1014,8 @@ def compute_feasible_moves(
             other_sess.duration_minutes,
             index.lunch_blocks,
             data.settings.band_mode,
+            allow_single_period_in_band_mode=allow_single,
+            allow_cross_band_sessions=allow_cross,
         )
         if w1 or w2:
             swap_cache[ck] = None
@@ -912,7 +1033,11 @@ def compute_feasible_moves(
                 # May be same day as another occurrence (unless that other occurrence IS other_ref, impossible since different session or check below)
                 if normalize_key(sess.code) != normalize_key(other_place.session_code):
                     return True
-            for t_name in sess.teachers:
+            for sc in sess.section_codes:
+                sec_obj = data.sections.get(normalize_key(sc))
+                if sec_obj is not None and section_reserved_overlaps(sec_obj, target_day, s_min, e_min):
+                    return True
+            for t_name in booked_teachers(sess):
                 tk = normalize_key(t_name)
                 t_obj = data.teachers.get(tk)
                 if t_obj is None or target_day not in t_obj.available_days:
@@ -926,6 +1051,9 @@ def compute_feasible_moves(
                         continue
                     if _overlap(s_min, e_min, os_, oe_):
                         return True
+                for b in index.external_teacher_slots.get((tk, target_day), ()):
+                    if _overlap(s_min, e_min, b.start, b.end):
+                        return True
             for grp in occupied_group_keys(sess):
                 gk = normalize_key(grp)
                 for os_, oe_, op_, _osess in index.group_slots.get((gk, target_day), ()):
@@ -937,6 +1065,9 @@ def compute_feasible_moves(
                 if (normalize_key(op_.session_code), op_.occurrence) == other_ref:
                     continue
                 if _overlap(s_min, e_min, os_, oe_):
+                    return True
+            for b in index.external_room_slots.get((target_room_k, target_day), ()):
+                if _overlap(s_min, e_min, b.start, b.end):
                     return True
             return False
 
@@ -1008,6 +1139,8 @@ def compute_feasible_moves(
                     partner_session,
                     index.lunch_blocks,
                     data.settings.band_mode,
+                    allow_single_period_in_band_mode=allow_single,
+                    allow_cross_band_sessions=allow_cross,
                 )
                 if p_idx is None or q_idx is None:
                     for r in win_reasons:
@@ -1053,6 +1186,8 @@ def compute_feasible_moves(
                     primary.duration_minutes,
                     index.lunch_blocks,
                     data.settings.band_mode,
+                    allow_single_period_in_band_mode=allow_single,
+                    allow_cross_band_sessions=allow_cross,
                 )
                 if win_reasons:
                     for r in win_reasons:
@@ -1083,10 +1218,21 @@ def compute_feasible_moves(
                 q_end = None
 
             slot_reasons, slot_colliders = _check_unit_slot(index, unit, day)
+            for pp_idx in parallel_partner_idxs:
+                pp_place = placements[pp_idx]
+                if (day, p_start, p_end) != (pp_place.day, pp_place.start, pp_place.end):
+                    slot_reasons.append(
+                        BlockingReason(
+                            "parallel_lab",
+                            f"Parallel lab must run at the same time as {pp_place.session_code} ({day_name(pp_place.day)} {_hhmm(pp_place.start)}-{_hhmm(pp_place.end)}).",
+                        )
+                    )
+                    break
 
             valid_rooms: list[ValidRoomOption] = []
             room_colliders: set[tuple[str, int]] = set()
             sample_room_clash_msg: str | None = None
+            sample_ext_room_msg: str | None = None
 
             if not slot_reasons:
                 if not compatible_rooms:
@@ -1111,6 +1257,17 @@ def compute_feasible_moves(
                                             f"(e.g. {room.code} has {index._course_name(o_sess)})."
                                         )
                                     break
+                            if not clashed:
+                                for b in index.external_room_slots.get((rk, day), ()):
+                                    if _overlap(u_start, u_end, b.start, b.end):
+                                        clashed = True
+                                        if sample_ext_room_msg is None:
+                                            stype = "Exam" if b.schedule_type == "exam" else "Class"
+                                            sample_ext_room_msg = (
+                                                f"Room {room.code} is booked by {b.holder_faculty} ({stype}) "
+                                                f"on {day_name(b.day)}, {_hhmm(b.start)}-{_hhmm(b.end)}."
+                                            )
+                                        break
                             if clashed:
                                 break
                         if not clashed:
@@ -1145,18 +1302,32 @@ def compute_feasible_moves(
                             valid_rooms.append(
                                 ValidRoomOption(
                                     room_code=room.code,
-                                    is_home_room=(home_room_key is not None and rk == home_room_key),
+                                    is_home_room=(rk in home_room_keys),
                                     is_current_room=(rk == current_room_key),
                                     quality_delta=q_delta,
                                 )
                             )
                     if not valid_rooms:
-                        slot_reasons.append(
-                            BlockingReason(
-                                "room_clash",
-                                sample_room_clash_msg or "All compatible rooms are booked then.",
+                        if sample_ext_room_msg is not None and sample_room_clash_msg is None:
+                            slot_reasons.append(
+                                BlockingReason("external_room_clash", sample_ext_room_msg)
                             )
-                        )
+                        else:
+                            if sample_room_clash_msg is not None:
+                                slot_reasons.append(
+                                    BlockingReason("room_clash", sample_room_clash_msg)
+                                )
+                            if sample_ext_room_msg is not None:
+                                slot_reasons.append(
+                                    BlockingReason("external_room_clash", sample_ext_room_msg)
+                                )
+                            if sample_room_clash_msg is None and sample_ext_room_msg is None:
+                                slot_reasons.append(
+                                    BlockingReason(
+                                        "room_clash",
+                                        "All compatible rooms are booked then.",
+                                    )
+                                )
 
             is_valid = len(slot_reasons) == 0 and len(valid_rooms) > 0
             if is_valid and not is_current:

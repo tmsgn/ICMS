@@ -1,6 +1,8 @@
 """Pure-Python exam scheduling engine (no importer, export, web, or DB imports)."""
 
+from .adjust import ExamAdjustResult, move_exam, swap_exams
 from .models import (
+    ExamExternalBooking,
     ExamImportData,
     ExamImportResult,
     ExamInvigilator,
@@ -22,6 +24,8 @@ from .validator import EXAM_VALIDATOR_KINDS, validate_exams
 
 __all__ = [
     "EXAM_VALIDATOR_KINDS",
+    "ExamAdjustResult",
+    "ExamExternalBooking",
     "ExamImportData",
     "ExamImportResult",
     "ExamInvigilator",
@@ -33,7 +37,9 @@ __all__ = [
     "ExamSlot",
     "ExamSolveResult",
     "exam_summary",
+    "move_exam",
     "solve_exams",
     "solve_exams_joint",
+    "swap_exams",
     "validate_exams",
 ]

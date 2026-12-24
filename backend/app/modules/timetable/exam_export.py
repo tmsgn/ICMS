@@ -6,6 +6,7 @@ from datetime import date, datetime
 from io import BytesIO
 import re
 from typing import Literal
+from xml.sax.saxutils import escape
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -82,6 +83,39 @@ def _sort_exam_placements(
     )
 
 
+def _short_semester_label(semester: str) -> str:
+    """Shorten verbose semester names so BDU flat-table 'Sem.' column never wraps mid-word."""
+    raw = " ".join((semester or "").strip().split())
+    if not raw:
+        return "I"
+    norm = raw.casefold().rstrip(".")
+    mapping = {
+        "semester i": "I",
+        "semester 1": "I",
+        "sem i": "I",
+        "sem 1": "I",
+        "i": "I",
+        "semester ii": "II",
+        "semester 2": "II",
+        "sem ii": "II",
+        "sem 2": "II",
+        "ii": "II",
+        "semester iii": "III",
+        "semester 3": "III",
+        "sem iii": "III",
+        "sem 3": "III",
+        "iii": "III",
+        "summer": "Sum.",
+        "sum": "Sum.",
+        "kiremt": "Sum.",
+    }
+    if norm in mapping:
+        return mapping[norm]
+    if norm.startswith("semester "):
+        return raw[len("semester ") :].strip() or "I"
+    return raw
+
+
 def _bdu_flat_rows(
     data: ExamImportData, placements: tuple[ExamPlacement, ...]
 ) -> list[dict[str, object]]:
@@ -90,7 +124,7 @@ def _bdu_flat_rows(
     slots_by_code = {normalize_key(s.code): s for s in data.slots}
     day_order = {normalize_key(d): i for i, d in enumerate(data.settings.exam_days)}
     slot_order = {normalize_key(s.code): (s.order, s.code) for s in data.slots}
-    sem_text = (data.settings.semester or "I").strip() or "I"
+    sem_text = _short_semester_label(data.settings.semester)
     use_eth = bool(data.settings.use_ethiopian_clock)
 
     rows: list[dict[str, object]] = []
@@ -138,6 +172,7 @@ def export_exam_pdf(
     report: ValidationReport | None = None,
     is_draft: bool = False,
     layout: ExamPdfLayout = "full",
+    faculty_name: str | None = None,
 ) -> bytes:
     """Build BDU-style A4 landscape Exam Schedule PDF (refused if violations > 0).
 
@@ -161,8 +196,16 @@ def export_exam_pdf(
     title_style = ParagraphStyle(
         "ExamTitle", fontName="Times-Bold", fontSize=14, leading=18, alignment=1
     )
+    org_style = ParagraphStyle(
+        "ExamOrg", fontName="Times-Bold", fontSize=10, leading=13, alignment=1, textColor=colors.HexColor("#1F3864")
+    )
     sub_style = ParagraphStyle(
         "ExamSub", fontName="Times-Bold", fontSize=11, leading=14, alignment=1
+    )
+    org_header = (
+        escape(f"Bahir Dar University — {faculty_name.strip()}")
+        if faculty_name and faculty_name.strip()
+        else None
     )
     cell_style = ParagraphStyle(
         "ExamCell", fontName="Times-Roman", fontSize=9, leading=11
@@ -213,6 +256,8 @@ def export_exam_pdf(
                 show_outline=True,
             )
         )
+        if org_header:
+            story.append(Paragraph(org_header, org_style))
         story.append(Paragraph(data.settings.title, title_style))
         story.append(Paragraph("Examination Schedule (Department / Year / Section)", sub_style))
 
@@ -231,6 +276,8 @@ def export_exam_pdf(
             d_rows = rows_by_dept[dept_name]
             if not first_dept:
                 story.append(PageBreak())
+                if org_header:
+                    story.append(Paragraph(org_header, org_style))
                 story.append(Paragraph(data.settings.title, title_style))
                 story.append(Paragraph(f"Department: {dept_name}", sub_style))
             bm_key = f"exam_bdu_dept_{d_idx}_{re.sub(r'[^a-z0-9]+', '_', dept_name.lower())}"
@@ -287,7 +334,7 @@ def export_exam_pdf(
             story.append(
                 _make_table(
                     tbl_rows,
-                    [95, 38, 38, 42, 82, 235, 78, 62, 130],
+                    [95, 36, 40, 42, 82, 235, 78, 62, 130],
                     extra_styles=span_styles,
                 )
             )
@@ -301,6 +348,7 @@ def export_exam_pdf(
                     group_title="Master Schedule",
                     show_outline=True,
                 ),
+                *([Paragraph(org_header, org_style)] if org_header else []),
                 Paragraph(data.settings.title, title_style),
                 Paragraph("Master Examination Schedule", sub_style),
             ]
@@ -358,6 +406,8 @@ def export_exam_pdf(
                 )
             )
             first_section_bookmark = False
+            if org_header:
+                story.append(Paragraph(org_header, org_style))
             story.append(Paragraph(data.settings.title, title_style))
             story.append(Paragraph(f"Section: {section.display_name}", sub_style))
             sec_rows = [
@@ -383,6 +433,8 @@ def export_exam_pdf(
             story.append(_make_table(sec_rows, [110, 140, 310, 100, 140]))
 
     if not story:
+        if org_header:
+            story.append(Paragraph(org_header, org_style))
         story.append(Paragraph(data.settings.title, title_style))
         story.append(Paragraph("No scheduled exams.", sub_style))
 
@@ -444,6 +496,7 @@ def export_exam_excel(
     version: int | None = None,
     report: ValidationReport | None = None,
     layout: ExamExcelLayout = "master",
+    faculty_name: str | None = None,
 ) -> bytes:
     """Export validated exam schedule to Excel (refused if violations > 0).
 
@@ -461,10 +514,15 @@ def export_exam_excel(
         raise ExportRefused(checked)
 
     wb = Workbook()
+    org_prefix = (
+        f"Bahir Dar University — {faculty_name.strip()} — "
+        if faculty_name and faculty_name.strip()
+        else ""
+    )
     wb.properties.title = (
-        f"{data.settings.title} Version {version}"
+        f"{org_prefix}{data.settings.title} Version {version}"
         if version is not None
-        else data.settings.title
+        else f"{org_prefix}{data.settings.title}"
     )
     ws = wb.active
 
@@ -556,7 +614,16 @@ def export_exam_excel(
         # Dual Ethiopian/Gregorian generation footer row
         footer_row = last_data_row + 2
         version_tag = f" | Version {version}" if version is not None else ""
-        ws.cell(footer_row, 1, f"Generated {_dual_generated_date()}{version_tag} · Approved (0 violations)")
+        org_footer = (
+            f"Bahir Dar University — {faculty_name.strip()} · "
+            if faculty_name and faculty_name.strip()
+            else ""
+        )
+        ws.cell(
+            footer_row,
+            1,
+            f"{org_footer}Generated {_dual_generated_date()}{version_tag} · Approved (0 violations)",
+        )
         ws.cell(footer_row, 1).font = Font(italic=True, size=9, color="4B5563")
 
         widths = [18, 8, 8, 8, 14, 34, 14, 10, 16]
@@ -601,6 +668,20 @@ def export_exam_excel(
         for col_idx in range(1, 10):
             ws.cell(1, col_idx).font = Font(bold=True)
             ws.column_dimensions[get_column_letter(col_idx)].width = 18
+
+        footer_row = len(sorted_placements) + 3
+        version_tag = f" | Version {version}" if version is not None else ""
+        org_footer = (
+            f"Bahir Dar University — {faculty_name.strip()} · "
+            if faculty_name and faculty_name.strip()
+            else ""
+        )
+        ws.cell(
+            footer_row,
+            1,
+            f"{org_footer}Master Exam Schedule · Generated {_dual_generated_date()}{version_tag} · Approved (0 violations)",
+        )
+        ws.cell(footer_row, 1).font = Font(italic=True, size=9, color="4B5563")
 
     output = BytesIO()
     wb.save(output)

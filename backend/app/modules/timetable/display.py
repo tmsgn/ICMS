@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .engine.exam import ExamImportData
 from .engine.keys import normalize_key
 from .engine.models import ImportData, Placement
 from .engine.rules import day_name
@@ -36,6 +37,11 @@ RULE_LABELS: dict[str, str] = {
     "band": "Outside allowed teaching band",
     "pair": "Lab pair must stay together",
     "lab_mix": "Only one lab allowed per half-day",
+    "parallel_lab": "Parallel labs must run at the same time",
+    "section_reserved": "Overlaps section reserved slot",
+    "external_room_clash": "Room booked by another faculty",
+    "external_teacher_clash": "Instructor booked by another faculty",
+    "external_invigilator_clash": "Invigilator booked by another faculty",
     # Exam validator (additional kinds)
     "unknown_exam": "Unknown exam",
     "unknown_section": "Unknown section",
@@ -44,6 +50,8 @@ RULE_LABELS: dict[str, str] = {
     "room_time_overlap": "Room time overlap",
     "invigilator_time_overlap": "Invigilator time overlap",
     "allowed_slot": "Exam placed outside allowed shift",
+    "fixed_slot": "Exam moved from pinned date/shift",
+    "sunday_exam": "Sunday exam not allowed",
     "min_rest_days": "Insufficient rest days between exams",
     "section_daily_limit": "Section exceeds daily exam limit",
     "common_course_sync": "Common-course exams not synchronized",
@@ -104,8 +112,8 @@ def format_time_range(data: ImportData | None, start_min: int, end_min: int) -> 
             e_lbl = block_label(data, end_blk)
             if start_blk == end_blk:
                 return f"{s_lbl} EC"
-            s_part = s_lbl.split("-")[0]
-            e_part = e_lbl.split("-")[-1]
+            s_part = re.split(r"[-–]", s_lbl)[0].strip()
+            e_part = re.split(r"[-–]", e_lbl)[-1].strip()
             return f"{s_part}-{e_part} EC"
     start_pair = DEFAULT_ETHIOPIAN_BY_START.get(start_min)
     end_pair = DEFAULT_ETHIOPIAN_BY_START.get(end_min - 60)
@@ -145,18 +153,263 @@ def format_violation_message(raw_message: str, data: ImportData | None = None) -
     return text
 
 
+def _exam_descriptor(data: ExamImportData | None, exam_code: str) -> str:
+    """Return a human-readable exam label such as 'CS2-DCCN (CS-2A)'."""
+    if data is None:
+        return exam_code
+    target_k = normalize_key(exam_code)
+    exam = next((e for e in data.exams if normalize_key(e.code) == target_k), None)
+    if exam is None:
+        return exam_code
+    base = (exam.course_code or exam.course_name or exam.code).strip()
+    secs: list[str] = []
+    for raw_sec in exam.section_codes:
+        sec_obj = data.sections.get(normalize_key(raw_sec))
+        secs.append(sec_obj.code if sec_obj is not None else raw_sec.strip())
+    secs = [s for s in secs if s]
+    return f"{base} ({', '.join(secs)})" if secs else base
+
+
+def _exam_slot_display(data: ExamImportData | None, slot_code: str) -> str:
+    if data is None:
+        return slot_code.upper()
+    sk = normalize_key(slot_code)
+    slot = next((s for s in data.slots if normalize_key(s.code) == sk), None)
+    if slot is None:
+        return slot_code.upper()
+    return (slot.label or slot.code).strip()
+
+
+def _exam_room_display(data: ExamImportData | None, room_code: str) -> str:
+    if data is None:
+        return room_code.upper()
+    rk = normalize_key(room_code)
+    room = data.rooms.get(rk)
+    if room is not None:
+        return room.code
+    return room_code.upper()
+
+
+def _exam_day_display(data: ExamImportData | None, day_token: str) -> str:
+    if data is None:
+        return day_token
+    dk = normalize_key(day_token)
+    for d in data.settings.exam_days:
+        if normalize_key(d) == dk:
+            return d
+    return day_token
+
+
+def format_exam_violation_display(
+    kind: str,
+    message: str,
+    data: ExamImportData | None = None,
+) -> str:
+    """Format an exam validator message for officers without altering engine output.
+
+    Preserves exam day labels (never rewrites 'Day 1' to 'Monday').
+    Replaces normalized lowercase room/section/invigilator/slot keys and raw
+    ``EX-...`` exam codes with canonical human-readable labels.
+    """
+    text = message
+
+    room_map: dict[str, str] = {}
+    section_map: dict[str, str] = {}
+    invig_map: dict[str, str] = {}
+    slot_map: dict[str, str] = {}
+    day_map: dict[str, str] = {}
+    group_map: dict[str, str] = {}
+    exam_map: dict[str, str] = {}
+
+    if data is not None:
+        for rk, room in data.rooms.items():
+            room_map[normalize_key(rk)] = room.code
+            room_map[normalize_key(room.code)] = room.code
+        for sk, sec in data.sections.items():
+            section_map[normalize_key(sk)] = sec.code
+            section_map[normalize_key(sec.code)] = sec.code
+        for ik, inv in data.invigilators.items():
+            invig_map[normalize_key(ik)] = inv.name
+            invig_map[normalize_key(inv.name)] = inv.name
+        for sl in data.slots:
+            slot_map[normalize_key(sl.code)] = (sl.label or sl.code).strip()
+        for d in data.settings.exam_days:
+            day_map[normalize_key(d)] = d
+        for ex in data.exams:
+            exam_map[ex.code] = _exam_descriptor(data, ex.code)
+            if ex.common_group.strip():
+                group_map[normalize_key(ex.common_group)] = ex.common_group.strip()
+
+    # 1. Room / Section / Invigilator / Common group quoted keys
+    def _rep_room(match: re.Match[str]) -> str:
+        raw = match.group(1)
+        canonical = room_map.get(normalize_key(raw))
+        if canonical:
+            return f"Room {canonical}"
+        if raw == raw.lower() and any(ch.isalpha() for ch in raw):
+            return f"Room {raw.upper()}"
+        return f"Room {raw}"
+
+    def _rep_section(match: re.Match[str]) -> str:
+        raw = match.group(1)
+        canonical = section_map.get(normalize_key(raw))
+        if canonical:
+            return f"Section {canonical}"
+        if raw == raw.lower() and any(ch.isalpha() for ch in raw):
+            return f"Section {raw.upper()}"
+        return f"Section {raw}"
+
+    def _rep_invig(match: re.Match[str]) -> str:
+        raw = match.group(1)
+        canonical = invig_map.get(normalize_key(raw))
+        return f"Invigilator {canonical}" if canonical else f"Invigilator '{raw}'"
+
+    def _rep_group(match: re.Match[str]) -> str:
+        raw = match.group(1)
+        canonical = group_map.get(normalize_key(raw))
+        if canonical:
+            return f"Common exam group {canonical}"
+        if raw == raw.lower() and any(ch.isalpha() for ch in raw):
+            return f"Common exam group {raw.upper()}"
+        return f"Common exam group {raw}"
+
+    text = re.sub(r"\bRoom '([^']+)'", _rep_room, text)
+    text = re.sub(r"\bSection '([^']+)'", _rep_section, text)
+    text = re.sub(r"\bInvigilator '([^']+)'", _rep_invig, text)
+    text = re.sub(r"\bCommon exam group '([^']+)'", _rep_group, text)
+
+    # Also clean "uses room 'xxx'" style references
+    text = re.sub(
+        r"(\buses room ')([^']+)'",
+        lambda m: (
+            f"uses room {room_map[normalize_key(m.group(2))]}"
+            if normalize_key(m.group(2)) in room_map
+            else m.group(0)
+        ),
+        text,
+    )
+
+    # 2. Common-course sync detail: CODE@DAY/SLOT -> CODE on DAY, SLOT_LABEL
+    def _rep_at_day_slot(match: re.Match[str]) -> str:
+        raw_day = match.group(1)
+        raw_slot = match.group(2)
+        d_disp = day_map.get(normalize_key(raw_day), raw_day)
+        s_disp = slot_map.get(normalize_key(raw_slot), raw_slot.upper())
+        return f" on {d_disp}, {s_disp}"
+
+    text = re.sub(r"@([^,;]+)/([^\s,./;)]+)", _rep_at_day_slot, text)
+
+    # 3. "on <day> (<slot>)" -> "on <day>, <slot_label>" (avoids double parentheses)
+    def _rep_on_day_slot(match: re.Match[str]) -> str:
+        raw_day = match.group(1).strip()
+        raw_slot = match.group(2).strip()
+        d_disp = day_map.get(normalize_key(raw_day), raw_day)
+        s_disp = slot_map.get(normalize_key(raw_slot))
+        if s_disp is not None:
+            return f"on {d_disp}, {s_disp}"
+        # Fallback for unknown slot code when data is absent (e.g. "(s3)" -> "S3")
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,8}", raw_slot) and raw_slot.lower() == raw_slot and re.search(r"\d", raw_slot):
+            return f"on {d_disp}, {raw_slot.upper()}"
+        return match.group(0)
+
+    text = re.sub(r"\bon\s+([^():,]+?)\s*\(([^()]+)\)", _rep_on_day_slot, text)
+
+    # 4. Quoted slot references: "slot 's3'" -> "slot Afternoon (8:00-9:30 EC)"
+    def _rep_slot_quoted(match: re.Match[str]) -> str:
+        prefix, raw_slot = match.group(1), match.group(2)
+        s_disp = slot_map.get(normalize_key(raw_slot))
+        if s_disp is not None:
+            return f"{prefix}{s_disp}"
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,8}", raw_slot) and raw_slot.lower() == raw_slot and re.search(r"\d", raw_slot):
+            return f"{prefix}{raw_slot.upper()}"
+        return match.group(0)
+
+    text = re.sub(r"(\bslot\s+)'([^']+)'", _rep_slot_quoted, text)
+
+    # 5. Standalone parenthesized slot codes like "(s3)" or "(S3)"
+    def _rep_paren_slot(match: re.Match[str]) -> str:
+        inner = match.group(1).strip()
+        s_disp = slot_map.get(normalize_key(inner))
+        if s_disp is not None:
+            return f"({s_disp})"
+        if re.fullmatch(r"[a-z]+\d+", inner):
+            return f"({inner.upper()})"
+        return match.group(0)
+
+    text = re.sub(r"\(([^()]+)\)", _rep_paren_slot, text)
+
+    # 6. Replace "allowed shift(s) (S1, S2)" tokens with human slot labels
+    def _rep_allowed_list(match: re.Match[str]) -> str:
+        raw_items = [p.strip() for p in match.group(1).split(",") if p.strip()]
+        mapped = [slot_map.get(normalize_key(p), p.upper() if re.fullmatch(r"[a-z]+\d+", p) else p) for p in raw_items]
+        return f"allowed shift(s) ({', '.join(mapped)})"
+
+    text = re.sub(r"allowed shift\(s\) \(([^)]+)\)", _rep_allowed_list, text)
+
+    # 7. Restore canonical exam day casing inside "on <day>" when present
+    if day_map:
+        for dk, canonical_day in sorted(day_map.items(), key=lambda kv: len(kv[0]), reverse=True):
+            if dk != canonical_day:
+                text = re.sub(
+                    rf"(?<![A-Za-z0-9]){re.escape(dk)}(?![A-Za-z0-9])",
+                    canonical_day,
+                    text,
+                    flags=re.IGNORECASE,
+                )
+
+    # 8. Replace known exam codes (quoted and unquoted), longest first so prefixes never clobber
+    for raw_code in sorted(exam_map, key=len, reverse=True):
+        label = exam_map[raw_code]
+        pat = re.compile(
+            rf"'(?i:{re.escape(raw_code)})'|(?<![A-Za-z0-9_-]){re.escape(raw_code)}(?![A-Za-z0-9_-])",
+            flags=re.IGNORECASE,
+        )
+        text = pat.sub(label, text)
+
+    return text
+
+
+def format_exam_move_success(
+    data: ExamImportData,
+    exam_code: str,
+    day: str,
+    slot_code: str,
+    room_code: str,
+    *,
+    move_common_group: bool = False,
+) -> str:
+    exam_disp = _exam_descriptor(data, exam_code)
+    day_disp = _exam_day_display(data, day)
+    slot_disp = _exam_slot_display(data, slot_code)
+    room_disp = _exam_room_display(data, room_code)
+    grp_part = " and common-course group" if move_common_group else ""
+    return f"Moved {exam_disp}{grp_part} to {day_disp}, {slot_disp} in {room_disp} (0 violations)."
+
+
+def format_exam_swap_success(
+    data: ExamImportData,
+    exam_code_a: str,
+    exam_code_b: str,
+) -> str:
+    return (
+        f"Swapped {_exam_descriptor(data, exam_code_a)} and "
+        f"{_exam_descriptor(data, exam_code_b)} (0 violations)."
+    )
+
+
 def format_violation(
     kind: str,
     message: str,
-    data: ImportData | None = None,
+    data: ImportData | ExamImportData | None = None,
     *,
     schedule_type: str = "class",
 ) -> dict[str, str]:
-    display_msg = (
-        message
-        if schedule_type == "exam"
-        else format_violation_message(message, data)
-    )
+    if schedule_type == "exam":
+        exam_data = data if isinstance(data, ExamImportData) else None
+        display_msg = format_exam_violation_display(kind, message, exam_data)
+    else:
+        class_data = data if isinstance(data, ImportData) else None
+        display_msg = format_violation_message(message, class_data)
     return {
         "kind": kind,
         "rule_label": rule_label(kind),
@@ -223,6 +476,13 @@ def enrich_class_placement(placement: Placement, data: ImportData | None) -> dic
         "session_type": session_type,
         "group": group,
         "pair_key": (session.pair_key or None) if session else None,
+        "parallel_lab_key": (session.parallel_lab_key or None) if session else None,
+        "teacher_roles": (
+            {name: role for name, role in session.teacher_roles}
+            if (session and session.teacher_roles)
+            else {}
+        ),
+        "instructor_attends_lab": bool(session.instructor_attends_lab) if session else True,
         "is_combined": bool(session and len(session.section_codes) > 1),
         "sections": sections,
         "teachers": teachers,

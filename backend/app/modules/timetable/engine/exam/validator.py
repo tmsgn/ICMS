@@ -1,17 +1,21 @@
-"""Independent exam placement validator (17 rule kinds). Never reads solver variables."""
+"""Independent exam placement validator (21 rule kinds). Never reads solver variables."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 
+from ..ethiopian import ethiopian_to_jdn, ethiopian_weekday, try_parse_ethiopian_date
 from ..keys import normalize_key
 from ..validator import ValidationReport, Violation
 from .models import (
+    ExamExternalBooking,
     ExamImportData,
     ExamItem,
     ExamPlacement,
+    ExamSlot,
     effective_exam_capacity,
     exam_day_positions,
+    slot_time_window,
     slots_overlap,
 )
 
@@ -23,6 +27,8 @@ EXAM_VALIDATOR_KINDS = (
     "day",
     "slot",
     "allowed_slot",
+    "fixed_slot",
+    "sunday_exam",
     "room",
     "room_capacity",
     "room_clash",
@@ -33,7 +39,32 @@ EXAM_VALIDATOR_KINDS = (
     "invigilator_clash",
     "invigilator_time_overlap",
     "invigilator_availability",
+    "external_room_clash",
+    "external_invigilator_clash",
 )
+
+
+def _canonical_exam_day_key(raw: str) -> str:
+    ed = try_parse_ethiopian_date(raw)
+    if ed is not None:
+        return f"eth:{ed.year}-{ed.month}-{ed.day}"
+    return normalize_key(raw)
+
+
+def _booking_overlaps_slot(
+    booking: ExamExternalBooking, slot: ExamSlot | None, default_dur: int
+) -> bool:
+    if booking.start_minute >= 0 and booking.end_minute > booking.start_minute:
+        if slot is not None:
+            sw = slot_time_window(slot, default_dur)
+            if sw is not None:
+                return sw[0] < booking.end_minute and booking.start_minute < sw[1]
+        if booking.slot_code and slot is not None:
+            return normalize_key(booking.slot_code) == normalize_key(slot.code)
+        return False
+    if booking.slot_code and slot is not None:
+        return normalize_key(booking.slot_code) == normalize_key(slot.code)
+    return False
 
 
 def validate_exams(
@@ -84,6 +115,14 @@ def validate_exams(
 
         if dk not in valid_days:
             add("day", f"Exam '{exam.code}' is on unknown exam day '{p.day}'.")
+        else:
+            ed = try_parse_ethiopian_date(p.day)
+            if ed is not None and ethiopian_weekday(ed) == "Sunday":
+                add(
+                    "sunday_exam",
+                    f"Exam '{exam.code}' is scheduled on Sunday '{p.day}'; "
+                    "Sunday exams are not allowed (Saturday is allowed).",
+                )
         if sk not in valid_slots:
             add("slot", f"Exam '{exam.code}' uses unknown slot '{p.slot_code}'.")
         elif exam.allowed_slot_codes:
@@ -93,6 +132,22 @@ def validate_exams(
                     "allowed_slot",
                     f"Exam '{exam.code}' is placed in slot '{p.slot_code}', outside allowed shift(s) "
                     f"({', '.join(exam.allowed_slot_codes)}).",
+                )
+
+        if exam.fixed_day and exam.fixed_day.strip():
+            if dk != normalize_key(exam.fixed_day):
+                add(
+                    "fixed_slot",
+                    f"Exam '{exam.code}' is placed on day '{p.day}', "
+                    f"but is pinned to day '{exam.fixed_day}'.",
+                )
+
+        if exam.fixed_slot_code and exam.fixed_slot_code.strip():
+            if sk != normalize_key(exam.fixed_slot_code):
+                add(
+                    "fixed_slot",
+                    f"Exam '{exam.code}' is placed in slot '{p.slot_code}', "
+                    f"but is pinned to slot '{exam.fixed_slot_code}'.",
                 )
 
         room = data.rooms.get(rk)
@@ -236,5 +291,45 @@ def validate_exams(
                 "common_course_sync",
                 f"Common exam group '{group_k}' does not share one date & time: {detail}.",
             )
+
+    ext_bookings = getattr(data, "external_bookings", ())
+    if ext_bookings:
+        room_ext: dict[tuple[str, str], list[ExamExternalBooking]] = defaultdict(list)
+        invig_ext: dict[tuple[str, str], list[ExamExternalBooking]] = defaultdict(list)
+        for b in ext_bookings:
+            key = (normalize_key(b.resource_key), _canonical_exam_day_key(b.day))
+            if b.resource_kind == "room":
+                room_ext[key].append(b)
+            elif b.resource_kind == "invigilator":
+                invig_ext[key].append(b)
+
+        for p, exam in valid_rows:
+            rk = normalize_key(p.room_code)
+            sk = normalize_key(p.slot_code)
+            slot_obj = valid_slots.get(sk)
+            slot_lbl = (slot_obj.label or slot_obj.code) if slot_obj is not None else p.slot_code
+            day_key = _canonical_exam_day_key(p.day)
+            room_obj = data.rooms.get(rk)
+            room_disp = room_obj.code if room_obj is not None else p.room_code
+            for b in room_ext.get((rk, day_key), ()):
+                if _booking_overlaps_slot(b, slot_obj, default_dur):
+                    stype = "Class" if b.schedule_type == "class" else "Exam"
+                    add(
+                        "external_room_clash",
+                        f"Room '{room_disp}' is booked by {b.holder_faculty} ({stype}) "
+                        f"on {p.day} ({slot_lbl}).",
+                    )
+            for inv_name in exam.invigilators:
+                ik = normalize_key(inv_name)
+                inv_obj = data.invigilators.get(ik)
+                inv_disp = inv_obj.name if inv_obj is not None else inv_name
+                for b in invig_ext.get((ik, day_key), ()):
+                    if _booking_overlaps_slot(b, slot_obj, default_dur):
+                        stype = "Class" if b.schedule_type == "class" else "Exam"
+                        add(
+                            "external_invigilator_clash",
+                            f"Invigilator '{inv_disp}' is booked by {b.holder_faculty} ({stype}) "
+                            f"on {p.day} ({slot_lbl}).",
+                        )
 
     return ValidationReport(tuple(violations))

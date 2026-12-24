@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit import AuditLog
 from app.core.db import Base, build_engine, get_db
+from app.core.faculties import get_or_create_default_faculty
 import app.core.models  # noqa: F401
 from app.core.roles import (
     ROLE_ADMIN,
@@ -56,6 +57,7 @@ def dragdrop_env(tmp_path: Path):
     application.dependency_overrides[get_db] = _override
     db = Local()
     try:
+        computing = get_or_create_default_faculty(db)
         tokens: dict[str, dict[str, str]] = {}
         users: dict[str, User] = {}
         for role in (
@@ -70,6 +72,7 @@ def dragdrop_env(tmp_path: Path):
                 email=None,
                 password_hash=hash_password("Pass!123"),
                 role=role,
+                faculty_id=computing.id if role == ROLE_TIMETABLE_OFFICER else None,
                 is_active=True,
             )
             db.add(u)
@@ -80,6 +83,7 @@ def dragdrop_env(tmp_path: Path):
 
         # Seed rich synthetic term (lab pair, combined lecture, co-teachers, weekly_frequency=2)
         term = TTTerm(
+            faculty_id=computing.id,
             name="DragDrop Term",
             academic_year="2026/27",
             semester="1",
@@ -619,11 +623,13 @@ def test_real_sample_api_feasible_moves_under_500ms(tmp_path: Path) -> None:
     application.dependency_overrides[get_db] = _override
     db = Local()
     try:
+        computing = get_or_create_default_faculty(db)
         u = User(
             username="perf_officer",
             email=None,
             password_hash=hash_password("Pass!123"),
             role=ROLE_TIMETABLE_OFFICER,
+            faculty_id=computing.id,
             is_active=True,
         )
         db.add(u)
@@ -634,6 +640,7 @@ def test_real_sample_api_feasible_moves_under_500ms(tmp_path: Path) -> None:
         parsed = read_workbook(REAL_SAMPLE)
         assert parsed.ok and parsed.data is not None
         term = TTTerm(
+            faculty_id=computing.id,
             name="Real Sample Perf",
             academic_year="2026/27",
             semester="1",

@@ -157,7 +157,11 @@ export function AppShell() {
 
         <div className="sidebar-footer">
           <div>Bahir Dar University</div>
-          <div>Faculty of Computing</div>
+          <div>
+            {user?.role === "admin"
+              ? "All Faculties"
+              : user?.faculty_name || user?.faculty_code || "Staff Operations"}
+          </div>
         </div>
       </aside>
 
@@ -178,6 +182,21 @@ export function AppShell() {
                 <span className="topbar-role" title={user.role}>
                   {ROLE_LABELS[user.role] ?? user.role}
                 </span>
+                {(user.role === "admin" || user.faculty_name || user.faculty_code) && (
+                  <span
+                    className="badge badge-neutral topbar-faculty-badge"
+                    data-testid="topbar-faculty-badge"
+                    title={
+                      user.role === "admin"
+                        ? "Access to all faculties"
+                        : user.faculty_code ?? undefined
+                    }
+                  >
+                    {user.role === "admin"
+                      ? "All Faculties"
+                      : user.faculty_name || user.faculty_code}
+                  </span>
+                )}
               </div>
             )}
             <button

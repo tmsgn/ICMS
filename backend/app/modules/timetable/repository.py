@@ -5,10 +5,18 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from dataclasses import replace
+
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.audit import log_audit
+from app.core.faculties import Faculty
+
+from .campus import campus_publish_lock
+from .engine.ethiopian import ethiopian_to_gregorian, try_parse_ethiopian_date
 from .engine.exam import (
+    ExamExternalBooking,
     ExamImportData,
     ExamInvigilator,
     ExamItem,
@@ -18,12 +26,15 @@ from .engine.exam import (
     ExamSettings,
     ExamSlot,
     ExamSolveResult,
+    validate_exams,
 )
 from .engine.keys import normalize_key
 from .engine.models import (
     Course,
+    ExternalBooking,
     ImportData,
     Placement,
+    ReservedSlot,
     Room,
     Section,
     Session as EngineSession,
@@ -32,7 +43,7 @@ from .engine.models import (
     TimeBlock,
 )
 from .engine.solver import SolveResult
-from .engine.validator import ValidationReport
+from .engine.validator import ValidationReport, validate
 from .engine.versions import MAX_KEPT_VERSIONS, VersionCandidate, select_version_to_drop
 from .models import (
     TTCourse,
@@ -59,20 +70,349 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def get_or_create_department(db: Session, name: str, *, code: str | None = None) -> TTDepartment:
+def get_or_create_department(
+    db: Session,
+    name: str,
+    *,
+    code: str | None = None,
+    faculty_id: int | None = None,
+) -> TTDepartment:
     clean_name = name.strip() or "General"
     clean_code = (code or normalize_key(clean_name).replace(" ", "_").upper())[:64]
-    existing = db.scalar(select(TTDepartment).where(TTDepartment.code == clean_code))
+    stmt = select(TTDepartment).where(TTDepartment.code == clean_code)
+    if faculty_id is not None:
+        stmt = stmt.where(TTDepartment.faculty_id == faculty_id)
+    else:
+        stmt = stmt.where(TTDepartment.faculty_id.is_(None))
+    existing = db.scalar(stmt)
     if existing is not None:
         return existing
-    dept = TTDepartment(code=clean_code, name=clean_name)
+    dept = TTDepartment(faculty_id=faculty_id, code=clean_code, name=clean_name)
     db.add(dept)
     db.flush()
     return dept
 
 
+class CrossFacultyConflictError(ValueError):
+    """Raised when publishing a version collides with another faculty's published schedule."""
+
+    def __init__(self, message: str, *, report: ValidationReport, schedule_type: str) -> None:
+        super().__init__(message)
+        self.report = report
+        self.schedule_type = schedule_type
+
+
+def _offering_booked_teachers(offering: TTOffering) -> list[TTTeacher]:
+    """Return teachers hard-booked for ``offering`` (honoring ``instructor_attends_lab=False``)."""
+    teachers = list(offering.teachers)
+    if (
+        (offering.session_type or "").casefold() in {"lab", "prac", "practical"}
+        and not bool(offering.instructor_attends_lab)
+    ):
+        role_map = {
+            normalize_key(str(k)): str(v).strip().casefold()
+            for k, v in (offering.teacher_roles or {}).items()
+        }
+        ta_objs = [t for t in teachers if role_map.get(normalize_key(t.name)) == "ta"]
+        if ta_objs:
+            return ta_objs
+    return teachers
+
+
+def load_cross_faculty_bookings(
+    db: Session,
+    term: TTTerm,
+    *,
+    schedule_type: str = "class",
+    target_exam_days: tuple[str, ...] = (),
+) -> tuple[ExternalBooking, ...] | tuple[ExamExternalBooking, ...]:
+    """Load published bookings from ALL other faculties in the same (academic_year, semester)."""
+    year_norm = (term.academic_year or "").strip().casefold()
+    sem_norm = (term.semester or "").strip().casefold()
+    if not year_norm or not sem_norm:
+        return ()
+
+    # Build local resource maps keyed by campus_room_id / campus_lecturer_id
+    local_rooms: dict[int, list[str]] = {}
+    for r in db.scalars(select(TTRoom).where(TTRoom.term_id == term.id)):
+        if r.campus_room_id is not None:
+            local_rooms.setdefault(int(r.campus_room_id), []).append(r.code)
+
+    if schedule_type == "exam":
+        local_lecturers: dict[int, list[str]] = {}
+        for inv in db.scalars(select(TTExamInvigilator).where(TTExamInvigilator.term_id == term.id)):
+            if inv.campus_lecturer_id is not None:
+                local_lecturers.setdefault(int(inv.campus_lecturer_id), []).append(inv.name)
+    else:
+        local_lecturers = {}
+        for t in db.scalars(select(TTTeacher).where(TTTeacher.term_id == term.id)):
+            if t.campus_lecturer_id is not None:
+                local_lecturers.setdefault(int(t.campus_lecturer_id), []).append(t.name)
+
+    if not local_rooms and not local_lecturers:
+        return ()
+
+    # Query ALL other faculties' currently published versions in the same (year, semester)
+    pub_rows = list(
+        db.execute(
+            select(TTVersion, TTTerm, Faculty.name)
+            .join(TTTerm, TTTerm.id == TTVersion.term_id)
+            .join(Faculty, Faculty.id == TTTerm.faculty_id)
+            .where(
+                TTVersion.status == "published",
+                TTTerm.faculty_id != term.faculty_id,
+                func.lower(func.trim(TTTerm.academic_year)) == year_norm,
+                func.lower(func.trim(TTTerm.semester)) == sem_norm,
+            )
+        ).all()
+    )
+    if not pub_rows:
+        return ()
+
+    if schedule_type == "class":
+        class_out: list[ExternalBooking] = []
+        for ver, other_term, holder_name in pub_rows:
+            holder = str(holder_name)
+            if ver.schedule_type == "class":
+                placed = list(
+                    db.scalars(
+                        select(TTPlacedSession)
+                        .options(
+                            selectinload(TTPlacedSession.room),
+                            selectinload(TTPlacedSession.offering).selectinload(TTOffering.teachers),
+                        )
+                        .where(TTPlacedSession.version_id == ver.id)
+                    )
+                )
+                for ps in placed:
+                    lbl = ps.offering.name if ps.offering else ""
+                    r_cid = ps.room.campus_room_id if ps.room else None
+                    if r_cid is not None:
+                        for local_code in local_rooms.get(int(r_cid), ()):
+                            class_out.append(
+                                ExternalBooking(
+                                    resource_kind="room",
+                                    resource_key=local_code,
+                                    day=int(ps.day),
+                                    start=int(ps.start_minute),
+                                    end=int(ps.end_minute),
+                                    holder_faculty=holder,
+                                    schedule_type="class",
+                                    label=lbl,
+                                )
+                            )
+                    if ps.offering:
+                        for tch in _offering_booked_teachers(ps.offering):
+                            if tch.campus_lecturer_id is not None:
+                                for local_name in local_lecturers.get(int(tch.campus_lecturer_id), ()):
+                                    class_out.append(
+                                        ExternalBooking(
+                                            resource_kind="teacher",
+                                            resource_key=local_name,
+                                            day=int(ps.day),
+                                            start=int(ps.start_minute),
+                                            end=int(ps.end_minute),
+                                            holder_faculty=holder,
+                                            schedule_type="class",
+                                            label=lbl,
+                                        )
+                                    )
+            elif ver.schedule_type == "exam":
+                other_default_dur = int((other_term.default_settings or {}).get("exam_duration_minutes", 90))
+                ex_placed = list(
+                    db.scalars(
+                        select(TTExamPlacement)
+                        .options(
+                            selectinload(TTExamPlacement.room),
+                            selectinload(TTExamPlacement.slot),
+                            selectinload(TTExamPlacement.exam).selectinload(TTExam.invigilators),
+                        )
+                        .where(TTExamPlacement.version_id == ver.id)
+                    )
+                )
+                for ep in ex_placed:
+                    ed = try_parse_ethiopian_date(ep.day_label)
+                    if ed is None:
+                        continue
+                    weekday = ethiopian_to_gregorian(ed).weekday() + 1  # Mon=1..Sun=7
+                    if not (1 <= weekday <= 6):
+                        continue
+                    if ep.slot is None or ep.slot.start_minute is None:
+                        continue
+                    dur = (
+                        int(ep.slot.duration_minutes)
+                        if ep.slot.duration_minutes is not None and ep.slot.duration_minutes > 0
+                        else max(1, other_default_dur)
+                    )
+                    s_min = int(ep.slot.start_minute)
+                    e_min = s_min + dur
+                    lbl = ep.exam.course_name if ep.exam else ""
+                    r_cid = ep.room.campus_room_id if ep.room else None
+                    if r_cid is not None:
+                        for local_code in local_rooms.get(int(r_cid), ()):
+                            class_out.append(
+                                ExternalBooking(
+                                    resource_kind="room",
+                                    resource_key=local_code,
+                                    day=weekday,
+                                    start=s_min,
+                                    end=e_min,
+                                    holder_faculty=holder,
+                                    schedule_type="exam",
+                                    label=lbl,
+                                )
+                            )
+                    if ep.exam:
+                        for inv in ep.exam.invigilators:
+                            if inv.campus_lecturer_id is not None:
+                                for local_name in local_lecturers.get(int(inv.campus_lecturer_id), ()):
+                                    class_out.append(
+                                        ExternalBooking(
+                                            resource_kind="teacher",
+                                            resource_key=local_name,
+                                            day=weekday,
+                                            start=s_min,
+                                            end=e_min,
+                                            holder_faculty=holder,
+                                            schedule_type="exam",
+                                            label=lbl,
+                                        )
+                                    )
+        return tuple(class_out)
+
+    # schedule_type == "exam"
+    exam_out: list[ExamExternalBooking] = []
+    # Map weekday (1..6) -> list of target exam day labels
+    target_days_by_weekday: dict[int, list[str]] = {}
+    for d_lbl in target_exam_days:
+        ed = try_parse_ethiopian_date(d_lbl)
+        if ed is not None:
+            wd = ethiopian_to_gregorian(ed).weekday() + 1
+            if 1 <= wd <= 6:
+                target_days_by_weekday.setdefault(wd, []).append(d_lbl)
+
+    for ver, other_term, holder_name in pub_rows:
+        holder = str(holder_name)
+        if ver.schedule_type == "exam":
+            other_default_dur = int((other_term.default_settings or {}).get("exam_duration_minutes", 90))
+            ex_placed = list(
+                db.scalars(
+                    select(TTExamPlacement)
+                    .options(
+                        selectinload(TTExamPlacement.room),
+                        selectinload(TTExamPlacement.slot),
+                        selectinload(TTExamPlacement.exam).selectinload(TTExam.invigilators),
+                    )
+                    .where(TTExamPlacement.version_id == ver.id)
+                )
+            )
+            for ep in ex_placed:
+                slot = ep.slot
+                if slot is not None and slot.start_minute is not None:
+                    dur = (
+                        int(slot.duration_minutes)
+                        if slot.duration_minutes is not None and slot.duration_minutes > 0
+                        else max(1, other_default_dur)
+                    )
+                    s_min = int(slot.start_minute)
+                    e_min = s_min + dur
+                else:
+                    s_min = -1
+                    e_min = -1
+                slot_code = slot.code if slot is not None else ""
+                lbl = ep.exam.course_name if ep.exam else ""
+                r_cid = ep.room.campus_room_id if ep.room else None
+                if r_cid is not None:
+                    for local_code in local_rooms.get(int(r_cid), ()):
+                        exam_out.append(
+                            ExamExternalBooking(
+                                resource_kind="room",
+                                resource_key=local_code,
+                                day=ep.day_label,
+                                start_minute=s_min,
+                                end_minute=e_min,
+                                slot_code=slot_code,
+                                holder_faculty=holder,
+                                schedule_type="exam",
+                                label=lbl,
+                            )
+                        )
+                if ep.exam:
+                    for inv in ep.exam.invigilators:
+                        if inv.campus_lecturer_id is not None:
+                            for local_name in local_lecturers.get(int(inv.campus_lecturer_id), ()):
+                                exam_out.append(
+                                    ExamExternalBooking(
+                                        resource_kind="invigilator",
+                                        resource_key=local_name,
+                                        day=ep.day_label,
+                                        start_minute=s_min,
+                                        end_minute=e_min,
+                                        slot_code=slot_code,
+                                        holder_faculty=holder,
+                                        schedule_type="exam",
+                                        label=lbl,
+                                    )
+                                )
+        elif ver.schedule_type == "class" and target_days_by_weekday:
+            placed = list(
+                db.scalars(
+                    select(TTPlacedSession)
+                    .options(
+                        selectinload(TTPlacedSession.room),
+                        selectinload(TTPlacedSession.offering).selectinload(TTOffering.teachers),
+                    )
+                    .where(TTPlacedSession.version_id == ver.id)
+                )
+            )
+            for ps in placed:
+                matching_days = target_days_by_weekday.get(int(ps.day), ())
+                if not matching_days:
+                    continue
+                lbl = ps.offering.name if ps.offering else ""
+                for d_lbl in matching_days:
+                    r_cid = ps.room.campus_room_id if ps.room else None
+                    if r_cid is not None:
+                        for local_code in local_rooms.get(int(r_cid), ()):
+                            exam_out.append(
+                                ExamExternalBooking(
+                                    resource_kind="room",
+                                    resource_key=local_code,
+                                    day=d_lbl,
+                                    start_minute=int(ps.start_minute),
+                                    end_minute=int(ps.end_minute),
+                                    slot_code="",
+                                    holder_faculty=holder,
+                                    schedule_type="class",
+                                    label=lbl,
+                                )
+                            )
+                    if ps.offering:
+                        for tch in _offering_booked_teachers(ps.offering):
+                            if tch.campus_lecturer_id is not None:
+                                for local_name in local_lecturers.get(int(tch.campus_lecturer_id), ()):
+                                    exam_out.append(
+                                        ExamExternalBooking(
+                                            resource_kind="invigilator",
+                                            resource_key=local_name,
+                                            day=d_lbl,
+                                            start_minute=int(ps.start_minute),
+                                            end_minute=int(ps.end_minute),
+                                            slot_code="",
+                                            holder_faculty=holder,
+                                            schedule_type="class",
+                                            label=lbl,
+                                        )
+                                    )
+    return tuple(exam_out)
+
+
 def load_term_import_data(
-    db: Session, term_id: int, *, settings_override: dict[str, Any] | None = None
+    db: Session,
+    term_id: int,
+    *,
+    settings_override: dict[str, Any] | None = None,
+    include_external: bool = True,
 ) -> ImportData:
     """Load one term's full master data into the pure engine's ``ImportData``."""
     term = db.get(TTTerm, term_id)
@@ -96,6 +436,8 @@ def load_term_import_data(
         random_seed=int(cfg["random_seed"]) if cfg.get("random_seed") is not None else None,
         w_extra_room=int(cfg.get("w_extra_room", 80)),
         w_room_switch=int(cfg.get("w_room_switch", 60)),
+        allow_single_period_in_band_mode=bool(cfg.get("allow_single_period_in_band_mode", True)),
+        allow_cross_band_sessions=bool(cfg.get("allow_cross_band_sessions", False)),
     )
 
     tb_rows = list(
@@ -129,6 +471,7 @@ def load_term_import_data(
             max_minutes_per_day=t.max_minutes_per_day,
             max_minutes_per_week=t.max_minutes_per_week,
             row=idx,
+            staff_id=t.staff_id or "",
         )
         for idx, t in enumerate(teacher_rows, start=2)
     }
@@ -144,9 +487,41 @@ def load_term_import_data(
             features=tuple(r.features or ()),
             row=idx,
             display_name=r.display_name,
+            room_types=tuple(str(t) for t in (r.room_types or ())),
         )
         for idx, r in enumerate(room_rows, start=2)
     }
+
+    blocks_by_code = {normalize_key(tb.code): tb for tb in time_blocks}
+
+    def _hydrate_reserved_slots(raw_slots: Any) -> tuple[ReservedSlot, ...]:
+        out: list[ReservedSlot] = []
+        for item in raw_slots or ():
+            if not isinstance(item, dict):
+                continue
+            try:
+                day_val = int(item["day"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            s_blk = blocks_by_code.get(normalize_key(str(item.get("start_block") or "")))
+            e_blk = blocks_by_code.get(normalize_key(str(item.get("end_block") or item.get("start_block") or "")))
+            if s_blk is not None and e_blk is not None:
+                s_min, e_min = s_blk.start, e_blk.end
+            elif item.get("start_minute") is not None and item.get("end_minute") is not None:
+                s_min, e_min = int(item["start_minute"]), int(item["end_minute"])
+            else:
+                continue
+            if e_min <= s_min:
+                continue
+            out.append(
+                ReservedSlot(
+                    day=day_val,
+                    start=s_min,
+                    end=e_min,
+                    label=str(item.get("label") or "Reserved"),
+                )
+            )
+        return tuple(out)
 
     section_rows = list(
         db.scalars(
@@ -155,8 +530,20 @@ def load_term_import_data(
             .where(TTSection.term_id == term_id)
         )
     )
-    sections = {
-        normalize_key(s.code): Section(
+
+    def _sec_home_rooms(s: TTSection) -> tuple[str, tuple[str, ...]]:
+        primary = rooms_by_id[s.home_room_id].code if s.home_room_id in rooms_by_id else ""
+        codes = [str(c).strip() for c in (s.home_room_codes or ()) if str(c).strip()]
+        if not codes and primary:
+            codes = [primary]
+        if not primary and codes:
+            primary = codes[0]
+        return primary, tuple(codes)
+
+    sections = {}
+    for idx, s in enumerate(section_rows, start=2):
+        primary_hr, hr_codes = _sec_home_rooms(s)
+        sections[normalize_key(s.code)] = Section(
             code=s.code,
             program=s.program,
             department=s.department.name if s.department else "",
@@ -166,10 +553,10 @@ def load_term_import_data(
             group2_enrollment=s.group2_enrollment,
             row=idx,
             display_name=s.display_name,
-            home_room=rooms_by_id[s.home_room_id].code if s.home_room_id in rooms_by_id else "",
+            home_room=primary_hr,
+            home_rooms=hr_codes,
+            reserved_slots=_hydrate_reserved_slots(s.reserved_slots),
         )
-        for idx, s in enumerate(section_rows, start=2)
-    }
 
     course_rows = list(db.scalars(select(TTCourse).where(TTCourse.term_id == term_id)))
     courses = {
@@ -211,8 +598,20 @@ def load_term_import_data(
             required_features=tuple(o.required_features or ()),
             row=idx,
             pair_key=o.pair_key or "",
+            parallel_lab_key=o.parallel_lab_key or "",
+            teacher_roles=tuple(
+                (str(k), str(v))
+                for k, v in sorted((o.teacher_roles or {}).items())
+            ),
+            instructor_attends_lab=bool(o.instructor_attends_lab),
         )
         for idx, o in enumerate(offering_rows, start=2)
+    )
+
+    external_bookings: tuple[ExternalBooking, ...] = (
+        load_cross_faculty_bookings(db, term, schedule_type="class")  # type: ignore[assignment]
+        if include_external
+        else ()
     )
 
     return ImportData(
@@ -223,11 +622,16 @@ def load_term_import_data(
         sections=sections,
         courses=courses,
         sessions=sessions,
+        external_bookings=external_bookings,
     )
 
 
 def load_term_exam_data(
-    db: Session, term_id: int, *, exam_days: tuple[str, ...] | None = None
+    db: Session,
+    term_id: int,
+    *,
+    exam_days: tuple[str, ...] | None = None,
+    include_external: bool = True,
 ) -> ExamImportData:
     """Load one term's exam entities into the pure exam engine's ``ExamImportData``."""
     term = db.get(TTTerm, term_id)
@@ -241,7 +645,7 @@ def load_term_exam_data(
         exam_days=days,
         solver_time_limit_seconds=int(cfg.get("exam_solver_time_limit_seconds", 60)),
         random_seed=int(cfg["random_seed"]) if cfg.get("random_seed") is not None else None,
-        exam_duration_minutes=int(cfg.get("exam_duration_minutes", 180)),
+        exam_duration_minutes=int(cfg.get("exam_duration_minutes", 90)),
         w_exam_room_stability=int(cfg.get("w_exam_room_stability", 30)),
         min_rest_days=int(cfg.get("min_rest_days", 0)),
         min_rest_days_hard=bool(cfg.get("min_rest_days_hard", False)),
@@ -324,8 +728,18 @@ def load_term_exam_data(
             min_capacity=e.min_capacity,
             row=idx,
             allowed_slot_codes=tuple(str(c) for c in (e.allowed_slot_codes or ())),
+            fixed_day=e.fixed_day or "",
+            fixed_slot_code=e.fixed_slot_code or "",
         )
         for idx, e in enumerate(exam_rows, start=2)
+    )
+
+    external_bookings: tuple[ExamExternalBooking, ...] = (
+        load_cross_faculty_bookings(
+            db, term, schedule_type="exam", target_exam_days=days
+        )  # type: ignore[assignment]
+        if include_external
+        else ()
     )
 
     return ExamImportData(
@@ -335,6 +749,7 @@ def load_term_exam_data(
         sections=sections,
         invigilators=invigilators,
         exams=exams,
+        external_bookings=external_bookings,
     )
 
 
@@ -395,6 +810,8 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
                 "invigilators": list(e.invigilators),
                 "min_capacity": e.min_capacity,
                 "allowed_slot_codes": list(e.allowed_slot_codes),
+                "fixed_day": e.fixed_day,
+                "fixed_slot_code": e.fixed_slot_code,
                 "row": e.row,
             }
             for e in data.exams
@@ -414,7 +831,7 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             if raw_settings.get("random_seed") is not None
             else None
         ),
-        exam_duration_minutes=int(raw_settings.get("exam_duration_minutes", 180)),
+        exam_duration_minutes=int(raw_settings.get("exam_duration_minutes", 90)),
         w_exam_room_stability=int(raw_settings.get("w_exam_room_stability", 30)),
         min_rest_days=int(raw_settings.get("min_rest_days", 0)),
         min_rest_days_hard=bool(raw_settings.get("min_rest_days_hard", False)),
@@ -477,6 +894,8 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             min_capacity=int(e.get("min_capacity", 1)),
             row=int(e.get("row", idx + 2)),
             allowed_slot_codes=tuple(str(c) for c in (e.get("allowed_slot_codes") or ())),
+            fixed_day=str(e.get("fixed_day") or ""),
+            fixed_slot_code=str(e.get("fixed_slot_code") or ""),
         )
         for idx, e in enumerate(snapshot.get("exams") or ())
     )
@@ -490,11 +909,21 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
     )
 
 
-def load_exam_version_data(db: Session, version: TTVersion) -> ExamImportData:
-    """Load an exam version's immutable setup snapshot, falling back to live term data."""
+def load_exam_version_data(
+    db: Session, version: TTVersion, *, include_external: bool = True
+) -> ExamImportData:
+    """Load an exam version's immutable setup snapshot, overlaying fresh cross-faculty bookings."""
     if version.exam_snapshot_json:
-        return deserialize_exam_import_data(version.exam_snapshot_json)
-    return load_term_exam_data(db, version.term_id)
+        data = deserialize_exam_import_data(version.exam_snapshot_json)
+        if include_external:
+            term = db.get(TTTerm, version.term_id)
+            if term is not None:
+                ext = load_cross_faculty_bookings(
+                    db, term, schedule_type="exam", target_exam_days=data.settings.exam_days
+                )
+                return replace(data, external_bookings=ext)  # type: ignore[arg-type]
+        return data
+    return load_term_exam_data(db, version.term_id, include_external=include_external)
 
 
 def _next_version_number(db: Session, term_id: int, schedule_type: str) -> int:
@@ -820,41 +1249,110 @@ def replace_version_placements(
 
 
 def publish_version(
-    db: Session, version_id: int, *, actor_id: int | None = None
+    db: Session,
+    version_id: int,
+    *,
+    actor_id: int | None = None,
+    record_audit: bool = False,
 ) -> TTVersion:
-    """Publish one version, refusing if violations exist and unpublishing any prior one."""
+    """Publish one version under a campus-wide lock after fresh cross-faculty re-validation."""
     version = db.get(TTVersion, version_id)
     if version is None:
         raise LookupError(f"Version {version_id} not found.")
+    term = db.get(TTTerm, version.term_id)
+    if term is None:
+        raise LookupError(f"Term {version.term_id} not found.")
 
-    violation_count = db.scalar(
-        select(func.count(TTViolation.id)).where(TTViolation.version_id == version.id)
-    )
-    if int(violation_count or 0) > 0:
-        raise ValueError(
-            f"Cannot publish version {version.version_number}: {violation_count} violation(s) remain."
+    with campus_publish_lock(db, term.academic_year, term.semester):
+        violation_count = db.scalar(
+            select(func.count(TTViolation.id)).where(TTViolation.version_id == version.id)
         )
+        if int(violation_count or 0) > 0:
+            v_num = version.version_number
+            db.rollback()
+            raise ValueError(
+                f"Cannot publish version {v_num}: {violation_count} violation(s) remain."
+            )
 
-    # Unpublish any currently published version for the same (term_id, schedule_type)
-    existing_pub = db.scalars(
-        select(TTVersion).where(
-            TTVersion.term_id == version.term_id,
-            TTVersion.schedule_type == version.schedule_type,
-            TTVersion.status == "published",
-            TTVersion.id != version.id,
+        # Fresh re-validation against ALL currently published cross-faculty schedules inside the lock
+        if version.schedule_type == "exam":
+            exam_data = load_exam_version_data(db, version, include_external=True)
+            placements = load_exam_version_placements(db, version.id)
+            report = validate_exams(exam_data, placements)
+            ext_violations = tuple(
+                v for v in report.violations if v.kind.startswith("external_")
+            )
+            if not report.ok:
+                v_num = version.version_number
+                if ext_violations:
+                    ext_report = ValidationReport(ext_violations)
+                    db.rollback()
+                    raise CrossFacultyConflictError(
+                        f"Cannot publish version {v_num}: "
+                        f"{len(ext_violations)} cross-faculty conflict(s) detected.",
+                        report=ext_report,
+                        schedule_type="exam",
+                    )
+                db.rollback()
+                raise ValueError(
+                    f"Cannot publish version {v_num}: "
+                    f"{len(report.violations)} violation(s) remain."
+                )
+        else:
+            class_data = load_term_import_data(db, version.term_id, include_external=True)
+            c_placements = load_version_placements(db, version.id)
+            report = validate(class_data, c_placements)
+            ext_violations = tuple(
+                v for v in report.violations if v.kind.startswith("external_")
+            )
+            if not report.ok:
+                v_num = version.version_number
+                if ext_violations:
+                    ext_report = ValidationReport(ext_violations)
+                    db.rollback()
+                    raise CrossFacultyConflictError(
+                        f"Cannot publish version {v_num}: "
+                        f"{len(ext_violations)} cross-faculty conflict(s) detected.",
+                        report=ext_report,
+                        schedule_type="class",
+                    )
+                db.rollback()
+                raise ValueError(
+                    f"Cannot publish version {v_num}: "
+                    f"{len(report.violations)} violation(s) remain."
+                )
+
+        # Unpublish any currently published version for the same (term_id, schedule_type)
+        existing_pub = db.scalars(
+            select(TTVersion).where(
+                TTVersion.term_id == version.term_id,
+                TTVersion.schedule_type == version.schedule_type,
+                TTVersion.status == "published",
+                TTVersion.id != version.id,
+            )
         )
-    )
-    for other in existing_pub:
-        other.status = "draft"
-        other.published_at = None
-        other.published_by = None
-    db.flush()
+        for other in existing_pub:
+            other.status = "draft"
+            other.published_at = None
+            other.published_by = None
+        db.flush()
 
-    version.status = "published"
-    version.published_at = _utcnow()
-    version.published_by = actor_id
-    db.flush()
-    return version
+        version.status = "published"
+        version.published_at = _utcnow()
+        version.published_by = actor_id
+        bump_version_revision(version)
+        if record_audit and actor_id is not None:
+            log_audit(
+                db,
+                actor_id=actor_id,
+                action="timetable_publish",
+                entity_type="timetable_version",
+                entity_id=version.id,
+                details={"term_id": version.term_id, "version_number": version.version_number},
+            )
+        db.flush()
+        db.commit()
+        return version
 
 
 def unpublish_version(db: Session, version_id: int) -> TTVersion:

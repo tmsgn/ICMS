@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit import AuditLog
 from app.core.db import Base, build_engine, get_db
+from app.core.faculties import get_or_create_default_faculty
 import app.core.models  # noqa: F401
 from app.core.roles import ALL_ROLES, ROLE_ADMIN, ROLE_TIMETABLE_OFFICER
 from app.core.security import User, create_access_token, hash_password
@@ -47,6 +48,7 @@ def env(tmp_path: Path):
     app.dependency_overrides[get_db] = _override
     db = Local()
     try:
+        computing = get_or_create_default_faculty(db)
         tokens: dict[str, dict[str, str]] = {}
         for role in ALL_ROLES:
             u = User(
@@ -54,6 +56,7 @@ def env(tmp_path: Path):
                 email=None,
                 password_hash=hash_password("Pass!123"),
                 role=role,
+                faculty_id=computing.id if role == "timetable_officer" else None,
                 is_active=True,
             )
             db.add(u)

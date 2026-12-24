@@ -43,7 +43,7 @@ from .layout import (
     ethiopian_range,
 )
 from .engine.models import ImportData, Placement, Section, Session
-from .engine.rules import day_name
+from .engine.rules import booked_teachers, day_name, is_lab_session
 from .engine.validator import ValidationReport, validate
 
 PAGE = landscape(A4)
@@ -70,12 +70,16 @@ TYPE_TINTS = {
     "lecture": colors.HexColor("#DEEAF6"),
     "tutorial": colors.HexColor("#E2EFDA"),
     "lab": colors.HexColor("#FCE4D6"),
+    "prac": colors.HexColor("#FCE4D6"),
+    "practical": colors.HexColor("#FCE4D6"),
 }
 
 XLSX_TYPE_TINTS = {
     "lecture": "DEEAF6",
     "tutorial": "E2EFDA",
     "lab": "FCE4D6",
+    "prac": "FCE4D6",
+    "practical": "FCE4D6",
 }
 XLSX_HEADER_FILL = PatternFill("solid", fgColor="1F3864")
 XLSX_DAY_FILL = PatternFill("solid", fgColor="D9E2F3")
@@ -252,6 +256,8 @@ def _short_type(session: Session) -> str:
         "lecture": "Lec",
         "tutorial": "Tut",
         "lab": "Lab",
+        "prac": "Prac",
+        "practical": "Prac",
         "lec_tut": "Lec & Tut",
     }.get(session.session_type.casefold(), session.session_type.title())
 
@@ -289,9 +295,9 @@ def section_cell_lines(
     course = _course_name(data, session)
     teacher = ", ".join(session.teachers)
     room_code = placement.room_code
-    if session.session_type.casefold() == "lab":
-        # Lab: Course(bold) / Lab / G1|G2 / Room display name / Teacher(assistant)
-        lines = [course, "Lab"]
+    if is_lab_session(session):
+        # Lab/Prac: Course(bold) / Lab|Prac / G1|G2 / Room display name / Teacher(assistant)
+        lines = [course, _short_type(session)]
         if session.scope == "group" and session.group:
             lines.append(session.group)
         lines.append(_room_display(data, room_code))
@@ -609,6 +615,8 @@ def _collect_session_cells(full, grid, day_width: float, header_rows: int) -> li
     """Session cells (not headers) used to size the page."""
     cells: list[_Cell] = []
     for cell in grid.cells:
+        if cell.kind != "session":
+            continue
         r = header_rows + cell.start_block
         c = 1 + cell.col
         lines = [str(x) for x in (full[r][c] if isinstance(full[r][c], list) else [])]
@@ -822,8 +830,18 @@ def _grid_table(
         - header_rows * header_height - n_lunch * lunch_height
     )
     session_positions = {
-        (header_rows + cell.start_block, 1 + cell.col) for cell in grid.cells
+        (header_rows + cell.start_block, 1 + cell.col)
+        for cell in grid.cells
+        if cell.kind == "session"
     }
+    reserved_positions = {
+        (header_rows + cell.start_block, 1 + cell.col)
+        for cell in grid.cells
+        if cell.kind == "reserved"
+    }
+    for r_res, c_res in reserved_positions:
+        style.append(("BACKGROUND", (c_res, r_res), (c_res, r_res), colors.HexColor("#F3F4F6")))
+        style.append(("VALIGN", (c_res, r_res), (c_res, r_res), "MIDDLE"))
     # session cells (not headers) drive sizing
     raw_session_cells = _collect_session_cells(full, grid, day_width, header_rows)
     # blank out empty list cells
@@ -930,32 +948,57 @@ def collect_crowded(data: ImportData, placements: tuple[Placement, ...]) -> list
     return crowded
 
 
-def _page_blocks(data: ImportData, table: Table) -> list[object]:
+def _page_blocks(
+    data: ImportData, table: Table, *, faculty_name: str | None = None
+) -> list[object]:
     """Title plain bold centred ABOVE the table; then the table."""
     title_style = ParagraphStyle(
         "stagetitle", fontName=PDF_FONT_BOLD, fontSize=TITLE_FONT, leading=TITLE_FONT + 2,
         textColor=colors.black, alignment=TA_CENTER, spaceAfter=4,
     )
-    return [Paragraph(escape(data.settings.title), title_style), table]
+    blocks: list[object] = []
+    if faculty_name and faculty_name.strip():
+        org_style = ParagraphStyle(
+            "stageorg", fontName=PDF_FONT_BOLD, fontSize=9, leading=11,
+            textColor=colors.HexColor("#1F3864"), alignment=TA_CENTER, spaceAfter=1,
+        )
+        blocks.append(
+            Paragraph(escape(f"Bahir Dar University — {faculty_name.strip()}"), org_style)
+        )
+    blocks.append(Paragraph(escape(data.settings.title), title_style))
+    blocks.append(table)
+    return blocks
 
 
-def _grid_table_section(data: ImportData, section: Section, placements: tuple[Placement, ...]):
+def _grid_table_section(
+    data: ImportData,
+    section: Section,
+    placements: tuple[Placement, ...],
+    *,
+    faculty_name: str | None = None,
+):
     grid = build_day_grid(
         data, section.code, placements, kind="section",
         header_section=section_display(section),
         lines_fn=lambda d, s, p: section_cell_lines(d, s, p, section),
     )
-    return _page_blocks(data, _grid_table(data, grid))
+    return _page_blocks(data, _grid_table(data, grid), faculty_name=faculty_name)
 
 
 def _grid_table_resource(
-    data: ImportData, *, kind: str, code: str, header: str, placements: tuple[Placement, ...]
+    data: ImportData,
+    *,
+    kind: str,
+    code: str,
+    header: str,
+    placements: tuple[Placement, ...],
+    faculty_name: str | None = None,
 ):
     lines_fn = teacher_cell_lines if kind == "teacher" else room_cell_lines
     grid = build_day_grid(
         data, code, placements, kind=kind, header_section=header, lines_fn=lines_fn,
     )
-    return _page_blocks(data, _grid_table(data, grid))
+    return _page_blocks(data, _grid_table(data, grid), faculty_name=faculty_name)
 
 
 def _draw_footer(
@@ -1017,6 +1060,7 @@ def export_pdf(
     version: int | None = None,
     report: ValidationReport | None = None,
     is_draft: bool = False,
+    faculty_name: str | None = None,
 ) -> bytes:
     """Build the A4-landscape PDF, refusing any timetable with violations."""
     options = options or ExportOptions()
@@ -1034,7 +1078,9 @@ def export_pdf(
 
     if options.sections:
         for idx, section in enumerate(sorted(data.sections.values(), key=lambda item: item.code)):
-            blocks = _grid_table_section(data, section, tuple(placements))
+            blocks = _grid_table_section(
+                data, section, tuple(placements), faculty_name=faculty_name
+            )
             page_specs.append(("Sections", section_display(section), f"sec_{idx}", list(blocks)))
     if options.teachers:
         sessions_by_code = _sessions(data)
@@ -1046,9 +1092,9 @@ def export_pdf(
                 if teacher_key
                 in {
                     normalize_key(name)
-                    for name in sessions_by_code[
-                        normalize_key(placement.session_code)
-                    ].teachers
+                    for name in booked_teachers(
+                        sessions_by_code[normalize_key(placement.session_code)]
+                    )
                 }
             )
             count = sum(
@@ -1063,7 +1109,7 @@ def export_pdf(
             )
             blocks = _grid_table_resource(
                 data, kind="teacher", code=teacher.name, header=header_text,
-                placements=teacher_placements,
+                placements=teacher_placements, faculty_name=faculty_name,
             )
             page_specs.append(("Teachers", bookmark_label, f"tch_{idx}", list(blocks)))
     if options.rooms:
@@ -1084,7 +1130,7 @@ def export_pdf(
             title = format_room_header(room)
             blocks = _grid_table_resource(
                 data, kind="room", code=room.code, header=title,
-                placements=room_placements,
+                placements=room_placements, faculty_name=faculty_name,
             )
             page_specs.append(("Rooms", room.display_name or room.code, f"rm_{idx}", list(blocks)))
 
@@ -1191,7 +1237,12 @@ def _xlsx_header(
 
 
 def _section_sheet(
-    ws, data: ImportData, section: Section, placements: tuple[Placement, ...]
+    ws,
+    data: ImportData,
+    section: Section,
+    placements: tuple[Placement, ...],
+    *,
+    faculty_name: str | None = None,
 ) -> None:
     """Stage 7: ONE column per day, bands, no colours, no G1/G2 columns."""
     from .layout import section_display
@@ -1210,13 +1261,25 @@ def _section_sheet(
 
     # merged title row
     ws.merge_cells(f"A1:{last_letter}1")
-    cell = ws.cell(row=1, column=1, value=data.settings.title)
+    title_text = (
+        f"Bahir Dar University — {faculty_name.strip()} — {data.settings.title}"
+        if faculty_name and faculty_name.strip()
+        else data.settings.title
+    )
+    cell = ws.cell(row=1, column=1, value=title_text)
     cell.font = Font(bold=True, size=13)
     cell.alignment = Alignment(horizontal="center", vertical="center")
 
     # Stage 8: session cells in the same matrix coordinates as PDF
     session_positions = {
-        (2 + cell.start_block, 1 + cell.col) for cell in grid.cells
+        (2 + cell.start_block, 1 + cell.col)
+        for cell in grid.cells
+        if cell.kind == "session"
+    }
+    reserved_positions = {
+        (2 + cell.start_block, 1 + cell.col)
+        for cell in grid.cells
+        if cell.kind == "reserved"
     }
     for r in range(len(matrix)):
         for c in range(n_cols):
@@ -1232,7 +1295,11 @@ def _section_sheet(
                     )
             else:
                 cell.value = value
-            cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+            if (r, c) in reserved_positions:
+                cell.fill = PatternFill("solid", fgColor="F3F4F6")
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            else:
+                cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
             cell.border = XLSX_BORDER
             cell.font = Font(size=8, bold=(r < 2))
     for (c0, r0, c1, r1) in merges:
@@ -1296,6 +1363,8 @@ def _apply_excel_band_heights(ws, data: ImportData, grid, title_rows: int, n_mat
     content_flag = [False] * n
     # count lines per band from session cells
     for cell in grid.cells:
+        if cell.kind != "session":
+            continue
         r = header_rows + cell.start_block
         c = 1 + cell.col
         value = ws.cell(row=r + title_rows + 1, column=c + 1).value
@@ -1359,7 +1428,7 @@ def _summary_sheets(
         section_label = ", ".join(session.section_codes)
         if session.scope == "group" and session.group:
             section_label += f" {session.group}"
-        for teacher in session.teachers:
+        for teacher in booked_teachers(session):
             rows.append(
                 (
                     teacher,
@@ -1434,6 +1503,7 @@ def export_excel(
     *,
     version: int | None = None,
     report: ValidationReport | None = None,
+    faculty_name: str | None = None,
 ) -> bytes:
     """Build the workbook with one section sheet per section plus summaries."""
     if report is not None and not report.ok:
@@ -1444,15 +1514,18 @@ def export_excel(
 
     wb = Workbook()
     wb.remove(wb.active)
-    wb.properties.title = (
-        f"{data.settings.title} Version {version}"
-        if version is not None
+    base_title = (
+        f"Bahir Dar University — {faculty_name.strip()} — {data.settings.title}"
+        if faculty_name and faculty_name.strip()
         else data.settings.title
+    )
+    wb.properties.title = (
+        f"{base_title} Version {version}" if version is not None else base_title
     )
     used: set[str] = set()
     for section in sorted(data.sections.values(), key=lambda item: item.code):
         ws = wb.create_sheet(_sheet_title(section.code, used))
-        _section_sheet(ws, data, section, tuple(placements))
+        _section_sheet(ws, data, section, tuple(placements), faculty_name=faculty_name)
     _summary_sheets(wb, data, tuple(placements), used)
 
     output = BytesIO()

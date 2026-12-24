@@ -46,6 +46,9 @@ class Settings:
     # Soft room-stability weights (optimisation phase only; never cause infeasibility)
     w_extra_room: int = 80
     w_room_switch: int = 60
+    # Engineering timetable band flexibility (safe defaults preserve strict Computing band mode)
+    allow_single_period_in_band_mode: bool = True
+    allow_cross_band_sessions: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,18 @@ class Teacher:
     max_minutes_per_day: int | None
     max_minutes_per_week: int | None
     row: int
+    # Optional university staff ID; used only for exact campus-lecturer linking.
+    staff_id: str = ""
+
+
+@dataclass(frozen=True)
+class ReservedSlot:
+    """One section-level blocked slot (e.g. Lab Prep / Seminar / Reserved)."""
+
+    day: int  # 1 = Monday .. 6 = Saturday
+    start: int  # minutes since midnight
+    end: int
+    label: str = "Reserved"
 
 
 @dataclass(frozen=True)
@@ -80,6 +95,20 @@ class Room:
     features: tuple[str, ...]
     row: int
     display_name: str = ""
+    room_types: tuple[str, ...] = ()
+
+    @property
+    def effective_room_types(self) -> tuple[str, ...]:
+        """Deduplicated union of ``room_type`` and ``room_types`` preserving first spelling."""
+        out: list[str] = []
+        seen: set[str] = set()
+        for raw in (self.room_type, *self.room_types):
+            val = (raw or "").strip()
+            norm = " ".join(val.casefold().split())
+            if val and norm not in seen:
+                seen.add(norm)
+                out.append(val)
+        return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -94,6 +123,21 @@ class Section:
     row: int
     display_name: str = ""
     home_room: str = ""  # optional room code; SOFT preference only
+    home_rooms: tuple[str, ...] = ()  # optional multiple home room codes; SOFT preference
+    reserved_slots: tuple[ReservedSlot, ...] = ()
+
+    @property
+    def effective_home_rooms(self) -> tuple[str, ...]:
+        """Deduplicated union of ``home_room`` and ``home_rooms`` preserving first spelling."""
+        out: list[str] = []
+        seen: set[str] = set()
+        for raw in (self.home_room, *self.home_rooms):
+            val = (raw or "").strip()
+            norm = " ".join(val.casefold().split())
+            if val and norm not in seen:
+                seen.add(norm)
+                out.append(val)
+        return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -122,6 +166,9 @@ class Session:
     row: int
     possible_starts: tuple[str, ...] = ()
     pair_key: str = ""  # non-empty key; exactly 2 sessions share it = a lab pair
+    parallel_lab_key: str = ""  # non-empty key; sessions share exact same (day, start, end) in different rooms
+    teacher_roles: tuple[tuple[str, str], ...] = ()  # ((teacher_name, "instructor" | "ta"), ...)
+    instructor_attends_lab: bool = True  # TODO(rule): book instructor for full lab unless False & TA present
 
     @property
     def duration_minutes(self) -> int:
@@ -130,6 +177,27 @@ class Session:
     @property
     def weekly_periods(self) -> int:
         return self.consecutive_periods * self.weekly_frequency
+
+    def effective_booked_teachers(self) -> tuple[str, ...]:
+        """Teachers actually hard-clashed and workload-counted for this session.
+
+        For lab/practical sessions where ``instructor_attends_lab`` is False and
+        at least one listed teacher has role ``"ta"``, only the TA(s) are booked
+        (while ``teachers`` still retains all names for schedule display).
+        """
+        if self.session_type.casefold() in {"lab", "prac", "practical"} and not self.instructor_attends_lab:
+            role_map = {
+                " ".join(name.casefold().split()): (role or "").strip().casefold()
+                for name, role in self.teacher_roles
+            }
+            ta_teachers = tuple(
+                name
+                for name in self.teachers
+                if role_map.get(" ".join(name.casefold().split())) == "ta"
+            )
+            if ta_teachers:
+                return ta_teachers
+        return self.teachers
 
     def occupied_groups(self) -> tuple[str, ...]:
         """Student-group keys this session occupies, e.g. ``('SE-3A G1',)``."""
@@ -155,6 +223,20 @@ class Placement:
 
 
 @dataclass(frozen=True)
+class ExternalBooking:
+    """One slot occupied by another faculty's published schedule."""
+
+    resource_kind: str  # "room" | "teacher"
+    resource_key: str  # local room code or teacher name (normalized key)
+    day: int  # 1 = Monday .. 6 = Saturday
+    start: int  # minutes since midnight
+    end: int
+    holder_faculty: str
+    schedule_type: str  # "class" | "exam"
+    label: str = ""
+
+
+@dataclass(frozen=True)
 class ImportData:
     settings: Settings
     time_blocks: tuple[TimeBlock, ...]
@@ -163,6 +245,7 @@ class ImportData:
     sections: dict[str, Section]
     courses: dict[str, Course]
     sessions: tuple[Session, ...]
+    external_bookings: tuple[ExternalBooking, ...] = ()
 
     @property
     def teaching_blocks(self) -> tuple[TimeBlock, ...]:

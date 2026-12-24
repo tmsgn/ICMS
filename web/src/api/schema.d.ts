@@ -123,6 +123,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/timetable/faculties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Faculties
+         * @description List active faculties (all for admin; own faculty only for timetable_officer).
+         */
+        get: operations["list_faculties_timetable_faculties_get"];
+        put?: never;
+        /**
+         * Create Faculty
+         * @description Create a new faculty (admin only).
+         */
+        post: operations["create_faculty_timetable_faculties_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/timetable/terms": {
         parameters: {
             query?: never;
@@ -789,6 +813,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/timetable/versions/{version_id}/exams/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Manual Move Exam
+         * @description Move one exam (and optionally its common-course partners) on a draft exam version.
+         */
+        post: operations["manual_move_exam_timetable_versions__version_id__exams_move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/versions/{version_id}/exams/swap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Manual Swap Exams
+         * @description Swap day, shift, and room between two exams on a draft exam version.
+         */
+        post: operations["manual_swap_exams_timetable_versions__version_id__exams_swap_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Term Rooms
+         * @description List all rooms registered on a term ordered by code.
+         */
+        get: operations["list_term_rooms_timetable_terms__term_id__rooms_get"];
+        put?: never;
+        /**
+         * Upsert Term Room
+         * @description Create or update a room on a term (matched by normalized room code).
+         */
+        post: operations["upsert_term_room_timetable_terms__term_id__rooms_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/rooms/{room_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Term Room
+         * @description Delete a room from a term unless referenced by any class or exam placement.
+         */
+        delete: operations["delete_term_room_timetable_terms__term_id__rooms__room_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/timetable/faculties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Public Faculties
+         * @description List active faculties that have at least one published class timetable.
+         */
+        get: operations["list_public_faculties_public_timetable_faculties_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/timetable/exams/faculties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Public Exam Faculties
+         * @description List active faculties that have at least one published exam schedule.
+         */
+        get: operations["list_public_exam_faculties_public_timetable_exams_faculties_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/public/timetable/departments": {
         parameters: {
             query?: never;
@@ -910,6 +1058,27 @@ export interface components {
             /** File */
             file: string;
         };
+        /** ConfirmImportRequest */
+        ConfirmImportRequest: {
+            /**
+             * Allow Delete
+             * @default false
+             */
+            allow_delete: boolean;
+            /** Lecturer Resolutions */
+            lecturer_resolutions?: {
+                [key: string]: components["schemas"]["LecturerResolutionItem"];
+            } | null;
+        };
+        /** CreateFacultyRequest */
+        CreateFacultyRequest: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Short Name */
+            short_name?: string | null;
+        };
         /** CreateTermRequest */
         CreateTermRequest: {
             /** Name */
@@ -930,6 +1099,8 @@ export interface components {
             default_settings?: {
                 [key: string]: unknown;
             };
+            /** Faculty Id */
+            faculty_id?: number | null;
         };
         /** ExamInvigilatorIn */
         ExamInvigilatorIn: {
@@ -962,6 +1133,26 @@ export interface components {
             min_capacity: number;
             /** Allowed Slots */
             allowed_slots?: string[];
+            /** Fixed Day */
+            fixed_day?: string | null;
+            /** Fixed Slot Code */
+            fixed_slot_code?: string | null;
+        };
+        /** ExamMoveRequest */
+        ExamMoveRequest: {
+            /** Exam Code */
+            exam_code: string;
+            /** Target Day */
+            target_day: string;
+            /** Target Slot Code */
+            target_slot_code: string;
+            /** Target Room Code */
+            target_room_code: string;
+            /**
+             * Move Common Group
+             * @default false
+             */
+            move_common_group: boolean;
         };
         /** ExamSetupRequest */
         ExamSetupRequest: {
@@ -989,6 +1180,34 @@ export interface components {
             /** Duration Minutes */
             duration_minutes?: number | null;
         };
+        /** ExamSwapRequest */
+        ExamSwapRequest: {
+            /** Exam Code A */
+            exam_code_a: string;
+            /** Exam Code B */
+            exam_code_b: string;
+        };
+        /** FromOfferingsConfirmRequest */
+        FromOfferingsConfirmRequest: {
+            /** Excluded Codes */
+            excluded_codes?: string[];
+            /** Common Group Overrides */
+            common_group_overrides?: {
+                [key: string]: string;
+            };
+            /** Allowed Slots Overrides */
+            allowed_slots_overrides?: {
+                [key: string]: string[];
+            };
+            /** Fixed Day Overrides */
+            fixed_day_overrides?: {
+                [key: string]: string | null;
+            };
+            /** Fixed Slot Overrides */
+            fixed_slot_overrides?: {
+                [key: string]: string | null;
+            };
+        };
         /** GenerateRequest */
         GenerateRequest: {
             /** Time Limit Seconds */
@@ -1000,6 +1219,16 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** LecturerResolutionItem */
+        LecturerResolutionItem: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "link" | "create_new";
+            /** Campus Lecturer Id */
+            campus_lecturer_id?: number | null;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -1030,6 +1259,12 @@ export interface components {
             username: string;
             /** Role */
             role: string;
+            /** Faculty Id */
+            faculty_id?: number | null;
+            /** Faculty Code */
+            faculty_code?: string | null;
+            /** Faculty Name */
+            faculty_name?: string | null;
         };
         /** MoveRequest */
         MoveRequest: {
@@ -1075,8 +1310,34 @@ export interface components {
             /** Expected Last Modified */
             expected_last_modified?: string | null;
         };
+        /** TermRoomUpsertRequest */
+        TermRoomUpsertRequest: {
+            /** Code */
+            code: string;
+            /**
+             * Building
+             * @default
+             */
+            building: string;
+            /** Capacity */
+            capacity: number;
+            /**
+             * Room Type
+             * @default lecture_hall
+             */
+            room_type: string;
+            /** Room Types */
+            room_types?: string[] | null;
+            /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
+        };
         /** TermSettingsPayload */
         TermSettingsPayload: {
+            /** Working Days */
+            working_days?: number[];
             /**
              * Solver Time Limit Seconds
              * @default 120
@@ -1123,6 +1384,16 @@ export interface components {
              */
             band_mode: boolean;
             /**
+             * Allow Single Period In Band Mode
+             * @default true
+             */
+            allow_single_period_in_band_mode: boolean;
+            /**
+             * Allow Cross Band Sessions
+             * @default false
+             */
+            allow_cross_band_sessions: boolean;
+            /**
              * One Lab Per Half Day
              * @default true
              */
@@ -1131,7 +1402,7 @@ export interface components {
             random_seed?: number | null;
             /**
              * Exam Duration Minutes
-             * @default 180
+             * @default 90
              */
             exam_duration_minutes: number;
             /**
@@ -1169,6 +1440,8 @@ export interface components {
         };
         /** TermSettingsUpdateRequest */
         TermSettingsUpdateRequest: {
+            /** Working Days */
+            working_days?: number[] | null;
             /** Solver Time Limit Seconds */
             solver_time_limit_seconds?: number | null;
             /** W Gap */
@@ -1187,6 +1460,10 @@ export interface components {
             w_start?: number | null;
             /** Band Mode */
             band_mode?: boolean | null;
+            /** Allow Single Period In Band Mode */
+            allow_single_period_in_band_mode?: boolean | null;
+            /** Allow Cross Band Sessions */
+            allow_cross_band_sessions?: boolean | null;
             /** One Lab Per Half Day */
             one_lab_per_half_day?: boolean | null;
             /** Random Seed */
@@ -1444,7 +1721,7 @@ export interface operations {
             };
         };
     };
-    list_terms_timetable_terms_get: {
+    list_faculties_timetable_faculties_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1462,6 +1739,74 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
+                };
+            };
+        };
+    };
+    create_faculty_timetable_faculties_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFacultyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_terms_timetable_terms_get: {
+        parameters: {
+            query?: {
+                faculty_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1649,7 +1994,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ConfirmImportRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2536,7 +2885,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FromOfferingsConfirmRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2564,6 +2917,7 @@ export interface operations {
         parameters: {
             query?: {
                 save_as_draft?: boolean;
+                duration_minutes?: number | null;
             };
             header?: never;
             path: {
@@ -2772,10 +3126,233 @@ export interface operations {
             };
         };
     };
+    manual_move_exam_timetable_versions__version_id__exams_move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExamMoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    manual_swap_exams_timetable_versions__version_id__exams_swap_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExamSwapRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_term_rooms_timetable_terms__term_id__rooms_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upsert_term_room_timetable_terms__term_id__rooms_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermRoomUpsertRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_term_room_timetable_terms__term_id__rooms__room_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                term_id: number;
+                room_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_public_faculties_public_timetable_faculties_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+        };
+    };
+    list_public_exam_faculties_public_timetable_exams_faculties_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+        };
+    };
     list_public_departments_public_timetable_departments_get: {
         parameters: {
             query?: {
                 term_id?: number | null;
+                faculty_code?: string | null;
             };
             header?: never;
             path?: never;
@@ -2809,6 +3386,7 @@ export interface operations {
         parameters: {
             query?: {
                 term_id?: number | null;
+                faculty_code?: string | null;
             };
             header?: never;
             path: {
@@ -2845,6 +3423,7 @@ export interface operations {
         parameters: {
             query?: {
                 term_id?: number | null;
+                faculty_code?: string | null;
             };
             header?: never;
             path?: never;
@@ -2878,6 +3457,7 @@ export interface operations {
         parameters: {
             query?: {
                 term_id?: number | null;
+                faculty_code?: string | null;
             };
             header?: never;
             path: {
