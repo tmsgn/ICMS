@@ -119,6 +119,13 @@ def format_time_range(data: ImportData | None, start_min: int, end_min: int) -> 
     end_pair = DEFAULT_ETHIOPIAN_BY_START.get(end_min - 60)
     if start_pair and end_pair:
         return f"{start_pair[0]}-{end_pair[1]} EC"
+    if 360 <= start_min < end_min <= 1140:
+        def _to_ec(mins: int) -> str:
+            h, m = divmod(mins, 60)
+            ec_h = ((h - 6) % 12) or 12
+            return f"{ec_h}:{m:02d}"
+
+        return f"{_to_ec(start_min)}-{_to_ec(end_min)} EC"
     return f"{start_min // 60:02d}:{start_min % 60:02d}-{end_min // 60:02d}:{end_min % 60:02d}"
 
 

@@ -546,7 +546,7 @@ export function TermsImportsPage() {
               <EmptyState
                 icon={<FileSpreadsheet size={18} strokeWidth={1.5} />}
                 title="Select an academic term"
-                description="Create or choose an active term on the right before uploading a workbook."
+                description="Create or choose an active term before uploading a workbook."
               />
             ) : (
               <form onSubmit={handleUploadPreview} className="stack" style={{ gap: 16 }}>
@@ -1110,8 +1110,10 @@ export function TermsImportsPage() {
                           fontWeight: 500,
                         }}
                       >
-                        Confirm Import is disabled until all {unresolvedMatchCount} remaining
-                        similar lecturer match{unresolvedMatchCount === 1 ? " is" : "es are"}{" "}
+                        Confirm Import is disabled until{" "}
+                        {unresolvedMatchCount === 1
+                          ? "the 1 remaining similar lecturer match is"
+                          : `all ${unresolvedMatchCount} remaining similar lecturer matches are`}{" "}
                         resolved above.
                       </p>
                     )}

@@ -181,3 +181,20 @@ def test_version_and_move_responses_include_ethiopian_display_messages_and_rule_
     assert ver2["violations"][0]["rule_label"] == "Instructor double-booked"
     assert "Tuesday" in ver2["violations"][0]["display_message"]
     assert "3:50-4:30 EC" in ver2["violations"][0]["display_message"]
+
+
+def test_format_violation_message_converts_non_hour_exam_times_to_ec() -> None:
+    from app.modules.timetable.display import format_time_range, format_violation_message
+
+    assert format_time_range(None, 8 * 60 + 30, 10 * 60) == "2:30-4:00 EC"
+    assert format_time_range(None, 14 * 60, 15 * 60 + 30) == "8:00-9:30 EC"
+    msg = format_violation_message(
+        "Room NDA 5 is booked by Faculty of Computing (Exam) on Monday, 08:30-10:00."
+    )
+    assert "2:30-4:00 EC" in msg
+    assert "08:30-10:00" not in msg
+    msg_pm = format_violation_message(
+        "Room NDA 5 is booked by Faculty of Computing (Exam) on Monday, 14:00-15:30."
+    )
+    assert "8:00-9:30 EC" in msg_pm
+    assert "14:00-15:30" not in msg_pm
