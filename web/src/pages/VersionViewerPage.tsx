@@ -52,6 +52,12 @@ import { ExportPdfModal, type PdfExportScope } from "../components/ExportPdfModa
 import { MoveDestinationModal } from "../components/MoveDestinationModal";
 import { EmptyState, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
+import {
+  buildRoomDisplayMap,
+  formatRoomOptionLabel,
+  getDuplicateRoomDisplayNames,
+  resolveRoomDisplayLabel,
+} from "../utils/roomDisplay";
 
 type ViewMode = "section" | "teacher" | "room";
 type AdjustTab = "move" | "swap";
@@ -113,15 +119,31 @@ function getRuleLabel(kind: string, explicit?: string): string {
   );
 }
 
-function formatPlacementFallbackLabel(p: ClassPlacement): string {
-  if (p.display_label) return p.display_label;
+function formatPlacementFallbackLabel(
+  p: ClassPlacement,
+  roomDisplayMap?: ReadonlyMap<string, string>,
+  fallbackDuplicates?: ReadonlySet<string>
+): string {
+  const room = resolveRoomDisplayLabel(
+    p.room_code,
+    p.room_display,
+    roomDisplayMap,
+    fallbackDuplicates
+  );
+  if (
+    p.display_label &&
+    (!p.room_display ||
+      room === p.room_display ||
+      p.display_label.toLowerCase().includes(p.room_code.toLowerCase()))
+  ) {
+    return p.display_label;
+  }
   const dName = p.day_name ?? BDU_DAYS.find((d) => d.num === p.day)?.name ?? `Day ${p.day}`;
   const blk = BDU_TEACHING_BLOCKS.find((b) => b.startMin === p.start);
   const tLabel = p.time_label ?? (blk ? `${blk.ethiopianLabel} EC` : blockCodeForStartMinute(p.start));
   const title = p.course_name || "Class Session";
   const tags = [p.session_type, p.group].filter(Boolean).join(" ");
   const secs = p.sections && p.sections.length > 0 ? p.sections.join(", ") : "";
-  const room = p.room_display || p.room_code;
   const parts = [tags, secs, `${dName}, ${tLabel}`, room].filter(Boolean);
   return `${title} (${parts.join(" · ")})`;
 }
@@ -265,6 +287,7 @@ export function VersionViewerPage() {
   const sections = resourcesQuery.data?.sections ?? [];
   const teachers = resourcesQuery.data?.teachers ?? [];
   const rooms = resourcesQuery.data?.rooms ?? [];
+  const roomDisplayMap = useMemo(() => buildRoomDisplayMap(rooms), [rooms]);
 
   useEffect(() => {
     if (sections.length > 0 && (!selectedSectionKey || !sections.some((s) => s.key === selectedSectionKey))) {
@@ -405,6 +428,16 @@ export function VersionViewerPage() {
   }, [adjustFeasQuery.data, moveDay, moveStartBlock]);
 
   const validRoomsForAdjustSlot = selectedAdjustSlot?.valid_rooms ?? [];
+  const validRoomDupes = useMemo(
+    () =>
+      getDuplicateRoomDisplayNames(
+        validRoomsForAdjustSlot.map((vr) => ({
+          code: vr.room_code,
+          display_name: vr.room_display,
+        }))
+      ),
+    [validRoomsForAdjustSlot]
+  );
 
   // Keep moveRoom aligned with valid rooms when officer changes day/period in Manual Adjust
   useEffect(() => {
@@ -440,6 +473,12 @@ export function VersionViewerPage() {
 
   const adjustOptions = useMemo(() => {
     const gridCells = gridQuery.data?.cells ?? [];
+    const placementRoomDupes = getDuplicateRoomDisplayNames(
+      classPlacements.map((p) => ({
+        code: p.room_code,
+        display_name: p.room_display,
+      }))
+    );
     const byKey = new Map<string, string>();
     for (const c of gridCells) {
       const grp = c.group ? ` ${c.group}` : "";
@@ -449,9 +488,15 @@ export function VersionViewerPage() {
       const endPart = c.end_label ? c.end_label.split("-").slice(-1)[0] : "";
       const timeRange =
         startPart && endPart ? `${startPart}-${endPart} EC` : c.start_label || "";
+      const roomLabel = resolveRoomDisplayLabel(
+        c.room,
+        c.room_display,
+        roomDisplayMap,
+        placementRoomDupes
+      );
       byKey.set(
         entryKey(c),
-        `${c.course_name} (${c.session_type}${grp} · ${secStr}${dayLabel}, ${timeRange} · ${c.room_display || c.room})`
+        `${c.course_name} (${c.session_type}${grp} · ${secStr}${dayLabel}, ${timeRange} · ${roomLabel})`
       );
     }
 
@@ -467,12 +512,18 @@ export function VersionViewerPage() {
 
     return baseList.map((p) => {
       const k = entryKey(p);
-      return { key: k, label: byKey.get(k) ?? formatPlacementFallbackLabel(p) };
+      return {
+        key: k,
+        label:
+          byKey.get(k) ??
+          formatPlacementFallbackLabel(p, roomDisplayMap, placementRoomDupes),
+      };
     });
   }, [
     gridQuery.data,
     showAllPlacements,
     classPlacements,
+    roomDisplayMap,
     selectedPlacementKey,
     swapSecondKey,
   ]);
@@ -525,7 +576,9 @@ export function VersionViewerPage() {
       const timeStr = blk ? `${blk.label} EC` : vars.start_block;
       const msg =
         res.display_message ||
-        `Moved session to ${dName}, ${timeStr} in ${vars.room_code} (0 violations).`;
+        `Moved session to ${dName}, ${timeStr} in ${
+          roomDisplayMap.get(vars.room_code) ?? vars.room_code
+        } (0 violations).`;
       setAdjustSuccess(null);
       setMoveToast({
         message: msg,
@@ -888,10 +941,10 @@ export function VersionViewerPage() {
     rooms.length > 0
       ? rooms.map((r) => ({
           code: r.code,
-          label:
-            r.display_name && r.display_name !== r.code
-              ? `${r.code} — ${r.display_name}`
-              : r.code,
+          label: formatRoomOptionLabel(
+            r.code,
+            roomDisplayMap.get(r.code) ?? r.display_name
+          ),
         }))
       : Array.from(new Set(classPlacements.map((p) => p.room_code)))
           .sort()
@@ -1126,12 +1179,25 @@ export function VersionViewerPage() {
                     });
                   }}
                 >
-                  {moveToast.roomContext.valid_rooms.map((vr) => (
-                    <option key={vr.room_code} value={vr.room_code}>
-                      {vr.room_display}
-                      {vr.is_home_room ? " (Home)" : ""}
-                    </option>
-                  ))}
+                  {(() => {
+                    const toastRoomDupes = getDuplicateRoomDisplayNames(
+                      moveToast.roomContext!.valid_rooms.map((vr) => ({
+                        code: vr.room_code,
+                        display_name: vr.room_display,
+                      }))
+                    );
+                    return moveToast.roomContext!.valid_rooms.map((vr) => (
+                      <option key={vr.room_code} value={vr.room_code}>
+                        {resolveRoomDisplayLabel(
+                          vr.room_code,
+                          vr.room_display,
+                          roomDisplayMap,
+                          toastRoomDupes
+                        )}
+                        {vr.is_home_room ? " (Home)" : ""}
+                      </option>
+                    ));
+                  })()}
                 </select>
               </label>
             )}
@@ -1356,10 +1422,10 @@ export function VersionViewerPage() {
                       >
                         {rooms.map((r) => (
                           <option key={r.key} value={r.key}>
-                            {r.code}
-                            {r.display_name && r.display_name !== r.code
-                              ? ` — ${r.display_name}`
-                              : ""}{" "}
+                            {formatRoomOptionLabel(
+                              r.code,
+                              roomDisplayMap.get(r.code) ?? r.display_name
+                            )}{" "}
                             ({(r.room_types && r.room_types.length > 0 ? r.room_types : [r.room_type])
                               .map((rt) => humanizeToken(rt))
                               .join(" / ")}, cap {r.capacity})
@@ -1393,6 +1459,7 @@ export function VersionViewerPage() {
                       selectedKey={selectedPlacementKey}
                       onSelectEntry={handleSelectGridEntry}
                       locked={isPublished}
+                      roomDisplayMap={roomDisplayMap}
                       onFetchFeasibleMoves={handleFetchFeasible}
                       onDropMove={handleDropMove}
                       onDropSwap={handleDropSwap}
@@ -1653,7 +1720,12 @@ export function VersionViewerPage() {
                               <optgroup label="Valid rooms for this slot">
                                 {validRoomsForAdjustSlot.map((vr) => (
                                   <option key={vr.room_code} value={vr.room_code}>
-                                    {vr.room_display}
+                                    {resolveRoomDisplayLabel(
+                                      vr.room_code,
+                                      vr.room_display,
+                                      roomDisplayMap,
+                                      validRoomDupes
+                                    )}
                                     {vr.is_home_room ? " (Home)" : ""}
                                     {vr.quality_delta.summary[0]
                                       ? ` — ${vr.quality_delta.summary[0]}`
@@ -2226,6 +2298,7 @@ export function VersionViewerPage() {
           loading={pickerLoading}
           error={pickerError}
           busy={applyMoveMutation.isPending || applySwapMutation.isPending}
+          roomDisplayMap={roomDisplayMap}
           onClose={() => setPickerEntry(null)}
           onConfirmMove={(slot, roomCode) => {
             if (!pickerFeas) return;

@@ -301,7 +301,7 @@ export function PublicExamPage() {
                             <th style={{ width: 110 }}>Time</th>
                             <th style={{ width: 120 }}>Course Code</th>
                             <th>Course Title</th>
-                            <th style={{ width: 120 }}>Room</th>
+                            <th style={{ minWidth: 120 }}>Room</th>
                           </tr>
                         </thead>
                         <tbody>
