@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarOff, Printer } from "lucide-react";
+import { CalendarOff, ChevronDown, ChevronUp, Printer } from "lucide-react";
 import { api, ApiError } from "../api/client";
 import { PublicLayout } from "../components/PublicLayout";
 import { EmptyState, useDocumentTitle } from "../components/ui";
@@ -9,9 +10,17 @@ import { formatLocalDate } from "../utils/datetime";
 export function PublicExamPage() {
   useDocumentTitle("Published Exam Schedule");
 
-  const [selectedFacultyCode, setSelectedFacultyCode] = useState<string>("");
-  const [selectedDeptCode, setSelectedDeptCode] = useState<string>("");
-  const [selectedSectionCode, setSelectedSectionCode] = useState<string>("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [selectedFacultyCode, setSelectedFacultyCode] = useState<string>(
+    () => searchParams.get("faculty") ?? ""
+  );
+  const [selectedDeptCode, setSelectedDeptCode] = useState<string>(
+    () => searchParams.get("dept") ?? ""
+  );
+  const [selectedSectionCode, setSelectedSectionCode] = useState<string>(
+    () => searchParams.get("section") ?? ""
+  );
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const facultiesQuery = useQuery({
     queryKey: ["public", "exams", "faculties"],
@@ -31,13 +40,16 @@ export function PublicExamPage() {
     if (faculties.length === 0) return;
     if (!selectedFacultyCode || !faculties.some((f) => f.code === selectedFacultyCode)) {
       setSelectedFacultyCode(faculties[0].code);
-      setSelectedDeptCode("");
-      setSelectedSectionCode("");
+      if (selectedFacultyCode) {
+        setSelectedDeptCode("");
+        setSelectedSectionCode("");
+      }
     }
   }, [faculties, selectedFacultyCode]);
 
   const deptsEnabled =
-    facultiesQuery.isError || (facultiesQuery.isSuccess && (!hasFaculties || Boolean(effectiveFacultyCode)));
+    facultiesQuery.isError ||
+    (facultiesQuery.isSuccess && (!hasFaculties || Boolean(effectiveFacultyCode)));
 
   const deptsQuery = useQuery({
     queryKey: ["public", "exams", "departments", effectiveFacultyCode ?? null],
@@ -49,6 +61,8 @@ export function PublicExamPage() {
   const departments = deptsQuery.data ?? [];
   const activeDept = departments.find((d) => d.code === selectedDeptCode) ?? null;
   const sections = activeDept?.sections ?? [];
+  const activeSection = sections.find((s) => s.code === selectedSectionCode) ?? null;
+  const activeFaculty = faculties.find((f) => f.code === effectiveFacultyCode) ?? null;
 
   useEffect(() => {
     if (departments.length === 0) return;
@@ -68,6 +82,27 @@ export function PublicExamPage() {
       setSelectedSectionCode(activeDept.sections[0].code);
     }
   }, [activeDept, selectedSectionCode]);
+
+  // Sync resolved selection to URL query parameters for shareable links & bookmarks
+  useEffect(() => {
+    if (!activeDept || !activeSection) return;
+    const currentFaculty = searchParams.get("faculty") ?? "";
+    const currentDept = searchParams.get("dept") ?? "";
+    const currentSection = searchParams.get("section") ?? "";
+    const nextFaculty = effectiveFacultyCode ?? "";
+    if (
+      currentFaculty === nextFaculty &&
+      currentDept === activeDept.code &&
+      currentSection === activeSection.code
+    ) {
+      return;
+    }
+    const next = new URLSearchParams();
+    if (nextFaculty) next.set("faculty", nextFaculty);
+    next.set("dept", activeDept.code);
+    next.set("section", activeSection.code);
+    setSearchParams(next, { replace: true });
+  }, [effectiveFacultyCode, activeDept, activeSection, searchParams, setSearchParams]);
 
   const examsQuery = useQuery({
     queryKey: [
@@ -96,6 +131,15 @@ export function PublicExamPage() {
     faculties.length === 0 &&
     departments.length === 0;
 
+  const hasActiveSelection = Boolean(activeDept && activeSection);
+  const collapseMobilePicker = hasActiveSelection && !mobileFiltersOpen;
+
+  const examRows = examsQuery.data?.exams ?? [];
+  const showWeekdayColumn = examRows.some((row) => {
+    const day = (row.weekday ?? "").trim();
+    return day !== "" && day !== "—" && day !== "-";
+  });
+
   const printAction = (
     <button
       type="button"
@@ -103,7 +147,7 @@ export function PublicExamPage() {
       onClick={() => window.print()}
       disabled={!examsQuery.data}
     >
-      <Printer size={15} strokeWidth={1.5} aria-hidden="true" />
+      <Printer size={15} strokeWidth={1.6} aria-hidden="true" />
       <span>Print</span>
     </button>
   );
@@ -130,7 +174,7 @@ export function PublicExamPage() {
       {(isUnpublished404 || isEmptyPublished) && (
         <EmptyState
           testId="public-exam-empty-state"
-          icon={<CalendarOff size={18} strokeWidth={1.5} />}
+          icon={<CalendarOff size={20} strokeWidth={1.6} />}
           title="No published exam schedule yet"
           description="The timetable office has not published an exam schedule for the current term yet. Check back once the official schedule is released."
         />
@@ -147,9 +191,37 @@ export function PublicExamPage() {
       {!isLoadingList && (hasFaculties || departments.length > 0) && (
         <>
           <section
-            className="public-picker-bar no-print"
+            className={`public-picker-bar no-print${
+              collapseMobilePicker ? " public-picker-collapsed" : ""
+            }`}
             aria-label="Schedule Filters"
           >
+            {hasActiveSelection && (
+              <div className="public-filter-summary">
+                <div style={{ minWidth: 0 }}>
+                  <div className="public-filter-summary-text">
+                    {activeDept?.name} · {activeSection?.display_name}
+                  </div>
+                  {activeFaculty && (
+                    <div className="public-filter-summary-sub">{activeFaculty.name}</div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-expanded={mobileFiltersOpen}
+                  onClick={() => setMobileFiltersOpen((open) => !open)}
+                >
+                  <span>{mobileFiltersOpen ? "Done" : "Change"}</span>
+                  {mobileFiltersOpen ? (
+                    <ChevronUp size={15} strokeWidth={1.6} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown size={15} strokeWidth={1.6} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            )}
+
             <div className="public-picker-fields">
               {hasFaculties && (
                 <div className="field">
@@ -203,7 +275,10 @@ export function PublicExamPage() {
                   className="select"
                   value={selectedSectionCode}
                   disabled={sections.length === 0}
-                  onChange={(e) => setSelectedSectionCode(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedSectionCode(e.target.value);
+                    setMobileFiltersOpen(false);
+                  }}
                 >
                   {sections.map((s) => (
                     <option key={s.code} value={s.code}>
@@ -224,7 +299,10 @@ export function PublicExamPage() {
                       type="button"
                       className={`section-chip${active ? " section-chip-active" : ""}`}
                       aria-pressed={active}
-                      onClick={() => setSelectedSectionCode(s.code)}
+                      onClick={() => {
+                        setSelectedSectionCode(s.code);
+                        setMobileFiltersOpen(false);
+                      }}
                     >
                       {s.display_name}
                     </button>
@@ -277,14 +355,14 @@ export function PublicExamPage() {
                   </p>
                 </div>
                 <span className="badge badge-success no-print">
-                  <span className="status-dot" />
+                  <span className="status-dot" aria-hidden="true" />
                   Published
                 </span>
               </div>
 
-              {examsQuery.data.exams.length === 0 ? (
+              {examRows.length === 0 ? (
                 <EmptyState
-                  icon={<CalendarOff size={18} strokeWidth={1.5} />}
+                  icon={<CalendarOff size={20} strokeWidth={1.6} />}
                   title="No exams listed for this section"
                   description="No examination sessions are scheduled for this section in the published term."
                 />
@@ -293,19 +371,19 @@ export function PublicExamPage() {
                   {/* Desktop & Print Table */}
                   <div className="public-desktop-grid">
                     <div className="table-wrap">
-                      <table className="data-table">
+                      <table className="data-table exam-schedule-table">
                         <thead>
                           <tr>
-                            <th style={{ width: 150 }}>Date (EC)</th>
-                            <th style={{ width: 105 }}>Day</th>
-                            <th style={{ width: 110 }}>Time</th>
-                            <th style={{ width: 120 }}>Course Code</th>
+                            <th style={{ width: 165 }}>Date (EC)</th>
+                            {showWeekdayColumn && <th style={{ width: 112 }}>Day</th>}
+                            <th className="exam-time-col">Time</th>
+                            <th style={{ width: 130 }}>Course Code</th>
                             <th>Course Title</th>
                             <th style={{ minWidth: 120 }}>Room</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {examsQuery.data.exams.map((row, idx) => (
+                          {examRows.map((row, idx) => (
                             <tr key={`${row.course_code}-${row.date}-${idx}`}>
                               <td>
                                 <strong>{row.date_display}</strong>
@@ -318,8 +396,8 @@ export function PublicExamPage() {
                                   </div>
                                 )}
                               </td>
-                              <td>{row.weekday || "—"}</td>
-                              <td className="mono">{row.time}</td>
+                              {showWeekdayColumn && <td>{row.weekday || "—"}</td>}
+                              <td className="mono exam-time-col">{row.time}</td>
                               <td className="mono">
                                 <strong>{row.course_code}</strong>
                               </td>
@@ -334,41 +412,39 @@ export function PublicExamPage() {
                     </div>
                   </div>
 
-                  {/* Mobile Card Agenda */}
+                  {/* Mobile Flat Hairline Exam List */}
                   <div className="public-mobile-agenda" data-testid="public-exam-mobile-agenda">
-                    <div className="stack" style={{ gap: 10 }}>
-                      {examsQuery.data.exams.map((row, idx) => (
+                    <div className="exam-mobile-list">
+                      {examRows.map((row, idx) => (
                         <article
                           key={`mob-${row.course_code}-${row.date}-${idx}`}
-                          style={{
-                            border: "1px solid var(--border)",
-                            borderRadius: "var(--radius-md)",
-                            padding: "12px 14px",
-                            background: "var(--bg-subtle)",
-                          }}
+                          className="exam-mobile-row"
                         >
-                          <div
-                            className="row"
-                            style={{ justifyContent: "space-between", marginBottom: 6 }}
-                          >
-                            <span style={{ fontSize: "0.8125rem", fontWeight: 600 }}>
+                          <div className="exam-mobile-row-top">
+                            <span
+                              style={{
+                                fontSize: "0.875rem",
+                                fontWeight: 600,
+                                color: "var(--text-secondary)",
+                              }}
+                            >
                               {row.date_display}
-                              {row.weekday ? ` (${row.weekday})` : ""}
+                              {row.weekday && row.weekday !== "—" ? ` · ${row.weekday}` : ""}
                             </span>
                             <span className="badge badge-neutral mono">{row.room}</span>
                           </div>
-                          <div style={{ fontWeight: 600, fontSize: "0.9375rem", marginBottom: 4 }}>
-                            {row.course_title}
-                          </div>
+                          <div className="agenda-course">{row.course_title}</div>
                           <div
                             className="row"
                             style={{
                               justifyContent: "space-between",
-                              fontSize: "0.8125rem",
+                              fontSize: "0.875rem",
                               color: "var(--text-secondary)",
                             }}
                           >
-                            <span className="mono">{row.course_code}</span>
+                            <span className="mono" style={{ fontWeight: 600 }}>
+                              {row.course_code}
+                            </span>
                             <span className="mono">{row.time}</span>
                           </div>
                         </article>

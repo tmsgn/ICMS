@@ -134,7 +134,7 @@ export function DeriveOfferingsPanel({ termId, onBanner, onWarnings }: DeriveOff
 
   return (
     <div className="stack" style={{ gap: 16 }} data-testid="exam-offerings-panel">
-      <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--text-secondary)" }}>
+      <p style={{ margin: 0, fontSize: "0.9375rem", color: "var(--text-secondary)", lineHeight: 1.5 }}>
         Build the exam list directly from this term&apos;s imported class lecture offerings. Courses
         shared by two or more sections are automatically grouped into common exams — including
         cross-department courses with the same title.
@@ -174,22 +174,22 @@ export function DeriveOfferingsPanel({ termId, onBanner, onWarnings }: DeriveOff
 
       {preview && (
         <div data-testid="exam-offerings-preview">
-          <div className="stat-grid">
-            <div className="stat-box">
-              <div className="stat-label">Exams Included</div>
-              <div className="stat-value">{selectedCount}</div>
+          <div className="summary-ribbon" style={{ marginBottom: 16 }}>
+            <div className="summary-ribbon-item">
+              <span className="summary-ribbon-label">Exams Included</span>
+              <span className="summary-ribbon-value">{selectedCount}</span>
             </div>
-            <div className="stat-box">
-              <div className="stat-label">Excluded</div>
-              <div className="stat-value">{excludedCodes.size}</div>
+            <div className="summary-ribbon-item">
+              <span className="summary-ribbon-label">Excluded</span>
+              <span className="summary-ribbon-value">{excludedCodes.size}</span>
             </div>
-            <div className="stat-box">
-              <div className="stat-label">Sections</div>
-              <div className="stat-value">{preview.counts.sections}</div>
+            <div className="summary-ribbon-item">
+              <span className="summary-ribbon-label">Sections</span>
+              <span className="summary-ribbon-value">{preview.counts.sections}</span>
             </div>
-            <div className="stat-box">
-              <div className="stat-label">Common Course Groups</div>
-              <div className="stat-value">{preview.counts.common_groups}</div>
+            <div className="summary-ribbon-item">
+              <span className="summary-ribbon-label">Common Course Groups</span>
+              <span className="summary-ribbon-value">{preview.counts.common_groups}</span>
             </div>
           </div>
 
@@ -309,7 +309,7 @@ export function DeriveOfferingsPanel({ termId, onBanner, onWarnings }: DeriveOff
                             <input
                               type="text"
                               className="input mono"
-                              style={{ height: 30, fontSize: "0.78rem", minWidth: 210 }}
+                              style={{ height: 34, fontSize: "0.8125rem", minWidth: 210 }}
                               aria-label={`Common group for ${ex.course_code} (${ex.section_codes.join(", ")})`}
                               title={groupValue || undefined}
                               placeholder="None"

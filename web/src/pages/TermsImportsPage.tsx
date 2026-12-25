@@ -508,7 +508,7 @@ export function TermsImportsPage() {
         {isOfficer && officerFacultyLabel && (
           <div className="field">
             <span
-              style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", fontWeight: 500 }}
+              style={{ fontSize: "0.875rem", color: "var(--text-secondary)", fontWeight: 600 }}
             >
               Faculty
             </span>
@@ -560,7 +560,7 @@ export function TermsImportsPage() {
         </div>
 
         <div className="field">
-          <span style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", fontWeight: 500 }}>
+          <span style={{ fontSize: "0.875rem", color: "var(--text-secondary)", fontWeight: 600 }}>
             Working days
           </span>
           <div className="row" style={{ gap: 6 }}>
@@ -736,14 +736,8 @@ export function TermsImportsPage() {
             )}
 
             {preview && (
-              <div
-                style={{
-                  borderTop: "1px solid var(--border)",
-                  paddingTop: 20,
-                  marginTop: 20,
-                }}
-                data-testid="import-preview-panel"
-              >
+              <div data-testid="import-preview-panel">
+                <hr className="card-divider" />
                 <div className="card-header">
                   <h3 className="card-title">Preview Report — Batch #{preview.batch_id}</h3>
                   <span className={`badge ${preview.ok ? "badge-success" : "badge-danger"}`}>
@@ -751,31 +745,31 @@ export function TermsImportsPage() {
                   </span>
                 </div>
 
-                <div className="stat-grid">
-                  <div className="stat-box">
-                    <div className="stat-label">Sections</div>
-                    <div className="stat-value">{preview.counts.sections}</div>
+                <div className="summary-ribbon" style={{ boxShadow: "none" }}>
+                  <div className="summary-ribbon-item">
+                    <div className="summary-ribbon-label">Sections</div>
+                    <div className="summary-ribbon-value">{preview.counts.sections}</div>
                   </div>
-                  <div className="stat-box">
-                    <div className="stat-label">Courses</div>
-                    <div className="stat-value">{preview.counts.courses}</div>
+                  <div className="summary-ribbon-item">
+                    <div className="summary-ribbon-label">Courses</div>
+                    <div className="summary-ribbon-value">{preview.counts.courses}</div>
                   </div>
-                  <div className="stat-box">
-                    <div className="stat-label">Teachers</div>
-                    <div className="stat-value">{preview.counts.teachers}</div>
+                  <div className="summary-ribbon-item">
+                    <div className="summary-ribbon-label">Teachers</div>
+                    <div className="summary-ribbon-value">{preview.counts.teachers}</div>
                   </div>
-                  <div className="stat-box">
-                    <div className="stat-label">Rooms</div>
-                    <div className="stat-value">{preview.counts.rooms}</div>
+                  <div className="summary-ribbon-item">
+                    <div className="summary-ribbon-label">Rooms</div>
+                    <div className="summary-ribbon-value">{preview.counts.rooms}</div>
                   </div>
-                  <div className="stat-box">
-                    <div className="stat-label">Offerings</div>
-                    <div className="stat-value">{preview.counts.offerings}</div>
+                  <div className="summary-ribbon-item">
+                    <div className="summary-ribbon-label">Offerings</div>
+                    <div className="summary-ribbon-value">{preview.counts.offerings}</div>
                   </div>
-                  <div className="stat-box">
-                    <div className="stat-label">Errors</div>
+                  <div className="summary-ribbon-item">
+                    <div className="summary-ribbon-label">Errors</div>
                     <div
-                      className="stat-value"
+                      className="summary-ribbon-value"
                       style={{
                         color: preview.counts.errors > 0 ? "var(--danger)" : "var(--success)",
                       }}
@@ -783,25 +777,25 @@ export function TermsImportsPage() {
                       {preview.counts.errors}
                     </div>
                   </div>
-                  <div className="stat-box">
-                    <div className="stat-label">Warnings</div>
-                    <div className="stat-value">{preview.counts.warnings}</div>
+                  <div className="summary-ribbon-item">
+                    <div className="summary-ribbon-label">Warnings</div>
+                    <div className="summary-ribbon-value">{preview.counts.warnings}</div>
                   </div>
                 </div>
 
                 {preview.settings_changes && preview.settings_changes.length > 0 && (
                   <div style={{ marginBottom: 16 }} data-testid="import-settings-changes">
-                    <h4 style={{ margin: "0 0 4px", fontSize: "0.875rem", fontWeight: 600 }}>
+                    <h4 style={{ margin: "0 0 4px", fontSize: "0.9375rem", fontWeight: 600 }}>
                       Settings this import will change ({preview.settings_changes.length})
                     </h4>
                     <p
-                      className="card-desc"
-                      style={{ margin: "0 0 8px", fontSize: "0.8125rem" }}
+                      className="field-hint"
+                      style={{ margin: "0 0 10px" }}
                     >
                       Keys omitted from the workbook keep their current Solver Settings values.
                     </p>
                     <div className="table-wrap">
-                      <table className="data-table">
+                      <table className="data-table data-table-compact">
                         <thead>
                           <tr>
                             <th>Setting</th>
@@ -813,7 +807,7 @@ export function TermsImportsPage() {
                           {preview.settings_changes.map((chg) => (
                             <tr key={`set-${chg.key}`}>
                               <td>
-                                <div style={{ fontWeight: 500 }}>{chg.label}</div>
+                                <div style={{ fontWeight: 600 }}>{chg.label}</div>
                                 <div
                                   className="mono"
                                   style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}
@@ -869,14 +863,14 @@ export function TermsImportsPage() {
                       style={{
                         margin: "0 0 8px",
                         color: "var(--danger)",
-                        fontSize: "0.875rem",
+                        fontSize: "0.9375rem",
                         fontWeight: 600,
                       }}
                     >
                       Errors ({preview.errors.length})
                     </h4>
                     <div className="table-wrap">
-                      <table className="data-table">
+                      <table className="data-table data-table-compact">
                         <thead>
                           <tr>
                             <th>Sheet</th>
@@ -906,14 +900,14 @@ export function TermsImportsPage() {
                       style={{
                         margin: "0 0 8px",
                         color: "var(--warning)",
-                        fontSize: "0.875rem",
+                        fontSize: "0.9375rem",
                         fontWeight: 600,
                       }}
                     >
                       Warnings ({preview.warnings.length})
                     </h4>
                     <div className="table-wrap">
-                      <table className="data-table">
+                      <table className="data-table data-table-compact">
                         <thead>
                           <tr>
                             <th>Sheet</th>
@@ -939,11 +933,11 @@ export function TermsImportsPage() {
 
                 {preview.duplicates && preview.duplicates.length > 0 && (
                   <div style={{ marginBottom: 16 }}>
-                    <h4 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
+                    <h4 style={{ margin: "0 0 8px", fontSize: "0.9375rem", fontWeight: 600 }}>
                       Duplicates ({preview.duplicates.length})
                     </h4>
                     <div className="table-wrap">
-                      <table className="data-table">
+                      <table className="data-table data-table-compact">
                         <thead>
                           <tr>
                             <th className="num">Row</th>
@@ -967,11 +961,11 @@ export function TermsImportsPage() {
 
                 {preview.changed_values && preview.changed_values.length > 0 && (
                   <div style={{ marginBottom: 16 }}>
-                    <h4 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
+                    <h4 style={{ margin: "0 0 8px", fontSize: "0.9375rem", fontWeight: 600 }}>
                       Changed Values ({preview.changed_values.length})
                     </h4>
                     <div className="table-wrap">
-                      <table className="data-table">
+                      <table className="data-table data-table-compact">
                         <thead>
                           <tr>
                             <th className="num">Row</th>
@@ -1000,12 +994,13 @@ export function TermsImportsPage() {
                     aria-labelledby="lecturer-match-heading"
                     data-testid="lecturer-match-panel"
                     data-guide-target="lecturer-matches"
+                    className="inset-band"
                     style={{
                       marginBottom: 16,
-                      padding: 16,
-                      borderRadius: "var(--radius-md)",
-                      border: `1px solid ${hasUnresolvedMatches ? "var(--warning-border)" : "var(--success-border)"}`,
-                      background: hasUnresolvedMatches ? "var(--warning-soft)" : "var(--success-soft)",
+                      padding: "16px 18px",
+                      background: hasUnresolvedMatches
+                        ? "var(--warning-soft)"
+                        : "var(--success-soft)",
                     }}
                   >
                     <div
@@ -1014,16 +1009,16 @@ export function TermsImportsPage() {
                         justifyContent: "space-between",
                         alignItems: "flex-start",
                         gap: 12,
-                        marginBottom: 8,
+                        marginBottom: 10,
                         flexWrap: "wrap",
                       }}
                     >
-                      <div>
+                      <div style={{ flex: "1 1 280px", minWidth: 0 }}>
                         <h4
                           id="lecturer-match-heading"
                           style={{
                             margin: 0,
-                            fontSize: "0.9375rem",
+                            fontSize: "1rem",
                             fontWeight: 600,
                             color: "var(--text)",
                           }}
@@ -1033,8 +1028,9 @@ export function TermsImportsPage() {
                         <p
                           style={{
                             margin: "4px 0 0",
-                            fontSize: "0.8125rem",
+                            fontSize: "0.875rem",
                             color: "var(--text-secondary)",
+                            lineHeight: 1.5,
                           }}
                         >
                           Similar lecturers already exist in the campus directory. Nothing is
@@ -1044,6 +1040,7 @@ export function TermsImportsPage() {
                       </div>
                       <span
                         className={`badge ${hasUnresolvedMatches ? "badge-warning" : "badge-success"}`}
+                        style={{ fontVariantNumeric: "tabular-nums" }}
                         data-testid="lecturer-match-progress"
                       >
                         {resolvedMatchCount} of {matchGroups.length} resolved
@@ -1052,7 +1049,7 @@ export function TermsImportsPage() {
 
                     <div
                       className="row"
-                      style={{ gap: 8, marginTop: 10, flexWrap: "wrap" }}
+                      style={{ gap: 8, marginBottom: 12, flexWrap: "wrap" }}
                       data-testid="lecturer-match-bulk-actions"
                     >
                       <button
@@ -1074,13 +1071,9 @@ export function TermsImportsPage() {
                       </button>
                     </div>
 
-                    <div className="stack" style={{ gap: 12, marginTop: 12 }}>
+                    <div>
                       {matchGroups.map((group, groupIdx) => {
                         const current = lecturerResolutions[group.incoming_name];
-                        const isResolved =
-                          current?.action === "create_new" ||
-                          (current?.action === "link" &&
-                            typeof current.campus_lecturer_id === "number");
                         const radioGroupName = `lecturer-match-${groupIdx}`;
                         return (
                           <fieldset
@@ -1088,32 +1081,33 @@ export function TermsImportsPage() {
                             data-testid={`lecturer-match-group-${groupIdx}`}
                             style={{
                               margin: 0,
-                              padding: "12px 14px",
-                              borderRadius: "var(--radius-sm)",
-                              border: `1px solid ${isResolved ? "var(--border-strong)" : "var(--warning-border)"}`,
-                              background: "var(--bg-surface)",
+                              padding: "14px 0 10px",
+                              border: 0,
+                              borderTop: "1px solid var(--border)",
                             }}
                           >
                             <legend
                               style={{
-                                padding: "0 6px",
-                                fontSize: "0.875rem",
+                                padding: 0,
+                                marginBottom: 8,
+                                fontSize: "0.9375rem",
                                 fontWeight: 600,
                                 color: "var(--text)",
+                                display: "flex",
+                                flexWrap: "wrap",
+                                alignItems: "center",
+                                gap: 8,
                               }}
                             >
                               <span>{group.incoming_name}</span>
                               {group.staff_id && (
-                                <span
-                                  className="mono badge badge-neutral"
-                                  style={{ marginLeft: 8, fontWeight: 500 }}
-                                >
+                                <span className="mono badge badge-neutral">
                                   Staff ID: {group.staff_id}
                                 </span>
                               )}
                             </legend>
 
-                            <div className="stack" style={{ gap: 8, marginTop: 4 }}>
+                            <div className="stack" style={{ gap: 6 }}>
                               {group.candidates.slice(0, 3).map((cand) => {
                                 const selected =
                                   current?.action === "link" &&
@@ -1129,10 +1123,12 @@ export function TermsImportsPage() {
                                       display: "flex",
                                       alignItems: "flex-start",
                                       gap: 10,
-                                      padding: "8px 10px",
+                                      padding: "9px 12px",
                                       borderRadius: "var(--radius-sm)",
-                                      border: `1px solid ${selected ? "var(--brand-border)" : "var(--border)"}`,
-                                      background: selected ? "var(--brand-soft)" : "var(--bg-subtle)",
+                                      background: selected
+                                        ? "var(--brand-soft)"
+                                        : "var(--bg-surface)",
+                                      outline: selected ? "1px solid var(--brand-border)" : "none",
                                       cursor: "pointer",
                                       color: "var(--text)",
                                     }}
@@ -1151,7 +1147,7 @@ export function TermsImportsPage() {
                                         }))
                                       }
                                       style={{
-                                        marginTop: 3,
+                                        marginTop: 4,
                                         accentColor: "var(--brand)",
                                         flexShrink: 0,
                                       }}
@@ -1164,7 +1160,7 @@ export function TermsImportsPage() {
                                         minWidth: 0,
                                       }}
                                     >
-                                      <span style={{ fontSize: "0.84rem", fontWeight: 500 }}>
+                                      <span style={{ fontSize: "0.875rem", fontWeight: 500 }}>
                                         Link to existing campus lecturer:{" "}
                                         <strong>{displayName}</strong>
                                         {facultiesText ? ` (${facultiesText})` : ""}
@@ -1175,7 +1171,7 @@ export function TermsImportsPage() {
                                           flexWrap: "wrap",
                                           alignItems: "center",
                                           gap: 6,
-                                          fontSize: "0.75rem",
+                                          fontSize: "0.8125rem",
                                           color: "var(--text-secondary)",
                                         }}
                                       >
@@ -1200,17 +1196,16 @@ export function TermsImportsPage() {
                                   display: "flex",
                                   alignItems: "center",
                                   gap: 10,
-                                  padding: "8px 10px",
+                                  padding: "9px 12px",
                                   borderRadius: "var(--radius-sm)",
-                                  border: `1px solid ${
-                                    current?.action === "create_new"
-                                      ? "var(--brand-border)"
-                                      : "var(--border)"
-                                  }`,
                                   background:
                                     current?.action === "create_new"
                                       ? "var(--brand-soft)"
-                                      : "var(--bg-subtle)",
+                                      : "var(--bg-surface)",
+                                  outline:
+                                    current?.action === "create_new"
+                                      ? "1px solid var(--brand-border)"
+                                      : "none",
                                   cursor: "pointer",
                                   color: "var(--text)",
                                 }}
@@ -1227,7 +1222,7 @@ export function TermsImportsPage() {
                                   }
                                   style={{ accentColor: "var(--brand)", flexShrink: 0 }}
                                 />
-                                <span style={{ fontSize: "0.84rem", fontWeight: 500 }}>
+                                <span style={{ fontSize: "0.875rem", fontWeight: 500 }}>
                                   Create as separate lecturer
                                 </span>
                               </label>
@@ -1267,9 +1262,9 @@ export function TermsImportsPage() {
                         data-testid="lecturer-match-helper"
                         style={{
                           margin: 0,
-                          fontSize: "0.8125rem",
+                          fontSize: "0.875rem",
                           color: "var(--warning)",
-                          fontWeight: 500,
+                          fontWeight: 600,
                         }}
                       >
                         Confirm Import is disabled until{" "}
@@ -1341,7 +1336,7 @@ export function TermsImportsPage() {
               />
             ) : (
               <div className="table-wrap">
-                <table className="data-table">
+                <table className="data-table data-table-compact">
                   <thead>
                     <tr>
                       <th>Batch</th>
@@ -1355,7 +1350,7 @@ export function TermsImportsPage() {
                     {historyQuery.data.map((b) => (
                       <tr key={b.batch_id}>
                         <td className="mono">#{b.batch_id}</td>
-                        <td style={{ fontWeight: 500 }}>{b.filename || "workbook.xlsx"}</td>
+                        <td style={{ fontWeight: 600 }}>{b.filename || "workbook.xlsx"}</td>
                         <td>
                           <span
                             className={`badge ${
@@ -1369,7 +1364,12 @@ export function TermsImportsPage() {
                             {b.status}
                           </span>
                         </td>
-                        <td style={{ color: "var(--text-muted)" }}>
+                        <td
+                          style={{
+                            color: "var(--text-secondary)",
+                            fontVariantNumeric: "tabular-nums",
+                          }}
+                        >
                           {(() => {
                             const entries = Object.entries(b.counts || {}).filter(([k]) =>
                               [
@@ -1394,7 +1394,7 @@ export function TermsImportsPage() {
                         </td>
                         <td
                           className="mono"
-                          style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}
+                          style={{ fontSize: "0.8125rem", color: "var(--text-secondary)" }}
                         >
                           {b.committed_at
                             ? formatLocalDateTime(b.committed_at)
@@ -1470,7 +1470,7 @@ export function TermsImportsPage() {
             )}
 
             {terms.length > 0 && (
-              <div className="term-list">
+              <div style={{ borderTop: "1px solid var(--border)" }}>
                 {terms.map((t) => {
                   const isActive = t.id === selectedTermId;
                   const daysStr = formatWorkingDays(t.working_days);
@@ -1478,7 +1478,16 @@ export function TermsImportsPage() {
                   return (
                     <div
                       key={t.id}
-                      className={`term-row${isActive ? " term-row-active" : ""}`}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                        padding: isActive ? "12px 12px" : "12px 4px",
+                        borderBottom: "1px solid var(--border)",
+                        background: isActive ? "var(--brand-soft)" : "transparent",
+                        borderRadius: isActive ? "var(--radius-sm)" : 0,
+                      }}
                     >
                       <div className="term-row-info">
                         <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -1570,7 +1579,8 @@ export function TermsImportsPage() {
                     id="faculty-code"
                     className="input mono"
                     autoComplete="off"
-                    placeholder="e.g. ENGINEERING"
+                    spellCheck={false}
+                    placeholder="e.g. ENGINEERING…"
                     value={newFacultyCode}
                     onChange={(e) => setNewFacultyCode(e.target.value)}
                     required
@@ -1583,7 +1593,7 @@ export function TermsImportsPage() {
                     id="faculty-name"
                     className="input"
                     autoComplete="off"
-                    placeholder="e.g. Faculty of Engineering"
+                    placeholder="e.g. Faculty of Engineering…"
                     value={newFacultyName}
                     onChange={(e) => setNewFacultyName(e.target.value)}
                     required
@@ -1596,7 +1606,7 @@ export function TermsImportsPage() {
                     id="faculty-short-name"
                     className="input"
                     autoComplete="off"
-                    placeholder="e.g. Engineering"
+                    placeholder="e.g. Engineering…"
                     value={newFacultyShortName}
                     onChange={(e) => setNewFacultyShortName(e.target.value)}
                   />

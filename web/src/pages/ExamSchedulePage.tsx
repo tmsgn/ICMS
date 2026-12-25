@@ -696,32 +696,44 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
               role="tabpanel"
               aria-labelledby="exam-tab-schedule"
               className="stack"
-              style={{ gap: 20 }}
+              style={{ gap: 18, minWidth: 0 }}
             >
-              <section className="card" style={{ marginBottom: 0 }} aria-labelledby="exam-controls-heading">
-                <div className="stat-grid" style={{ marginBottom: 18 }}>
-                  <div className="stat-box">
-                    <div className="stat-label">Days</div>
-                    <div className="stat-value">{validDays.length}</div>
-                  </div>
-                  <div className="stat-box">
-                    <div className="stat-label">Slots</div>
-                    <div className="stat-value">{draft.slots.length}</div>
-                  </div>
-                  <div className="stat-box">
-                    <div className="stat-label">Exams</div>
-                    <div className="stat-value">{draft.exams.length}</div>
-                  </div>
-                  <div className="stat-box">
-                    <div className="stat-label">Invigilators (optional)</div>
-                    <div className="stat-value">{invigilatorNames.length}</div>
+              <div className="summary-ribbon" style={{ marginBottom: 0 }} aria-label="Exam setup summary">
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Days</span>
+                  <span className="summary-ribbon-value">{validDays.length}</span>
+                </div>
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Slots</span>
+                  <span className="summary-ribbon-value">{draft.slots.length}</span>
+                </div>
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Exams</span>
+                  <span className="summary-ribbon-value">{draft.exams.length}</span>
+                </div>
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Invigilators (optional)</span>
+                  <span className="summary-ribbon-value">{invigilatorNames.length}</span>
+                </div>
+              </div>
+
+              <section
+                className="card"
+                style={{ marginBottom: 0, minWidth: 0 }}
+                aria-labelledby="exam-controls-heading"
+              >
+                <div className="card-header" style={{ marginBottom: 12 }}>
+                  <div>
+                    <h2 id="exam-controls-heading" className="card-title">
+                      Run Exam Solver
+                    </h2>
+                    <p className="card-desc">
+                      How long the solver searches for a clash-free, balanced exam layout.
+                    </p>
                   </div>
                 </div>
 
-                <div
-                  className="command-strip"
-                  style={{ gridTemplateColumns: "minmax(160px, 240px) auto 1fr", alignItems: "start" }}
-                >
+                <div className="exam-generate-bar">
                   <div className="field">
                     <label htmlFor="exam-time-limit">Time Limit (seconds)</label>
                     <input
@@ -733,31 +745,31 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                       value={timeLimit}
                       onChange={(e) => setTimeLimit(e.target.value)}
                     />
-                    <span className="field-hint">
-                      How long the solver searches for a clash-free, balanced exam layout.
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    data-guide-target="generate-exam-btn"
+                    disabled={!selectedTermId || generateMutation.isPending || isJobActive}
+                    onClick={handleGenerateClick}
+                  >
+                    <Play size={15} strokeWidth={1.5} aria-hidden="true" />
+                    <span>
+                      {generateMutation.isPending ? "Starting…" : "Generate Exam Schedule"}
                     </span>
-                  </div>
+                  </button>
+                </div>
 
-                  <div className="row" style={{ alignSelf: "start", marginTop: 23 }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      data-guide-target="generate-exam-btn"
-                      disabled={!selectedTermId || generateMutation.isPending || isJobActive}
-                      onClick={handleGenerateClick}
-                    >
-                      <Play size={15} strokeWidth={1.5} aria-hidden="true" />
-                      <span>
-                        {generateMutation.isPending ? "Starting…" : "Generate Exam Schedule"}
-                      </span>
-                    </button>
-                  </div>
-
-                  {draft.exams.length === 0 && (
-                    <div
-                      className="row"
-                      style={{ justifyContent: "flex-end", alignSelf: "start", marginTop: 23, gap: 8 }}
-                    >
+                {draft.exams.length === 0 && (
+                  <div
+                    className="inset-band row"
+                    style={{ marginTop: 14, justifyContent: "space-between", gap: 10 }}
+                  >
+                    <span style={{ fontSize: "0.875rem", color: "var(--text-secondary)" }}>
+                      Configure exam days, shifts, and courses before generating.
+                    </span>
+                    <div className="row" style={{ gap: 8 }}>
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -773,8 +785,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                         Set Days &amp; Slots
                       </button>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
 
                 {activeJobId && (
                   <div
@@ -853,7 +865,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 )}
               </section>
 
-              <section className="card" style={{ marginBottom: 0 }} aria-labelledby="exam-versions-heading">
+              <section className="card" style={{ marginBottom: 0, minWidth: 0 }} aria-labelledby="exam-versions-heading">
                 <div className="card-header">
                   <div>
                     <h2 id="exam-versions-heading" className="card-title">
@@ -942,7 +954,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                 </span>
                               </td>
                               <td>
-                                <div className="row">
+                                <div className="row" style={{ flexWrap: "nowrap", gap: 6 }}>
                                   <Link
                                     to={`/staff/timetable/versions/${v.id}`}
                                     className="btn btn-sm btn-primary"
@@ -1011,9 +1023,9 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
               role="tabpanel"
               aria-labelledby="exam-tab-exams"
               className="stack"
-              style={{ gap: 20 }}
+              style={{ gap: 18, minWidth: 0 }}
             >
-              <section className="card" style={{ marginBottom: 0 }} aria-labelledby="exams-table-heading">
+              <section className="card" style={{ marginBottom: 0, minWidth: 0 }} aria-labelledby="exams-table-heading">
                 <div className="card-header">
                   <div>
                     <h2 id="exams-table-heading" className="card-title">
@@ -1194,7 +1206,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                     <span className="mono" title={ex.code}>{ex.course_code}</span> — {ex.course_name}
                                   </div>
                                   {ex.min_capacity > 0 && (
-                                    <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 2 }}>
+                                    <div style={{ fontSize: "0.8125rem", color: "var(--text-muted)", marginTop: 2 }}>
                                       <span className="mono" style={{ whiteSpace: "nowrap" }}>
                                         {ex.min_capacity} seats
                                       </span>
@@ -1230,7 +1242,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                 </td>
                                 <td>
                                   {ex.invigilators.length === 0 ? (
-                                    <span style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>
+                                    <span style={{ color: "var(--text-muted)", fontSize: "0.8125rem" }}>
                                       Optional
                                     </span>
                                   ) : (
@@ -1309,7 +1321,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 )}
 
                 {/* Collapsed-by-default Advanced JSON editor */}
-                <div style={{ marginTop: 18, borderTop: "1px solid var(--border)", paddingTop: 14 }}>
+                <div>
+                  <hr className="card-divider" style={{ margin: "18px 0 14px" }} />
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"
@@ -1338,7 +1351,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                           id="exam-setup-json"
                           className="textarea mono"
                           rows={10}
-                          style={{ fontSize: "0.8rem" }}
+                          style={{ fontSize: "0.875rem" }}
                           value={advancedJson}
                           onChange={(e) => setAdvancedJson(e.target.value)}
                         />
@@ -1367,11 +1380,11 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
               role="tabpanel"
               aria-labelledby="exam-tab-calendar"
               className="stack"
-              style={{ gap: 20 }}
+              style={{ gap: 18, minWidth: 0 }}
             >
               <section
                 className="card"
-                style={{ marginBottom: 0 }}
+                style={{ marginBottom: 0, minWidth: 0 }}
                 aria-labelledby="calendar-config-heading"
                 data-guide-target="exam-calendar-panel"
               >
@@ -1397,17 +1410,10 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
 
                 {/* Quick Shift Presets */}
                 <div
-                  className="row"
-                  style={{
-                    gap: 8,
-                    padding: 12,
-                    borderRadius: "var(--radius-md)",
-                    border: "1px solid var(--border)",
-                    background: "var(--bg-canvas)",
-                    marginBottom: 18,
-                  }}
+                  className="inset-band row"
+                  style={{ gap: 10, marginBottom: 18 }}
                 >
-                  <span style={{ fontSize: "0.8125rem", fontWeight: 500, color: "var(--text-secondary)" }}>
+                  <span style={{ fontSize: "0.875rem", fontWeight: 600, color: "var(--text-secondary)" }}>
                     Quick Shift Presets:
                   </span>
                   <button type="button" className="btn btn-sm" onClick={applyMidExamPreset}>
@@ -1419,9 +1425,9 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 </div>
 
                 {/* Exam Days */}
-                <div style={{ marginBottom: 20 }}>
-                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                    <strong style={{ fontSize: "0.875rem" }}>Exam Days ({validDays.length})</strong>
+                <div>
+                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                    <strong style={{ fontSize: "0.9375rem" }}>Exam Days ({validDays.length})</strong>
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -1438,7 +1444,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                   </div>
 
                   {draft.exam_days.length === 0 ? (
-                    <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+                    <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--text-muted)" }}>
                       No exam days configured. Click Add Day to enter dates (e.g. 7/3/2019).
                     </p>
                   ) : (
@@ -1477,10 +1483,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                   )}
                 </div>
 
+                <hr className="card-divider" />
+
                 {/* Daily Exam Slots */}
                 <div>
-                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                    <strong style={{ fontSize: "0.875rem" }}>Daily Exam Slots ({draft.slots.length})</strong>
+                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                    <strong style={{ fontSize: "0.9375rem" }}>Daily Exam Slots ({draft.slots.length})</strong>
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -1634,7 +1642,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
               {selectedTermId && <ExamHallsPanel termId={selectedTermId} />}
 
               {/* Invigilators (Optional) — collapsed by default, searchable + paginated (20/page) */}
-              <section className="card" style={{ marginBottom: 0 }} aria-labelledby="exam-invig-heading">
+              <section className="card" style={{ marginBottom: 0, minWidth: 0 }} aria-labelledby="exam-invig-heading">
                 <div className="row" style={{ justifyContent: "space-between", gap: 12 }}>
                   <button
                     type="button"
@@ -1754,7 +1762,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                   <td>
                                     <div className="row" style={{ gap: 6 }}>
                                       {validDays.length === 0 ? (
-                                        <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                                        <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
                                           Add exam days above first
                                         </span>
                                       ) : (

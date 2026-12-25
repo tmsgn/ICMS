@@ -84,12 +84,12 @@ export function ExportPdfModal({
           </div>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn-icon"
             onClick={onClose}
             disabled={busy}
             aria-label="Close export dialog"
           >
-            <X size={15} strokeWidth={1.5} aria-hidden="true" />
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
 
@@ -98,15 +98,16 @@ export function ExportPdfModal({
             e.preventDefault();
             onConfirm(scope);
           }}
+          style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}
         >
-          <div className="modal-body" style={{ gap: 12 }}>
+          <div className="modal-body" style={{ gap: 14 }}>
             <fieldset style={{ border: "none", margin: 0, padding: 0 }}>
               <legend
                 style={{
-                  fontSize: "0.8125rem",
+                  fontSize: "0.875rem",
                   fontWeight: 600,
                   color: "var(--text-secondary)",
-                  marginBottom: 8,
+                  marginBottom: 10,
                 }}
               >
                 Pages to include
@@ -121,12 +122,12 @@ export function ExportPdfModal({
                         display: "flex",
                         alignItems: "flex-start",
                         gap: 10,
-                        padding: "10px 12px",
+                        padding: "12px 14px",
                         borderRadius: "var(--radius-md)",
                         border: `1px solid ${
                           selected ? "var(--brand-border)" : "var(--border)"
                         }`,
-                        background: selected ? "var(--brand-soft)" : "var(--bg-subtle)",
+                        background: selected ? "var(--brand-soft)" : "var(--bg-canvas)",
                         cursor: busy ? "not-allowed" : "pointer",
                       }}
                     >
@@ -138,15 +139,15 @@ export function ExportPdfModal({
                         disabled={busy}
                         onChange={() => setScope(opt.value)}
                         style={{
-                          marginTop: 2,
+                          marginTop: 3,
                           accentColor: "var(--brand)",
                           flexShrink: 0,
                         }}
                       />
-                      <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
                         <span
                           style={{
-                            fontSize: "0.875rem",
+                            fontSize: "0.9375rem",
                             fontWeight: 600,
                             color: "var(--text)",
                           }}
@@ -155,8 +156,9 @@ export function ExportPdfModal({
                         </span>
                         <span
                           style={{
-                            fontSize: "0.78rem",
+                            fontSize: "0.875rem",
                             color: "var(--text-secondary)",
+                            lineHeight: 1.45,
                           }}
                         >
                           {opt.description}
@@ -170,16 +172,22 @@ export function ExportPdfModal({
 
             {!isPublished && (
               <div
-                className="alert"
+                className="inset-band"
                 style={{
-                  background: "var(--bg-subtle)",
-                  border: "1px solid var(--border)",
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 8,
                   color: "var(--text-secondary)",
-                  fontSize: "0.78rem",
-                  padding: "8px 10px",
+                  fontSize: "0.875rem",
+                  lineHeight: 1.45,
                 }}
               >
-                <Info size={14} strokeWidth={1.5} aria-hidden="true" />
+                <Info
+                  size={15}
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                  style={{ flexShrink: 0, marginTop: 2, color: "var(--brand-text)" }}
+                />
                 <span>Unpublished versions include a subtle DRAFT stamp on every page.</span>
               </div>
             )}

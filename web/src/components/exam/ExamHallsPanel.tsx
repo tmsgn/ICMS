@@ -256,16 +256,11 @@ export function ExamHallsPanel({ termId }: ExamHallsPanelProps) {
 
       <form
         onSubmit={handleSubmit}
-        style={{
-          padding: 14,
-          borderRadius: "var(--radius-md)",
-          border: "1px solid var(--border)",
-          background: "var(--bg-canvas)",
-          marginBottom: 16,
-        }}
+        className="inset-band"
+        style={{ marginBottom: 16 }}
       >
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-          <strong style={{ fontSize: "0.8125rem" }}>
+        <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+          <strong style={{ fontSize: "0.9375rem" }}>
             {editingCode ? `Update Hall (${editingCode})` : "Add or Update Hall"}
           </strong>
           {editingCode && (
@@ -275,10 +270,7 @@ export function ExamHallsPanel({ termId }: ExamHallsPanelProps) {
             </button>
           )}
         </div>
-        <div
-          className="form-grid"
-          style={{ gridTemplateColumns: "minmax(120px, 1fr) minmax(120px, 1fr) minmax(90px, 0.7fr) minmax(160px, 1.2fr) auto" }}
-        >
+        <div className="form-grid">
           <div className="field">
             <label htmlFor="hall-code">Hall Code</label>
             <input
@@ -352,7 +344,7 @@ export function ExamHallsPanel({ termId }: ExamHallsPanelProps) {
           />
           <span
             id="hall-extra-types-help"
-            style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}
+            className="field-hint"
           >
             Multi-type rooms can serve any of their listed room types during scheduling.
           </span>
@@ -460,9 +452,10 @@ export function ExamHallsPanel({ termId }: ExamHallsPanelProps) {
                         formattedName.toLowerCase() !== room.code.toLowerCase() && (
                           <div
                             style={{
-                              fontSize: "0.75rem",
+                              fontSize: "0.8125rem",
                               fontFamily: "var(--font-sans)",
                               color: "var(--text-muted)",
+                              marginTop: 2,
                             }}
                           >
                             {formattedName}

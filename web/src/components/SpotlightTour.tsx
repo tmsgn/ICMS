@@ -235,8 +235,8 @@ export function SpotlightTour({ open, onClose }: SpotlightTourProps) {
       };
       setTargetRect(rect);
 
-      const bubbleW = Math.min(340, vw - margin * 2);
-      const bubbleH = bubbleRef.current?.offsetHeight || 195;
+      const bubbleW = Math.min(360, vw - margin * 2);
+      const bubbleH = bubbleRef.current?.offsetHeight || 224;
 
       const spaceBelow = vh - (rect.top + rect.height) - margin;
       const spaceAbove = rect.top - margin;
@@ -247,8 +247,8 @@ export function SpotlightTour({ open, onClose }: SpotlightTourProps) {
       } else if (spaceAbove >= bubbleH + 12) {
         bTop = rect.top - bubbleH - 12;
       } else {
-        // Fallback: anchor cleanly near bottom of viewport so it never clips off-screen
-        bTop = clamp(vh - bubbleH - margin, margin, vh - bubbleH - margin);
+        // Fallback: anchor cleanly inside viewport bounds so it never clips off-screen
+        bTop = clamp(vh - bubbleH - margin, margin, Math.max(margin, vh - bubbleH - margin));
       }
 
       const bLeft =
@@ -263,9 +263,9 @@ export function SpotlightTour({ open, onClose }: SpotlightTourProps) {
       });
     } else {
       setTargetRect(null);
-      const bubbleW = Math.min(340, vw - margin * 2);
+      const bubbleW = Math.min(360, vw - margin * 2);
       setBubbleStyle({
-        top: Math.round(Math.max(margin, vh / 2 - 100)),
+        top: Math.round(Math.max(margin, vh / 2 - 112)),
         left: Math.round((vw - bubbleW) / 2),
         width: Math.round(bubbleW),
       });
@@ -335,7 +335,7 @@ export function SpotlightTour({ open, onClose }: SpotlightTourProps) {
         />
       )}
 
-      {/* Small accessible popover bubble */}
+      {/* Accessible popover bubble */}
       <div
         ref={bubbleRef}
         className="tour-bubble"
@@ -344,27 +344,56 @@ export function SpotlightTour({ open, onClose }: SpotlightTourProps) {
         aria-labelledby="tour-step-title"
         aria-describedby="tour-step-desc"
         data-testid="tour-bubble"
-        style={bubbleStyle}
+        style={{
+          ...bubbleStyle,
+          padding: "18px 20px",
+        }}
       >
         <div className="tour-bubble-top">
-          <span className="tour-step-pill" data-testid="tour-step-counter">
+          <span
+            className="tour-step-pill"
+            data-testid="tour-step-counter"
+            style={{ fontVariantNumeric: "tabular-nums" }}
+          >
             Step {stepIdx + 1} of {total}
           </span>
           <button
             type="button"
             className="btn btn-sm btn-ghost tour-skip-btn"
             onClick={handleClose}
+            aria-label="Skip quick tour"
             data-testid="tour-skip-btn"
           >
             <span>Skip</span>
-            <X size={13} strokeWidth={1.75} aria-hidden="true" />
+            <X size={14} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
 
-        <h2 id="tour-step-title" className="tour-title">
+        <h2
+          id="tour-step-title"
+          className="tour-title"
+          style={{
+            fontFamily: "var(--font-display)",
+            fontSize: "1.125rem",
+            fontWeight: 600,
+            letterSpacing: "-0.015em",
+            lineHeight: 1.3,
+            margin: "0 0 8px",
+            color: "var(--text)",
+          }}
+        >
           {currentStep.def.title}
         </h2>
-        <p id="tour-step-desc" className="tour-body">
+        <p
+          id="tour-step-desc"
+          className="tour-body"
+          style={{
+            fontSize: "1rem",
+            lineHeight: 1.55,
+            margin: "0 0 18px",
+            color: "var(--text-secondary)",
+          }}
+        >
           {bodyText}
         </p>
 
@@ -386,7 +415,7 @@ export function SpotlightTour({ open, onClose }: SpotlightTourProps) {
               onClick={() => setStepIdx((n) => Math.max(0, n - 1))}
               data-testid="tour-back-btn"
             >
-              <ArrowLeft size={13} strokeWidth={1.75} aria-hidden="true" />
+              <ArrowLeft size={14} strokeWidth={1.75} aria-hidden="true" />
               <span>Back</span>
             </button>
 
@@ -405,9 +434,9 @@ export function SpotlightTour({ open, onClose }: SpotlightTourProps) {
             >
               <span>{isLast ? "Done" : "Next"}</span>
               {isLast ? (
-                <Check size={13} strokeWidth={2} aria-hidden="true" />
+                <Check size={14} strokeWidth={2} aria-hidden="true" />
               ) : (
-                <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                <ArrowRight size={14} strokeWidth={1.75} aria-hidden="true" />
               )}
             </button>
           </div>

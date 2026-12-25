@@ -132,8 +132,6 @@ export function AppShell() {
   const username = user?.username ?? null;
 
   // Auto-open the spotlight tour once on an officer's first login.
-  // StrictMode-safe: never marks checked until the tour triggers or is cancelled by user interaction,
-  // never waits for unrelated API calls, and cancels if the user starts typing or clicking.
   useEffect(() => {
     if (!canTimetable || !username || !inProvider) return;
     if (autoTourCheckedRef.current) return;
@@ -227,8 +225,8 @@ export function AppShell() {
       >
         <div className="sidebar-brand-row">
           <Link to="/staff/home" className="brand" onClick={() => setMobileNavOpen(false)}>
-            <BrandMark size={28} />
-            <div>
+            <BrandMark size={30} />
+            <div className="brand-copy">
               <div className="brand-title" translate="no">
                 BDU ICMS
               </div>
@@ -249,7 +247,7 @@ export function AppShell() {
           </button>
         </div>
 
-        {canTimetable && (
+        {canTimetable ? (
           <div className="nav-group">
             <div className="nav-section-label">Timetable office</div>
             <nav
@@ -262,7 +260,7 @@ export function AppShell() {
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
                 onClick={() => setMobileNavOpen(false)}
               >
-                <CalendarRange size={16} strokeWidth={1.5} aria-hidden="true" />
+                <CalendarRange size={17} strokeWidth={1.6} aria-hidden="true" />
                 <span>Terms &amp; Imports</span>
               </NavLink>
               <NavLink
@@ -270,7 +268,7 @@ export function AppShell() {
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
                 onClick={() => setMobileNavOpen(false)}
               >
-                <SlidersHorizontal size={16} strokeWidth={1.5} aria-hidden="true" />
+                <SlidersHorizontal size={17} strokeWidth={1.6} aria-hidden="true" />
                 <span>Generate &amp; Versions</span>
               </NavLink>
               <NavLink
@@ -278,7 +276,7 @@ export function AppShell() {
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
                 onClick={() => setMobileNavOpen(false)}
               >
-                <GraduationCap size={16} strokeWidth={1.5} aria-hidden="true" />
+                <GraduationCap size={17} strokeWidth={1.6} aria-hidden="true" />
                 <span>Exam Schedule</span>
               </NavLink>
               <NavLink
@@ -286,22 +284,12 @@ export function AppShell() {
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
                 onClick={() => setMobileNavOpen(false)}
               >
-                <Settings2 size={16} strokeWidth={1.5} aria-hidden="true" />
+                <Settings2 size={17} strokeWidth={1.6} aria-hidden="true" />
                 <span>Solver Settings</span>
               </NavLink>
-              <Link
-                to="/timetable"
-                className="nav-link"
-                onClick={() => setMobileNavOpen(false)}
-              >
-                <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" />
-                <span>Public Timetable</span>
-              </Link>
             </nav>
           </div>
-        )}
-
-        {!canTimetable && (
+        ) : (
           <div className="nav-group">
             <div className="nav-section-label">Workspace</div>
             <nav className="nav-list" aria-label="Staff navigation">
@@ -310,34 +298,52 @@ export function AppShell() {
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
                 onClick={() => setMobileNavOpen(false)}
               >
-                <Home size={16} strokeWidth={1.5} aria-hidden="true" />
+                <Home size={17} strokeWidth={1.6} aria-hidden="true" />
                 <span>Overview</span>
               </NavLink>
-              <Link
-                to="/timetable"
-                className="nav-link"
-                onClick={() => setMobileNavOpen(false)}
-              >
-                <CalendarDays size={16} strokeWidth={1.5} aria-hidden="true" />
-                <span>Public Timetable</span>
-              </Link>
             </nav>
           </div>
         )}
 
         <div className="nav-group">
-          <div className="nav-section-label">Campus offices</div>
-          <div className="nav-list">
+          <div className="nav-section-label">Published student views</div>
+          <nav className="nav-list" aria-label="Public schedule views">
+            <Link
+              to="/timetable"
+              className="nav-link"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              {canTimetable ? (
+                <ExternalLink size={16} strokeWidth={1.6} aria-hidden="true" />
+              ) : (
+                <CalendarDays size={16} strokeWidth={1.6} aria-hidden="true" />
+              )}
+              <span>Public Timetable</span>
+            </Link>
+            <Link
+              to="/exams"
+              className="nav-link"
+              onClick={() => setMobileNavOpen(false)}
+            >
+              <ExternalLink size={16} strokeWidth={1.6} aria-hidden="true" />
+              <span>Public Exam Schedule</span>
+            </Link>
+          </nav>
+        </div>
+
+        <div className="nav-group nav-group-upcoming">
+          <div className="nav-section-label">Other campus offices</div>
+          <div className="nav-list nav-list-compact">
             <div className="nav-placeholder" aria-disabled="true" title="Coming soon">
               <span className="nav-placeholder-left">
-                <BedDouble size={16} strokeWidth={1.5} aria-hidden="true" />
+                <BedDouble size={15} strokeWidth={1.5} aria-hidden="true" />
                 <span>Dormitory</span>
               </span>
               <span className="nav-placeholder-tag">coming soon</span>
             </div>
             <div className="nav-placeholder" aria-disabled="true" title="Coming soon">
               <span className="nav-placeholder-left">
-                <UtensilsCrossed size={16} strokeWidth={1.5} aria-hidden="true" />
+                <UtensilsCrossed size={15} strokeWidth={1.5} aria-hidden="true" />
                 <span>Cafeteria</span>
               </span>
               <span className="nav-placeholder-tag">coming soon</span>
@@ -346,7 +352,9 @@ export function AppShell() {
         </div>
 
         <div className="sidebar-footer">
-          <div>Bahir Dar University</div>
+          <div className="sidebar-footer-org" translate="no">
+            Bahir Dar University
+          </div>
           <div>
             {user?.role === "admin"
               ? "All Faculties"
@@ -368,16 +376,16 @@ export function AppShell() {
               data-testid="mobile-menu-btn"
             >
               {mobileNavOpen ? (
-                <X size={15} strokeWidth={1.75} aria-hidden="true" />
+                <X size={16} strokeWidth={1.75} aria-hidden="true" />
               ) : (
-                <Menu size={15} strokeWidth={1.75} aria-hidden="true" />
+                <Menu size={16} strokeWidth={1.75} aria-hidden="true" />
               )}
               <span>Menu</span>
             </button>
 
             <div className="topbar-crumb" aria-label="Current location">
-              <span>{crumb.section}</span>
-              <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" />
+              <span className="topbar-crumb-section">{crumb.section}</span>
+              <ChevronRight size={14} strokeWidth={1.6} aria-hidden="true" />
               <span className="topbar-crumb-current">{crumb.page}</span>
             </div>
           </div>
@@ -418,7 +426,7 @@ export function AppShell() {
                   aria-haspopup="menu"
                   data-testid="topbar-help-btn"
                 >
-                  <HelpCircle size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <HelpCircle size={15} strokeWidth={1.6} aria-hidden="true" />
                   <span>Help</span>
                 </button>
 
@@ -464,14 +472,14 @@ export function AppShell() {
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             >
               {theme === "dark" ? (
-                <Sun size={15} strokeWidth={1.5} aria-hidden="true" />
+                <Sun size={15} strokeWidth={1.6} aria-hidden="true" />
               ) : (
-                <Moon size={15} strokeWidth={1.5} aria-hidden="true" />
+                <Moon size={15} strokeWidth={1.6} aria-hidden="true" />
               )}
               <span>{theme === "dark" ? "Light" : "Dark"}</span>
             </button>
             <button type="button" className="btn btn-sm" onClick={handleLogout}>
-              <LogOut size={15} strokeWidth={1.5} aria-hidden="true" />
+              <LogOut size={15} strokeWidth={1.6} aria-hidden="true" />
               <span>Log out</span>
             </button>
           </div>

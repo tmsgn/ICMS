@@ -133,7 +133,47 @@ function agendaToneClass(lines: string[]): string {
   const tone = sessionTone(lines);
   if (tone === "lab") return "agenda-card-lab";
   if (tone === "tut") return "agenda-card-tut";
-  return "";
+  return "agenda-card-lec";
+}
+
+function parsePublicSessionLines(lines: string[]): {
+  course: string;
+  typeBadges: string[];
+  metaLines: string[];
+  roomLine: string | null;
+} {
+  const course = lines[0] ?? "";
+  const typeBadges: string[] = [];
+  const details: string[] = [];
+
+  for (const raw of lines.slice(1)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (
+      LAB_TYPE_TOKEN_RE.test(trimmed) ||
+      TUT_TYPE_TOKEN_RE.test(trimmed) ||
+      LEC_TYPE_TOKEN_RE.test(trimmed)
+    ) {
+      typeBadges.push(trimmed);
+    } else {
+      details.push(trimmed);
+    }
+  }
+
+  let roomLine: string | null = null;
+  let metaLines: string[] = [];
+  if (details.length >= 2) {
+    metaLines = details.slice(0, -1);
+    roomLine = details[details.length - 1];
+  } else if (details.length === 1) {
+    if (details[0].includes(" · ")) {
+      metaLines = [details[0]];
+    } else {
+      roomLine = details[0];
+    }
+  }
+
+  return { course, typeBadges, metaLines, roomLine };
 }
 
 function formatTeacherWithRole(name: string, roles?: Record<string, string>): string {
@@ -183,21 +223,22 @@ export function GridLegend({
   return (
     <div className="grid-legend no-print" aria-label="Session type legend">
       <span className="legend-item">
-        <span className="legend-swatch" style={{ background: "var(--lec-border)" }} />
+        <span className="legend-swatch" style={{ background: "var(--lec-border)" }} aria-hidden="true" />
         Lecture
       </span>
       <span className="legend-item">
-        <span className="legend-swatch" style={{ background: "var(--tut-border)" }} />
+        <span className="legend-swatch" style={{ background: "var(--tut-border)" }} aria-hidden="true" />
         Tutorial
       </span>
       <span className="legend-item">
-        <span className="legend-swatch" style={{ background: "var(--lab-border)" }} />
+        <span className="legend-swatch" style={{ background: "var(--lab-border)" }} aria-hidden="true" />
         Lab / Prac
       </span>
       {showReserved && (
         <span className="legend-item">
           <span
             className="legend-swatch"
+            aria-hidden="true"
             style={{
               background: "var(--reserved-bg)",
               border: "1px solid var(--reserved-border)",
@@ -289,7 +330,7 @@ function DraggableSessionCard({
       <div className="cell-tags">
         {entry.session_type && (
           <span
-            className={`cell-tag${isPracticalSessionType(entry.session_type) ? " cell-tag-prac" : ""}`}
+            className={`cell-tag cell-tag-type${isPracticalSessionType(entry.session_type) ? " cell-tag-prac" : ""}`}
           >
             {entry.session_type}
           </span>
@@ -947,13 +988,13 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
                 )}
                 {feasibility?.unit_description && (
                   <span className="badge badge-warning" data-testid="drag-unit-banner">
-                    <Info size={12} />
+                    <Info size={12} aria-hidden="true" />
                     {feasibility.unit_description}
                   </span>
                 )}
               </div>
 
-              <div className="row" style={{ gap: 10, fontSize: "0.76rem" }}>
+              <div className="row" style={{ gap: 8 }}>
                 {loadingFeasibility ? (
                   <span className="badge badge-neutral" data-testid="drag-loading">
                     Checking valid destinations…
@@ -1060,9 +1101,15 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
           {activeEntry ? (
             <div className="drag-overlay-card">
               <div className="cell-course">{activeEntry.course_name}</div>
-              <div className="cell-tags">
+              <div className="cell-tags" style={{ marginTop: 4 }}>
                 {activeEntry.session_type && (
-                  <span className="cell-tag">{activeEntry.session_type}</span>
+                  <span
+                    className={`cell-tag cell-tag-type${
+                      isPracticalSessionType(activeEntry.session_type) ? " cell-tag-prac" : ""
+                    }`}
+                  >
+                    {activeEntry.session_type}
+                  </span>
                 )}
                 {activeEntry.group && <span className="cell-tag">{activeEntry.group}</span>}
                 {activeEntry.is_lab_pair && (
@@ -1212,21 +1259,22 @@ export function BduPublicDayAgenda({ timetable }: { timetable: PublicSectionTime
 
       <div
         style={{
-          fontSize: "0.8rem",
-          color: "var(--text-muted)",
+          fontSize: "0.875rem",
+          color: "var(--text-secondary)",
           marginBottom: 10,
           display: "flex",
           justifyContent: "space-between",
+          alignItems: "center",
         }}
       >
-        <strong>{activeDay}</strong>
+        <strong style={{ color: "var(--text)" }}>{activeDay}</strong>
         <span>
           {classCount} {classCount === 1 ? "session" : "sessions"}
         </span>
       </div>
 
       {classCount === 0 ? (
-        <div className="empty-state" style={{ padding: "22px 16px" }}>
+        <div className="empty-state" style={{ padding: "24px 16px" }}>
           <h3 className="empty-state-title">No classes scheduled</h3>
           <p className="empty-state-desc">
             There are no scheduled classes for this section on {activeDay}.
@@ -1251,17 +1299,39 @@ export function BduPublicDayAgenda({ timetable }: { timetable: PublicSectionTime
             if (item.isReserved) {
               return (
                 <article key={`res-${idx}`} className="agenda-card agenda-card-reserved">
-                  <div className="agenda-time">{item.timeRange} EC</div>
-                  <div className="cell-course">{item.lines[0]}</div>
-                  <div className="reserved-cell-tag">Reserved</div>
+                  <div className="agenda-card-header">
+                    <div className="agenda-time">{item.timeRange} EC</div>
+                    <span className="reserved-cell-tag" style={{ marginTop: 0 }}>
+                      Reserved
+                    </span>
+                  </div>
+                  <div className="agenda-course">{item.lines[0]}</div>
                 </article>
               );
             }
+            const parsed = parsePublicSessionLines(item.lines);
             return (
               <article key={`cls-${idx}`} className={`agenda-card ${agendaToneClass(item.lines)}`}>
-                <div className="agenda-time">{item.timeRange} EC</div>
-                <div className="cell-course">{item.lines[0]}</div>
-                {item.lines.slice(1).map((line, lIdx) => (
+                <div className="agenda-card-header">
+                  <div className="agenda-time">{item.timeRange} EC</div>
+                  {(parsed.typeBadges.length > 0 || parsed.roomLine) && (
+                    <div className="cell-tags">
+                      {parsed.typeBadges.map((badge, bIdx) => (
+                        <span
+                          key={bIdx}
+                          className={`cell-tag cell-tag-type${
+                            isPracticalSessionType(badge) ? " cell-tag-prac" : ""
+                          }`}
+                        >
+                          {badge}
+                        </span>
+                      ))}
+                      {parsed.roomLine && <span className="cell-room">{parsed.roomLine}</span>}
+                    </div>
+                  )}
+                </div>
+                <div className="agenda-course">{parsed.course}</div>
+                {parsed.metaLines.map((line, lIdx) => (
                   <div key={lIdx} className="cell-meta">
                     {line}
                   </div>
@@ -1347,18 +1417,36 @@ export function BduPublicGrid({ timetable }: { timetable: PublicSectionTimetable
                           colSpan={cell.colspan ?? 1}
                           className={`bdu-cell-session ${tone}`}
                         >
-                          {groups.map((lines, gIdx) => (
-                            <div key={gIdx} className="cell-entry">
-                              {lines.map((line, lIdx) => (
-                                <div
-                                  key={lIdx}
-                                  className={lIdx === 0 ? "cell-course" : "cell-meta"}
-                                >
-                                  {line}
-                                </div>
-                              ))}
-                            </div>
-                          ))}
+                          {groups.map((lines, gIdx) => {
+                            const parsed = parsePublicSessionLines(lines);
+                            return (
+                              <div key={gIdx} className="cell-entry">
+                                <div className="cell-course">{parsed.course}</div>
+                                {(parsed.typeBadges.length > 0 || parsed.roomLine) && (
+                                  <div className="cell-tags">
+                                    {parsed.typeBadges.map((badge, bIdx) => (
+                                      <span
+                                        key={bIdx}
+                                        className={`cell-tag cell-tag-type${
+                                          isPracticalSessionType(badge) ? " cell-tag-prac" : ""
+                                        }`}
+                                      >
+                                        {badge}
+                                      </span>
+                                    ))}
+                                    {parsed.roomLine && (
+                                      <span className="cell-room">{parsed.roomLine}</span>
+                                    )}
+                                  </div>
+                                )}
+                                {parsed.metaLines.map((line, lIdx) => (
+                                  <div key={lIdx} className="cell-meta">
+                                    {line}
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })}
                         </td>
                       );
                     }

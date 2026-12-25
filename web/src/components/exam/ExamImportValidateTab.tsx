@@ -235,7 +235,7 @@ export function ExamImportValidateTab({
           data-testid="exam-workbook-panel"
         >
           <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
-            <span style={{ fontSize: "0.875rem", color: "var(--text-secondary)" }}>
+            <span style={{ fontSize: "0.9375rem", color: "var(--text-secondary)", lineHeight: 1.5 }}>
               Upload a 4-sheet workbook (<code>ExamSettings</code>, <code>ExamSlots</code>,{" "}
               <code>ExamDays</code>, <code>Exams</code>). Re-imports update and add without deleting.
             </span>
@@ -271,47 +271,45 @@ export function ExamImportValidateTab({
           </div>
 
           {examPreview && (
-            <div
-              style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}
-              data-testid="exam-workbook-preview"
-            >
+            <div data-testid="exam-workbook-preview">
+              <hr className="card-divider" style={{ marginTop: 4 }} />
               <div className="card-header">
                 <h3 className="card-title">Exam Preview — Batch #{examPreview.batch_id}</h3>
                 <span className={`badge ${examPreview.ok ? "badge-success" : "badge-danger"}`}>
                   {examPreview.ok ? "Valid — Ready to Confirm" : "Blocked — Fix Errors"}
                 </span>
               </div>
-              <div className="stat-grid">
-                <div className="stat-box">
-                  <div className="stat-label">Exam Days</div>
-                  <div className="stat-value">{examPreview.counts.days}</div>
+              <div className="summary-ribbon" style={{ marginBottom: 16 }}>
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Exam Days</span>
+                  <span className="summary-ribbon-value">{examPreview.counts.days}</span>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Slots</div>
-                  <div className="stat-value">{examPreview.counts.slots}</div>
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Slots</span>
+                  <span className="summary-ribbon-value">{examPreview.counts.slots}</span>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Exams</div>
-                  <div className="stat-value">{examPreview.counts.exams}</div>
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Exams</span>
+                  <span className="summary-ribbon-value">{examPreview.counts.exams}</span>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Invigilators</div>
-                  <div className="stat-value">{examPreview.counts.invigilators}</div>
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Invigilators</span>
+                  <span className="summary-ribbon-value">{examPreview.counts.invigilators}</span>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Errors</div>
-                  <div
-                    className="stat-value"
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Errors</span>
+                  <span
+                    className="summary-ribbon-value"
                     style={{
                       color: examPreview.counts.errors > 0 ? "var(--danger)" : "var(--success)",
                     }}
                   >
                     {examPreview.counts.errors}
-                  </div>
+                  </span>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Warnings</div>
-                  <div className="stat-value">{examPreview.counts.warnings}</div>
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Warnings</span>
+                  <span className="summary-ribbon-value">{examPreview.counts.warnings}</span>
                 </div>
               </div>
 
@@ -372,8 +370,9 @@ export function ExamImportValidateTab({
           )}
 
           {(examBatchesQuery.data?.length ?? 0) > 0 && (
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 14 }}>
-              <h3 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
+            <div>
+              <hr className="card-divider" style={{ marginTop: 4 }} />
+              <h3 style={{ margin: "0 0 10px", fontSize: "0.9375rem", fontWeight: 600 }}>
                 Recent Exam Import History
               </h3>
               <div className="table-wrap">
@@ -408,7 +407,7 @@ export function ExamImportValidateTab({
                         <td className="mono">{b.counts.exams ?? 0}</td>
                         <td
                           className="mono"
-                          style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}
+                          style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}
                         >
                           {formatLocalDateTime(b.committed_at ?? b.created_at)}
                         </td>
@@ -437,7 +436,7 @@ export function ExamImportValidateTab({
           style={{ gap: 16 }}
           data-testid="exam-validate-sheet-panel"
         >
-          <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--text-secondary)" }}>
+          <p style={{ margin: 0, fontSize: "0.9375rem", color: "var(--text-secondary)", lineHeight: 1.5 }}>
             Upload an existing BDU flat mid-exam schedule (.xlsx with merged Department, Year, Sem.,
             and Sec cells) to find room double-bookings, overlapping start times, swapped Excel
             dates, and date typos without modifying term data.
@@ -467,7 +466,7 @@ export function ExamImportValidateTab({
               </select>
             </div>
 
-            <label className="check-chip" style={{ alignSelf: "flex-end", height: 36 }}>
+            <label className="check-chip" style={{ alignSelf: "flex-end", minHeight: 40 }}>
               <input
                 type="checkbox"
                 checked={saveBduDraft}
@@ -500,10 +499,8 @@ export function ExamImportValidateTab({
           </div>
 
           {bduResult && (
-            <div
-              style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}
-              data-testid="bdu-validation-results"
-            >
+            <div data-testid="bdu-validation-results">
+              <hr className="card-divider" style={{ marginTop: 4 }} />
               <div className="card-header">
                 <h3 className="card-title">Validation Report — {bduResult.filename}</h3>
                 <div className="row">
@@ -523,36 +520,36 @@ export function ExamImportValidateTab({
                 </div>
               </div>
 
-              <div className="stat-grid">
-                <div className="stat-box">
-                  <div className="stat-label">Rows Parsed</div>
-                  <div className="stat-value">{bduResult.counts.rows_parsed}</div>
+              <div className="summary-ribbon" style={{ marginBottom: 16 }}>
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Rows Parsed</span>
+                  <span className="summary-ribbon-value">{bduResult.counts.rows_parsed}</span>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Schedule Clashes</div>
-                  <div
-                    className="stat-value"
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Schedule Clashes</span>
+                  <span
+                    className="summary-ribbon-value"
                     style={{
                       color: bduResult.counts.violations > 0 ? "var(--danger)" : "var(--success)",
                     }}
                   >
                     {bduResult.counts.violations}
-                  </div>
+                  </span>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Format Errors</div>
-                  <div
-                    className="stat-value"
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Format Errors</span>
+                  <span
+                    className="summary-ribbon-value"
                     style={{
                       color: bduResult.counts.errors > 0 ? "var(--danger)" : "var(--success)",
                     }}
                   >
                     {bduResult.counts.errors}
-                  </div>
+                  </span>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Warnings</div>
-                  <div className="stat-value">{bduResult.counts.warnings}</div>
+                <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Warnings</span>
+                  <span className="summary-ribbon-value">{bduResult.counts.warnings}</span>
                 </div>
               </div>
 
@@ -693,7 +690,7 @@ export function ExamImportValidateTab({
                                       <summary
                                         style={{
                                           cursor: "pointer",
-                                          fontSize: "0.8rem",
+                                          fontSize: "0.8125rem",
                                           color: "var(--brand-text)",
                                         }}
                                       >
@@ -703,7 +700,7 @@ export function ExamImportValidateTab({
                                         className="mono"
                                         style={{
                                           marginTop: 4,
-                                          fontSize: "0.75rem",
+                                          fontSize: "0.8125rem",
                                           color: "var(--text-secondary)",
                                           wordBreak: "break-word",
                                         }}

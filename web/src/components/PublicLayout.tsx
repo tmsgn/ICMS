@@ -1,6 +1,14 @@
-import React from "react";
-import { Link, NavLink } from "react-router-dom";
-import { Calendar, GraduationCap, Moon, Sun, LayoutDashboard } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Link, NavLink, useLocation } from "react-router-dom";
+import {
+  Calendar,
+  GraduationCap,
+  LayoutDashboard,
+  Menu,
+  Moon,
+  Sun,
+  X,
+} from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { BrandMark } from "./ui";
 
@@ -12,6 +20,35 @@ export function PublicLayout({
   headerActions?: React.ReactNode;
 }) {
   const { theme, toggleTheme, user } = useAuth();
+  const location = useLocation();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMobileMenuOpen(false);
+        menuBtnRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [mobileMenuOpen]);
 
   return (
     <div className="site-wrap">
@@ -19,11 +56,11 @@ export function PublicLayout({
         Skip to main content
       </a>
 
-      <header className="site-header no-print">
+      <header className="site-header no-print" ref={headerRef}>
         <div className="site-header-inner">
-          <Link to="/" className="site-brand">
-            <BrandMark size={28} />
-            <div>
+          <Link to="/" className="site-brand" onClick={() => setMobileMenuOpen(false)}>
+            <BrandMark size={30} />
+            <div className="site-brand-text">
               <div className="site-brand-name" translate="no">
                 Bahir Dar University
               </div>
@@ -31,53 +68,92 @@ export function PublicLayout({
             </div>
           </Link>
 
-          <nav className="site-nav" aria-label="Public navigation">
-            <NavLink
-              to="/"
-              end
-              className={({ isActive }) => `site-nav-link${isActive ? " active" : ""}`}
-            >
-              Overview
-            </NavLink>
-            <NavLink
-              to="/timetable"
-              className={({ isActive }) => `site-nav-link${isActive ? " active" : ""}`}
-            >
-              <Calendar size={15} strokeWidth={1.5} aria-hidden="true" />
-              <span>Class Timetable</span>
-            </NavLink>
-            <NavLink
-              to="/exams"
-              className={({ isActive }) => `site-nav-link${isActive ? " active" : ""}`}
-            >
-              <GraduationCap size={15} strokeWidth={1.5} aria-hidden="true" />
-              <span>Exam Schedule</span>
-            </NavLink>
-            {headerActions}
-            <span className="site-nav-divider" aria-hidden="true" />
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={toggleTheme}
-              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            >
-              {theme === "dark" ? (
-                <Sun size={15} strokeWidth={1.5} aria-hidden="true" />
-              ) : (
-                <Moon size={15} strokeWidth={1.5} aria-hidden="true" />
-              )}
-              <span>{theme === "dark" ? "Light" : "Dark"}</span>
-            </button>
-            {user ? (
-              <Link to="/staff/home" className="btn btn-sm btn-primary">
-                <LayoutDashboard size={15} strokeWidth={1.5} aria-hidden="true" />
-                <span>Staff Portal</span>
-              </Link>
+          <button
+            ref={menuBtnRef}
+            type="button"
+            className="btn btn-sm site-mobile-menu-btn"
+            aria-expanded={mobileMenuOpen}
+            aria-controls="public-site-nav"
+            aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+            data-testid="public-menu-btn"
+            onClick={() => setMobileMenuOpen((open) => !open)}
+          >
+            {mobileMenuOpen ? (
+              <X size={16} strokeWidth={1.75} aria-hidden="true" />
             ) : (
-              <Link to="/login" className="btn btn-sm btn-primary">
-                <span>Staff Sign In</span>
-              </Link>
+              <Menu size={16} strokeWidth={1.75} aria-hidden="true" />
             )}
+            <span>{mobileMenuOpen ? "Close" : "Menu"}</span>
+          </button>
+
+          <nav
+            id="public-site-nav"
+            className={`site-nav${mobileMenuOpen ? " site-nav-open" : ""}`}
+            aria-label="Public navigation"
+          >
+            <div className="site-nav-links">
+              <NavLink
+                to="/"
+                end
+                className={({ isActive }) => `site-nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                Overview
+              </NavLink>
+              <NavLink
+                to="/timetable"
+                className={({ isActive }) => `site-nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <Calendar size={16} strokeWidth={1.6} aria-hidden="true" />
+                <span>Class Timetable</span>
+              </NavLink>
+              <NavLink
+                to="/exams"
+                className={({ isActive }) => `site-nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <GraduationCap size={16} strokeWidth={1.6} aria-hidden="true" />
+                <span>Exam Schedule</span>
+              </NavLink>
+            </div>
+
+            <span className="site-nav-divider" aria-hidden="true" />
+
+            <div className="site-nav-actions">
+              {headerActions}
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={toggleTheme}
+                aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              >
+                {theme === "dark" ? (
+                  <Sun size={16} strokeWidth={1.6} aria-hidden="true" />
+                ) : (
+                  <Moon size={16} strokeWidth={1.6} aria-hidden="true" />
+                )}
+                <span>{theme === "dark" ? "Light" : "Dark"}</span>
+              </button>
+              {user ? (
+                <Link
+                  to="/staff/home"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  <LayoutDashboard size={15} strokeWidth={1.6} aria-hidden="true" />
+                  <span>Staff Portal</span>
+                </Link>
+              ) : (
+                <Link
+                  to="/login"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  <span>Staff Sign In</span>
+                </Link>
+              )}
+            </div>
           </nav>
         </div>
       </header>
@@ -88,17 +164,21 @@ export function PublicLayout({
 
       <footer className="site-footer no-print">
         <div className="site-footer-inner">
-          <div>
-            <span style={{ color: "var(--text)", fontWeight: 500 }}>
+          <div className="site-footer-copy">
+            <span className="site-footer-brand" translate="no">
               Bahir Dar University · Multi-Faculty Timetabling
-            </span>{" "}
-            — Integrated Campus Management System
+            </span>
+            <span className="site-footer-sep" aria-hidden="true">
+              {" "}
+              —{" "}
+            </span>
+            <span>Integrated Campus Management System</span>
           </div>
-          <div className="row" style={{ gap: 16 }}>
+          <nav className="site-footer-links" aria-label="Footer links">
             <Link to="/timetable">Class Timetables</Link>
             <Link to="/exams">Exam Schedules</Link>
             <Link to="/login">Staff Portal</Link>
-          </div>
+          </nav>
         </div>
       </footer>
     </div>

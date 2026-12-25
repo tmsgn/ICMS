@@ -86,16 +86,16 @@ export function ExamEditModal({
           </div>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn-icon"
             onClick={onClose}
             aria-label="Close exam dialog"
           >
-            <X size={15} strokeWidth={1.5} aria-hidden="true" />
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
-          <div className="modal-body" style={{ gap: 12, paddingBottom: 16 }}>
+          <div className="modal-body" style={{ gap: 14, paddingBottom: 16 }}>
             {errors.length > 0 && (
               <div className="alert alert-error" role="alert" data-testid="exam-modal-errors" style={{ marginBottom: 0 }}>
                 <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -110,7 +110,7 @@ export function ExamEditModal({
               </div>
             )}
 
-            <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+            <div className="form-grid">
               <div className="field">
                 <label htmlFor="modal-ex-code">Exam Code</label>
                 <input
@@ -183,8 +183,8 @@ export function ExamEditModal({
               <fieldset style={{ border: "none", margin: 0, padding: 0 }}>
                 <legend
                   style={{
-                    fontSize: "0.8125rem",
-                    fontWeight: 500,
+                    fontSize: "0.875rem",
+                    fontWeight: 600,
                     color: "var(--text-secondary)",
                     marginBottom: 8,
                   }}
@@ -211,7 +211,7 @@ export function ExamEditModal({
                         />
                         <span className="mono">{code}</span>
                         {slot.label && (
-                          <span style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>
+                          <span style={{ color: "var(--text-muted)", fontSize: "0.8125rem" }}>
                             {slot.label}
                           </span>
                         )}
@@ -222,19 +222,14 @@ export function ExamEditModal({
               </fieldset>
             )}
 
-            <div
-              style={{
-                padding: 12,
-                borderRadius: "var(--radius-md)",
-                border: "1px solid var(--border)",
-                background: "var(--bg-canvas)",
-              }}
-            >
-              <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+            <hr className="card-divider" style={{ margin: "2px 0" }} />
+
+            <div className="inset-band">
+              <div className="row" style={{ gap: 6, marginBottom: 10 }}>
                 <Pin size={14} strokeWidth={1.5} aria-hidden="true" style={{ color: "var(--brand-text)" }} />
-                <strong style={{ fontSize: "0.8125rem" }}>Pinned Date &amp; Shift (optional)</strong>
+                <strong style={{ fontSize: "0.875rem" }}>Pinned Date &amp; Shift (optional)</strong>
               </div>
-              <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+              <div className="form-grid">
                 <div className="field">
                   <label htmlFor="modal-ex-fixed-day">Pinned Date</label>
                   <select
