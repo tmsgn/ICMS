@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ExternalLink,
   GraduationCap,
+  HelpCircle,
   Home,
   LogOut,
   Moon,
@@ -16,6 +17,7 @@ import {
   UtensilsCrossed,
 } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
+import { useGuide } from "../context/GuideContext";
 import { BrandMark } from "./ui";
 
 const ROLE_LABELS: Record<string, string> = {
@@ -48,11 +50,47 @@ function getWorkspaceBreadcrumb(pathname: string): { section: string; page: stri
 
 export function AppShell() {
   const { user, logout, theme, toggleTheme } = useAuth();
+  const guide = useGuide();
   const navigate = useNavigate();
   const location = useLocation();
 
   const canTimetable = user?.role === "admin" || user?.role === "timetable_officer";
   const crumb = getWorkspaceBreadcrumb(location.pathname);
+
+  const hasInlineGuide =
+    location.pathname.startsWith("/staff/timetable/terms") ||
+    location.pathname.startsWith("/staff/timetable/generate") ||
+    location.pathname.startsWith("/staff/timetable/exams") ||
+    location.pathname.startsWith("/staff/timetable/versions/");
+
+  const currentGuideFlow = location.pathname.startsWith("/staff/timetable/exams")
+    ? "exam"
+    : location.pathname.startsWith("/staff/timetable/versions/")
+      ? guide.activeFlow
+      : "class";
+
+  const isGuideOpen = hasInlineGuide && !guide.isHidden(currentGuideFlow);
+
+  const handleHelpClick = () => {
+    if (!hasInlineGuide) {
+      guide.openGuide("class");
+      navigate("/staff/timetable/terms");
+      return;
+    }
+    const wasHidden = guide.isHidden(currentGuideFlow);
+    guide.toggleGuide(currentGuideFlow);
+    if (wasHidden) {
+      window.setTimeout(() => {
+        const panel = document.querySelector<HTMLElement>(
+          `[data-testid="getting-started-${currentGuideFlow}"]`
+        );
+        if (panel) {
+          const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+          panel.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+        }
+      }, 40);
+    }
+  };
 
   const handleLogout = () => {
     logout();
@@ -198,6 +236,23 @@ export function AppShell() {
                   </span>
                 )}
               </div>
+            )}
+            {canTimetable && (
+              <button
+                type="button"
+                className={`btn btn-sm ${isGuideOpen ? "btn-help-active" : "btn-ghost"}`}
+                onClick={handleHelpClick}
+                aria-pressed={isGuideOpen}
+                aria-label={
+                  isGuideOpen
+                    ? "Help — hide getting started guide"
+                    : "Help — open getting started guide"
+                }
+                data-testid="topbar-help-btn"
+              >
+                <HelpCircle size={15} strokeWidth={1.5} aria-hidden="true" />
+                <span>Help</span>
+              </button>
             )}
             <button
               type="button"

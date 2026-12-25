@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { useNavigate } from "react-router-dom";
 import { api, AuthUser, getToken, setOnUnauthorized, setToken } from "../api/client";
 import { setSavedTermId } from "../utils/termStorage";
+import { clearWalkthroughSessionData } from "../utils/walkthrough";
 
 type Theme = "light" | "dark";
 
@@ -52,6 +53,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setOnUnauthorized(() => {
       setSavedTermId(null);
+      clearWalkthroughSessionData();
       setUser(null);
       navigate("/login?expired=1", { replace: true });
     });
@@ -88,6 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async (username: string, password: string) => {
     const resp = await api.login(username, password);
     setSavedTermId(null);
+    clearWalkthroughSessionData();
     setToken(resp.access_token);
     setUser(resp.user);
     return resp.user;
@@ -95,6 +98,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(() => {
     setSavedTermId(null);
+    clearWalkthroughSessionData();
     setToken(null);
     setUser(null);
     navigate("/login", { replace: true });

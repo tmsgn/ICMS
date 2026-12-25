@@ -16,6 +16,7 @@ import {
   JobStatusResponse,
   VersionDetail,
 } from "../api/client";
+import { GettingStartedGuide } from "../components/GettingStartedGuide";
 import { EmptyState, HelpTip, useDocumentTitle } from "../components/ui";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
 import { formatSolverQuality } from "../utils/solverQuality";
@@ -290,6 +291,12 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
         </div>
       </div>
 
+      <GettingStartedGuide
+        flow="class"
+        termId={selectedTermId}
+        activeJob={activeJob ?? null}
+      />
+
       {/* Generator Command Strip */}
       <section className="card" aria-labelledby="generate-controls-heading">
         <div className="card-header">
@@ -325,7 +332,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
             }
           />
         ) : (
-          <div className="command-strip">
+          <div className="command-strip" style={{ alignItems: "start" }}>
             <div className="field">
               <label htmlFor="gen-term">Academic Term</label>
               <select
@@ -373,6 +380,9 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   setTimeLimit(e.target.value);
                 }}
               />
+              <span className="field-hint">
+                How long the solver searches — higher gives cleaner layouts.
+              </span>
             </div>
 
             <div className="field">
@@ -391,12 +401,16 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                 value={seedInput}
                 onChange={(e) => setSeedInput(e.target.value)}
               />
+              <span className="field-hint">
+                Leave blank for a new layout, or reuse a saved seed.
+              </span>
             </div>
 
-            <div className="row" style={{ alignSelf: "end" }}>
+            <div className="row" style={{ alignSelf: "start", marginTop: 23 }}>
               <button
                 type="button"
                 className="btn btn-primary"
+                data-guide-target="generate-class-btn"
                 disabled={
                   !selectedTermId ||
                   generateMutation.isPending ||
@@ -428,7 +442,13 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
 
         {/* Active Job Progress Strip */}
         {activeJobId && (
-          <div className="job-strip" data-testid="job-status-panel" role="status" aria-live="polite">
+          <div
+            className="job-strip"
+            data-testid="job-status-panel"
+            data-guide-target="job-status-strip"
+            role="status"
+            aria-live="polite"
+          >
             <div className="row" style={{ justifyContent: "space-between" }}>
               <div className="row">
                 <strong className="mono">Job #{activeJobId}</strong>
@@ -519,6 +539,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   className={`alert alert-error${hasDiags ? " diagnostics-alert" : ""}`}
                   role="alert"
                   data-testid={hasDiags ? "job-diagnostics-list" : undefined}
+                  data-guide-target="job-diagnostics"
                   style={{ marginTop: 12, marginBottom: 0 }}
                 >
                   <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -556,7 +577,8 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
               Saved Versions ({versionList.length} / 10 max)
             </h2>
             <p className="card-desc">
-              Published versions are always protected when the 10-version cap trims older drafts
+              Each Generate run saves a separate draft version you can compare, edit, or publish.
+              Published versions are always protected when the 10-version cap trims older drafts.
             </p>
           </div>
         </div>

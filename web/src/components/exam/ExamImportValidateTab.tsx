@@ -30,6 +30,7 @@ interface ExamImportValidateTabProps {
   onSubTabChange: (tab: ImportSubTab) => void;
   onBanner: (banner: { kind: "success" | "error"; text: string } | null) => void;
   onWarnings: (warnings: string[]) => void;
+  onPreviewErrorCountChange?: (count: number) => void;
 }
 
 const DURATION_OPTIONS = [
@@ -46,6 +47,7 @@ export function ExamImportValidateTab({
   onSubTabChange,
   onBanner,
   onWarnings,
+  onPreviewErrorCountChange,
 }: ExamImportValidateTabProps) {
   const queryClient = useQueryClient();
 
@@ -68,12 +70,14 @@ export function ExamImportValidateTab({
     mutationFn: (file: File) => api.previewExamWorkbook(termId, file),
     onSuccess: (res) => {
       setExamPreview(res);
+      onPreviewErrorCountChange?.(res.ok ? 0 : res.counts.errors);
       onBanner(null);
       queryClient.invalidateQueries({
         queryKey: ["timetable", "exams", "import-batches", termId],
       });
     },
     onError: (err) => {
+      onPreviewErrorCountChange?.(0);
       onBanner({
         kind: "error",
         text: err instanceof ApiError ? err.message : "Failed to preview exam workbook.",
@@ -86,6 +90,7 @@ export function ExamImportValidateTab({
     onSuccess: (res) => {
       setExamPreview(null);
       setExamFile(null);
+      onPreviewErrorCountChange?.(0);
       onWarnings(res.warnings ?? []);
       onBanner({
         kind: "success",
@@ -108,6 +113,7 @@ export function ExamImportValidateTab({
     mutationFn: (batchId: number) => api.cancelExamWorkbook(termId, batchId),
     onSuccess: () => {
       setExamPreview(null);
+      onPreviewErrorCountChange?.(0);
       onBanner({ kind: "success", text: "Exam import preview cancelled." });
       queryClient.invalidateQueries({
         queryKey: ["timetable", "exams", "import-batches", termId],
@@ -163,7 +169,12 @@ export function ExamImportValidateTab({
   };
 
   return (
-    <section className="card" aria-labelledby="exam-import-tools-heading" data-testid="exam-import-tools">
+    <section
+      className="card"
+      aria-labelledby="exam-import-tools-heading"
+      data-testid="exam-import-tools"
+      data-guide-target="exam-import-tools"
+    >
       <div className="card-header">
         <div>
           <h2 id="exam-import-tools-heading" className="card-title">
