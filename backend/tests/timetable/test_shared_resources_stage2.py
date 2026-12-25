@@ -1198,3 +1198,204 @@ def test_find_similar_campus_lecturers_caps_at_top_3(tmp_path: Path):
             assert cands[0]["score"] >= cands[1]["score"] >= cands[2]["score"]
     finally:
         eng.dispose()
+
+
+def test_nda_5_vs_nda_dash_5_links_blocks_and_blocks_publish_class_and_exam(tmp_path: Path) -> None:
+    """'NDA 5' (Faculty A) and 'NDA-5' (Faculty B) link to TTCampusRoom 'NDA5', block moves/solver,
+    and block overlapping publish with HTTP 409 naming Faculty A for BOTH class<->class and class<->exam."""
+    from app.modules.timetable.campus import get_or_create_campus_room
+    from app.modules.timetable.repository import load_term_exam_data, load_term_import_data
+
+    db_url = f"sqlite:///{(tmp_path / 'nda5.db').as_posix()}"
+    app, engine, SessionLocal, ids = _make_app_env(db_url)
+    monday_eth = _find_ethiopian_weekday("Monday")
+    try:
+        client = SyncASGIClient(app)
+
+        # 1. Verify 'NDA 5' and 'NDA-5' link to the exact same TTCampusRoom (canonical_code == 'NDA5')
+        with SessionLocal() as db:
+            cr_a = get_or_create_campus_room(db, code="NDA 5", capacity=60, room_type="lecture")
+            cr_b = get_or_create_campus_room(db, code="NDA-5", capacity=60, room_type="lecture")
+            assert cr_a.id == cr_b.id
+            assert cr_a.canonical_code == "NDA5"
+            assert canonical_room_code("NDA 5") == "NDA5"
+            assert canonical_room_code("NDA-5") == "NDA5"
+
+            # Faculty A class term with room "NDA 5" (distinct teacher so ONLY room triggers conflict!)
+            a = _seed_minimal_class_term(
+                db,
+                faculty_id=ids["fac_a_id"],
+                term_name="Comp NDA",
+                academic_year="2019",
+                semester="Semester I",
+                room_code="NDA 5",
+                teacher_name="Teacher Only A",
+                section_code="CS-1A",
+                course_code="CS101",
+                working_days=[1],
+                campus_room=cr_a,
+            )
+            # Faculty B class+exam term with room "NDA-5" (distinct teacher/invigilator!)
+            b = _seed_minimal_class_term(
+                db,
+                faculty_id=ids["fac_b_id"],
+                term_name="Civil NDA",
+                academic_year="2019",
+                semester="Semester I",
+                room_code="NDA-5",
+                teacher_name="Teacher Only B",
+                section_code="CE-1A",
+                course_code="CE101",
+                working_days=[1, 2],
+                campus_room=cr_b,
+            )
+            tb_term = db.get(TTTerm, b["term_id"])
+            assert tb_term is not None
+            tb_term.default_settings = {
+                **(tb_term.default_settings or {}),
+                "exam_days": [monday_eth],
+                "exam_duration_minutes": 90,
+            }
+            slot_am = TTExamSlot(
+                term_id=b["term_id"],
+                code="AM",
+                label="Morning (2:30-4:00 EC)",
+                sort_order=0,
+                start_minute=510,
+                duration_minutes=90,
+            )
+            slot_pm = TTExamSlot(
+                term_id=b["term_id"],
+                code="PM",
+                label="Afternoon (8:00-9:30 EC)",
+                sort_order=1,
+                start_minute=840,
+                duration_minutes=90,
+            )
+            ex = TTExam(
+                term_id=b["term_id"],
+                code="EX-CE101",
+                course_code="CE101",
+                course_name="Surveying",
+                min_capacity=30,
+            )
+            db.add_all([slot_am, slot_pm, ex])
+            db.flush()
+            ex.sections = [db.get(TTSection, b["section_id"])]
+            db.flush()
+
+            # Both Faculty A and Faculty B hold DRAFT versions overlapping Monday 08:00-10:00 in NDA 5 / NDA-5
+            va_cls = TTVersion(
+                term_id=a["term_id"], schedule_type="class", version_number=1, status="draft", solver_status="OPTIMAL"
+            )
+            vb_cls = TTVersion(
+                term_id=b["term_id"], schedule_type="class", version_number=1, status="draft", solver_status="OPTIMAL"
+            )
+            vb_ex = TTVersion(
+                term_id=b["term_id"], schedule_type="exam", version_number=1, status="draft", solver_status="OPTIMAL"
+            )
+            db.add_all([va_cls, vb_cls, vb_ex])
+            db.flush()
+            db.add(
+                TTPlacedSession(
+                    version_id=va_cls.id,
+                    offering_id=a["offering_id"],
+                    occurrence=0,
+                    day=1,
+                    start_minute=480,
+                    end_minute=600,
+                    start_period_code="P1",
+                    room_id=a["room_id"],
+                )
+            )
+            # Faculty B class draft overlaps Monday 08:00-10:00 in "NDA-5"
+            db.add(
+                TTPlacedSession(
+                    version_id=vb_cls.id,
+                    offering_id=b["offering_id"],
+                    occurrence=0,
+                    day=1,
+                    start_minute=480,
+                    end_minute=600,
+                    start_period_code="P1",
+                    room_id=b["room_id"],
+                )
+            )
+            # Faculty B exam draft overlaps Monday 08:30-10:00 (AM) in "NDA-5"
+            db.add(
+                TTExamPlacement(
+                    version_id=vb_ex.id,
+                    exam_id=ex.id,
+                    day_label=monday_eth,
+                    slot_id=slot_am.id,
+                    room_id=b["room_id"],
+                )
+            )
+            db.commit()
+            va_id, vb_cls_id, vb_ex_id, term_b_id = va_cls.id, vb_cls.id, vb_ex.id, b["term_id"]
+
+            # Confirm DB room links point to the exact same TTCampusRoom row
+            ra_row = db.get(TTRoom, a["room_id"])
+            rb_row = db.get(TTRoom, b["room_id"])
+            assert ra_row is not None and rb_row is not None
+            assert ra_row.code == "NDA 5" and rb_row.code == "NDA-5"
+            assert ra_row.campus_room_id == rb_row.campus_room_id == cr_a.id
+
+        # 2. Faculty A publishes first -> HTTP 200
+        pub_a = client.post(f"/timetable/versions/{va_id}/publish", headers=ids["a_hdr"])
+        assert pub_a.status_code == 200, pub_a.text
+
+        # 3a. Faculty B overlapping CLASS draft publish MUST be blocked with 409 naming Faculty of Computing
+        pub_b_cls = client.post(f"/timetable/versions/{vb_cls_id}/publish", headers=ids["b_hdr"])
+        assert pub_b_cls.status_code == 409, pub_b_cls.text
+        cls_violations = pub_b_cls.json()["detail"]["violations"]
+        assert any(
+            v["kind"] == "external_room_clash" and "Faculty of Computing" in v["message"]
+            for v in cls_violations
+        ), cls_violations
+
+        # 3b. Faculty B overlapping EXAM draft publish MUST be blocked with 409 naming Faculty of Computing
+        pub_b_ex = client.post(f"/timetable/versions/{vb_ex_id}/publish", headers=ids["b_hdr"])
+        assert pub_b_ex.status_code == 409, pub_b_ex.text
+        ex_violations = pub_b_ex.json()["detail"]["violations"]
+        assert any(
+            v["kind"] == "external_room_clash" and "Faculty of Computing" in v["message"]
+            for v in ex_violations
+        ), ex_violations
+
+        # 4a. Faculty B manual class move into Monday P1 in "NDA-5" rejected 422 naming Faculty of Computing
+        mv_cls = client.post(
+            f"/timetable/versions/{vb_cls_id}/move",
+            headers=ids["b_hdr"],
+            json={"session_code": "CE101-L", "occurrence": 0, "day": 1, "start_block": "P1", "room_code": "NDA-5"},
+        )
+        assert mv_cls.status_code == 422, mv_cls.text
+        assert any(
+            v["kind"] == "external_room_clash" and "Faculty of Computing" in v["message"]
+            for v in mv_cls.json()["detail"]["violations"]
+        )
+
+        # 4b. Faculty B class solver avoids Monday 08:00-10:00 in "NDA-5"
+        with SessionLocal() as db:
+            cls_data_b = load_term_import_data(db, term_b_id, include_external=True)
+        res_cls = solve(cls_data_b, SolveOptions(time_limit_seconds=5, random_seed=1))
+        assert res_cls.status in {"OPTIMAL", "FEASIBLE"}
+        assert validate(cls_data_b, res_cls.placements).ok
+        assert all(not (p.day == 1 and p.start < 600 and 480 < p.end) for p in res_cls.placements)
+
+        # 4c. Faculty B exam solver avoids Monday AM in "NDA-5" and places in PM
+        with SessionLocal() as db:
+            ex_data_b = load_term_exam_data(db, term_b_id, include_external=True)
+        res_ex = solve_exams(ex_data_b, time_limit_seconds=5, random_seed=1)
+        assert res_ex.status in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"}
+        assert validate_exams(ex_data_b, res_ex.placements).ok
+        assert res_ex.placements[0].slot_code == "PM"
+
+        # Confirm only Faculty A is published in DB
+        with SessionLocal() as db:
+            pub_count = db.execute(
+                text("SELECT COUNT(*) FROM tt_versions WHERE status = 'published'")
+            ).scalar_one()
+            assert int(pub_count) == 1
+    finally:
+        engine.dispose()

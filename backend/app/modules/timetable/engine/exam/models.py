@@ -18,6 +18,7 @@ class ExamSettings:
     random_seed: int | None = None
     exam_duration_minutes: int = 90
     w_exam_room_stability: int = 30
+    w_exam_slot_balance: int = 5
     min_rest_days: int = 0
     min_rest_days_hard: bool = False
     seating_ratio: float = 1.0
