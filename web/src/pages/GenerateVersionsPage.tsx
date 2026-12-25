@@ -506,36 +506,44 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
               </div>
             )}
 
-            {activeJob?.error_message && (
-              <div
-                className="alert alert-error"
-                role="alert"
-                style={{ marginTop: 12, marginBottom: 0 }}
-              >
-                <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
-                <div className="alert-body">{activeJob.error_message}</div>
-              </div>
-            )}
-            {activeJob?.diagnostics && activeJob.diagnostics.length > 0 && (
-              <div
-                className="alert alert-error diagnostics-alert"
-                role="alert"
-                data-testid="job-diagnostics-list"
-                style={{ marginTop: 12, marginBottom: 0 }}
-              >
-                <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
-                <div className="alert-body">
-                  <strong style={{ display: "block", marginBottom: 6 }}>
-                    Blocking issues / solver diagnostics ({activeJob.diagnostics.length})
-                  </strong>
-                  <ul className="diagnostics-list">
-                    {activeJob.diagnostics.map((d, idx) => (
-                      <li key={idx}>{d}</li>
-                    ))}
-                  </ul>
+            {(() => {
+              const errNorm = (activeJob?.error_message || "").trim().toLowerCase();
+              const uniqueDiags = (activeJob?.diagnostics ?? []).filter(
+                (d) => !errNorm || d.trim().toLowerCase() !== errNorm
+              );
+              const hasErr = Boolean(activeJob?.error_message);
+              const hasDiags = uniqueDiags.length > 0;
+              if (!hasErr && !hasDiags) return null;
+              return (
+                <div
+                  className={`alert alert-error${hasDiags ? " diagnostics-alert" : ""}`}
+                  role="alert"
+                  data-testid={hasDiags ? "job-diagnostics-list" : undefined}
+                  style={{ marginTop: 12, marginBottom: 0 }}
+                >
+                  <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                  <div className="alert-body">
+                    {hasErr && (
+                      <strong style={{ display: "block", marginBottom: hasDiags ? 6 : 0 }}>
+                        {activeJob!.error_message}
+                      </strong>
+                    )}
+                    {hasDiags && (
+                      <>
+                        <strong style={{ display: "block", marginBottom: 6 }}>
+                          Blocking issues / solver diagnostics ({uniqueDiags.length})
+                        </strong>
+                        <ul className="diagnostics-list">
+                          {uniqueDiags.map((d, idx) => (
+                            <li key={idx}>{d}</li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
         )}
       </section>

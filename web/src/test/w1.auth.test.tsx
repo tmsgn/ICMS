@@ -101,7 +101,8 @@ describe("W1: Auth, shell, and role protection", () => {
     expect(screen.getByText(/Your role \(dorm_officer\)/i)).toBeInTheDocument();
   });
 
-  it("returns to /login?expired=1 when /auth/me returns 401", async () => {
+  it("returns to /login?expired=1 and clears saved term when /auth/me returns 401", async () => {
+    window.sessionStorage.setItem("icms_selected_term_id", "42");
     setToken("expired-jwt");
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(JSON.stringify({ detail: "Invalid or expired authentication token." }), {
@@ -112,5 +113,6 @@ describe("W1: Auth, shell, and role protection", () => {
 
     renderApp(["/staff/timetable/terms"]);
     expect(await screen.findByText(/Your session expired/i)).toBeInTheDocument();
+    expect(window.sessionStorage.getItem("icms_selected_term_id")).toBeNull();
   });
 });

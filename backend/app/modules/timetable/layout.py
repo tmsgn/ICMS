@@ -6,7 +6,9 @@ so the two exporters cannot disagree about G1/G2 columns or merged periods.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping, Set as AbstractSet
 from dataclasses import dataclass
+from typing import Any
 
 from .engine.keys import normalize_key
 from .engine.models import ImportData, Placement, Room, Section, Session, TimeBlock
@@ -226,8 +228,66 @@ def section_display(section: Section) -> str:  # type: ignore[name-defined]
     return section.display_name or section.code
 
 
-def room_display(room: Room, code: str) -> str:  # type: ignore[name-defined]
-    return room.display_name or code
+def duplicate_room_display_names(
+    rooms: Iterable[Any] | Mapping[Any, Any],
+) -> frozenset[str]:
+    """Return case-insensitive normalized display_name values shared by 2+ distinct rooms."""
+    room_iter = rooms.values() if isinstance(rooms, Mapping) else rooms
+    codes_by_name: dict[str, set[str]] = {}
+    for room in room_iter:
+        code = (getattr(room, "code", "") or "").strip()
+        raw_disp = " ".join((getattr(room, "display_name", "") or "").split())
+        if not raw_disp:
+            continue
+        norm_disp = raw_disp.casefold()
+        codes_by_name.setdefault(norm_disp, set()).add(
+            normalize_key(code) if code else norm_disp
+        )
+    return frozenset(name for name, codes in codes_by_name.items() if len(codes) >= 2)
+
+
+def format_room_display(
+    code: str,
+    display_name: str | None,
+    duplicate_names: AbstractSet[str] = frozenset(),
+) -> str:
+    """Format a room label, appending ``(code)`` when 2+ rooms share the same display_name."""
+    clean_code = (code or "").strip()
+    clean_name = " ".join((display_name or "").split())
+    if not clean_name:
+        return clean_code
+    norm_name = clean_name.casefold()
+    norm_code = clean_code.casefold()
+    if norm_name == norm_code:
+        return clean_name
+    if norm_name in duplicate_names and norm_code and norm_code not in norm_name:
+        return f"{clean_name} ({clean_code})"
+    return clean_name
+
+
+def build_room_display_map(
+    rooms: Iterable[Any] | Mapping[Any, Any],
+) -> dict[str, str]:
+    """Map normalized room code -> disambiguated display label."""
+    room_list = list(rooms.values()) if isinstance(rooms, Mapping) else list(rooms)
+    dups = duplicate_room_display_names(room_list)
+    out: dict[str, str] = {}
+    for room in room_list:
+        code = (getattr(room, "code", "") or "").strip()
+        if not code:
+            continue
+        out[normalize_key(code)] = format_room_display(
+            code, getattr(room, "display_name", ""), dups
+        )
+    return out
+
+
+def room_display(
+    room: Room,
+    code: str,
+    duplicate_names: AbstractSet[str] = frozenset(),
+) -> str:  # type: ignore[name-defined]
+    return format_room_display(code, getattr(room, "display_name", ""), duplicate_names)
 
 
 def _scope(session: Session) -> str:

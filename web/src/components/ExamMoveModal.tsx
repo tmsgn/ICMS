@@ -9,6 +9,10 @@ import {
   type ExamAdjustResponse,
   type ExamAdjustViolation,
 } from "../api/examAdjust";
+import {
+  buildRoomDisplayMap,
+  formatRoomOptionLabel,
+} from "../utils/roomDisplay";
 
 type ModalMode = "move" | "swap";
 
@@ -115,18 +119,23 @@ export function ExamMoveModal({
     staleTime: 30_000,
   });
 
+  const roomDisplayMap = useMemo(
+    () => buildRoomDisplayMap(roomsQuery.data ?? []),
+    [roomsQuery.data]
+  );
+
   const roomOptions = useMemo(() => {
     const fetched = roomsQuery.data;
     const byCode = new Map<string, { code: string; label: string }>();
 
     if (fetched && fetched.length > 0) {
       for (const r of fetched) {
-        const namePart =
-          r.display_name && r.display_name !== r.code ? ` — ${r.display_name}` : "";
+        const displayLabel = roomDisplayMap.get(r.code) ?? r.display_name ?? r.code;
+        const baseLabel = formatRoomOptionLabel(r.code, displayLabel);
         const capPart = r.capacity ? ` (cap ${r.capacity})` : "";
         byCode.set(r.code, {
           code: r.code,
-          label: `${r.code}${namePart}${capPart}`,
+          label: `${baseLabel}${capPart}`,
         });
       }
     } else {
@@ -142,7 +151,7 @@ export function ExamMoveModal({
     }
 
     return Array.from(byCode.values()).sort((a, b) => a.code.localeCompare(b.code));
-  }, [roomsQuery.data, allPlacements, exam.room_code]);
+  }, [roomsQuery.data, roomDisplayMap, allPlacements, exam.room_code]);
 
   const commonGroupPartners = useMemo(() => {
     if (!hasCommonGroup) return [];
@@ -182,6 +191,7 @@ export function ExamMoveModal({
         p.slot_code,
         p.slot_label || slotLabelByCode.get(p.slot_code),
         p.room_code,
+        roomDisplayMap.get(p.room_code),
         p.common_group,
       ]
         .filter(Boolean)
@@ -189,7 +199,7 @@ export function ExamMoveModal({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [allPlacements, exam.exam_code, swapSearch, slotLabelByCode]);
+  }, [allPlacements, exam.exam_code, swapSearch, slotLabelByCode, roomDisplayMap]);
 
   const handleAdjustResponse = (res: ExamAdjustResponse) => {
     if (res.ok) {
@@ -298,8 +308,12 @@ export function ExamMoveModal({
               )}
               <span>
                 Currently {exam.day}, {currentSlotLabel} ·{" "}
-                <strong className="mono" style={{ color: "var(--text-secondary)" }}>
-                  {exam.room_code}
+                <strong
+                  className="mono"
+                  style={{ color: "var(--text-secondary)" }}
+                  data-testid="exam-current-room"
+                >
+                  {roomDisplayMap.get(exam.room_code) ?? exam.room_code}
                 </strong>
               </span>
               {hasCommonGroup && (
@@ -630,7 +644,7 @@ export function ExamMoveModal({
                                   ? cand.section_codes.join(", ")
                                   : null,
                                 `${cand.day}, ${candSlotLabel}`,
-                                cand.room_code,
+                                roomDisplayMap.get(cand.room_code) ?? cand.room_code,
                               ]
                                 .filter(Boolean)
                                 .join(" · ")}

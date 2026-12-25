@@ -316,3 +316,124 @@ def test_large_synthetic_exam_schedule_30_sections_40_exams_4_common_groups():
             if e.common_group == f"COMMON-{g}"
         }
         assert len(slots_used) == 1, f"COMMON-{g} not synced: {slots_used}"
+
+
+def test_exam_slot_balance_even_and_odd_counts_prefer_morning_on_tie():
+    """Soft slot balance spreads unrestricted exams ~50/50 and leans slightly Morning on odd counts."""
+    from collections import Counter
+
+    from app.modules.timetable.engine.exam import solve_exams_joint
+
+    days = ("Day 1", "Day 2", "Day 3")
+    slots = (
+        ExamSlot("AM", "Morning", 0, 2, start_minute=510, duration_minutes=90),
+        ExamSlot("PM", "Afternoon", 1, 3, start_minute=840, duration_minutes=90),
+    )
+    rooms = {
+        normalize_key(f"R{i}"): ExamRoom(f"R{i}", "Main", 60, i + 1) for i in range(1, 7)
+    }
+    sections = {
+        normalize_key(f"S{i}"): ExamSection(f"S{i}", "CS", 2, 40, f"S{i}", i + 1)
+        for i in range(1, 13)
+    }
+
+    def _make_data(n_exams: int, w_bal: int = 5) -> ExamImportData:
+        exams = tuple(
+            ExamItem(
+                code=f"EX-{i:02d}",
+                course_code=f"CS{100 + i}",
+                course_name=f"Course {i}",
+                section_codes=(f"S{i}",),
+                common_group="",
+                invigilators=(),
+                min_capacity=40,
+                row=i + 1,
+            )
+            for i in range(1, n_exams + 1)
+        )
+        return ExamImportData(
+            settings=ExamSettings(
+                "Balance Test",
+                days,
+                solver_time_limit_seconds=10,
+                random_seed=7,
+                w_exam_slot_balance=w_bal,
+            ),
+            slots=slots,
+            rooms=rooms,
+            sections=sections,
+            invigilators={},
+            exams=exams,
+        )
+
+    # Even count (12 exams, 2 slots -> 6 AM, 6 PM) in both two-stage and joint solvers
+    even_data = _make_data(12)
+    res_even = solve_exams(even_data, time_limit_seconds=10, random_seed=7)
+    assert res_even.status in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"}, res_even.diagnostics
+    assert validate_exams(even_data, res_even.placements).ok
+    c_even = Counter(p.slot_code for p in res_even.placements)
+    assert c_even["AM"] == 6 and c_even["PM"] == 6, c_even
+
+    res_even_joint = solve_exams_joint(even_data, time_limit_seconds=10, random_seed=7)
+    assert res_even_joint.status in {"OPTIMAL", "FEASIBLE"}, res_even_joint.diagnostics
+    assert validate_exams(even_data, res_even_joint.placements).ok
+    c_even_j = Counter(p.slot_code for p in res_even_joint.placements)
+    assert c_even_j["AM"] == 6 and c_even_j["PM"] == 6, c_even_j
+
+    # Odd count (11 exams -> 6 AM, 5 PM thanks to Morning tie-breaker)
+    odd_data = _make_data(11)
+    res_odd = solve_exams(odd_data, time_limit_seconds=10, random_seed=7)
+    assert res_odd.status in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"}, res_odd.diagnostics
+    assert validate_exams(odd_data, res_odd.placements).ok
+    c_odd = Counter(p.slot_code for p in res_odd.placements)
+    assert c_odd["AM"] == 6 and c_odd["PM"] == 5, c_odd
+
+
+def test_exam_slot_balance_never_breaks_hard_allowed_slot_codes():
+    """Hard allowed_slot_codes=('PM',) must stay 100% in PM even with soft slot balance active."""
+    from app.modules.timetable.engine.exam import solve_exams_joint
+
+    days = ("Day 1", "Day 2", "Day 3")
+    slots = (
+        ExamSlot("AM", "Morning", 0, 2, start_minute=510, duration_minutes=90),
+        ExamSlot("PM", "Afternoon", 1, 3, start_minute=840, duration_minutes=90),
+    )
+    rooms = {normalize_key(f"R{i}"): ExamRoom(f"R{i}", "Main", 60, i + 1) for i in range(1, 5)}
+    sections = {
+        normalize_key(f"S{i}"): ExamSection(f"S{i}", "CS", 2, 40, f"S{i}", i + 1)
+        for i in range(1, 7)
+    }
+    exams = tuple(
+        ExamItem(
+            code=f"EX-{i:02d}",
+            course_code=f"CS{200 + i}",
+            course_name=f"Afternoon Course {i}",
+            section_codes=(f"S{i}",),
+            common_group="",
+            invigilators=(),
+            min_capacity=40,
+            row=i + 1,
+            allowed_slot_codes=("PM",),
+        )
+        for i in range(1, 7)
+    )
+    data = ExamImportData(
+        settings=ExamSettings(
+            "PM Only Test",
+            days,
+            solver_time_limit_seconds=10,
+            random_seed=3,
+            w_exam_slot_balance=5,
+        ),
+        slots=slots,
+        rooms=rooms,
+        sections=sections,
+        invigilators={},
+        exams=exams,
+    )
+
+    for solver_fn in (solve_exams, solve_exams_joint):
+        res = solver_fn(data, time_limit_seconds=10, random_seed=3)
+        assert res.status in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"}, res.diagnostics
+        assert validate_exams(data, res.placements).ok
+        assert all(p.slot_code == "PM" for p in res.placements), res.placements

@@ -353,31 +353,41 @@ def export_exam_pdf(
                 Paragraph("Master Examination Schedule", sub_style),
             ]
         )
-        master_rows = [
-            [
-                _p("Day", True),
-                _p("Time Slot", True),
-                _p("Course", True),
-                _p("Section(s)", True),
-                _p("Common", True),
-                _p("Room", True),
-                _p("Invigilator(s)", True),
-            ]
+        show_master_invigilators = any(
+            str(inv).strip()
+            for p in sorted_placements
+            for inv in exams_by_code[normalize_key(p.exam_code)].invigilators
+        )
+        master_header = [
+            _p("Day", True),
+            _p("Time Slot", True),
+            _p("Course", True),
+            _p("Section(s)", True),
+            _p("Common", True),
+            _p("Room", True),
         ]
+        if show_master_invigilators:
+            master_header.append(_p("Invigilator(s)", True))
+        master_rows = [master_header]
         for p in sorted_placements:
             exam = exams_by_code[normalize_key(p.exam_code)]
-            master_rows.append(
-                [
-                    _p(p.day),
-                    _p(slot_labels.get(normalize_key(p.slot_code), p.slot_code)),
-                    _p(f"{exam.course_code} — {exam.course_name}"),
-                    _p(", ".join(exam.section_codes)),
-                    _p(exam.common_group or "—"),
-                    _p(p.room_code),
-                    _p(", ".join(exam.invigilators) or "—"),
-                ]
-            )
-        story.append(_make_table(master_rows, [85, 115, 225, 105, 80, 75, 115]))
+            row_cells = [
+                _p(p.day),
+                _p(slot_labels.get(normalize_key(p.slot_code), p.slot_code)),
+                _p(f"{exam.course_code} — {exam.course_name}"),
+                _p(", ".join(exam.section_codes)),
+                _p(exam.common_group or "—"),
+                _p(p.room_code),
+            ]
+            if show_master_invigilators:
+                row_cells.append(_p(", ".join(exam.invigilators) or "—"))
+            master_rows.append(row_cells)
+        master_widths = (
+            [85, 115, 225, 105, 80, 75, 115]
+            if show_master_invigilators
+            else [85, 115, 305, 140, 80, 75]
+        )
+        story.append(_make_table(master_rows, master_widths))
 
     if layout in {"full", "sections"}:
         first_section_bookmark = True
@@ -410,27 +420,37 @@ def export_exam_pdf(
                 story.append(Paragraph(org_header, org_style))
             story.append(Paragraph(data.settings.title, title_style))
             story.append(Paragraph(f"Section: {section.display_name}", sub_style))
-            sec_rows = [
-                [
-                    _p("Day", True),
-                    _p("Time Slot", True),
-                    _p("Course", True),
-                    _p("Room", True),
-                    _p("Invigilator(s)", True),
-                ]
+            show_sec_invigilators = any(
+                str(inv).strip()
+                for p in sec_items
+                for inv in exams_by_code[normalize_key(p.exam_code)].invigilators
+            )
+            sec_header = [
+                _p("Day", True),
+                _p("Time Slot", True),
+                _p("Course", True),
+                _p("Room", True),
             ]
+            if show_sec_invigilators:
+                sec_header.append(_p("Invigilator(s)", True))
+            sec_rows = [sec_header]
             for p in sec_items:
                 exam = exams_by_code[normalize_key(p.exam_code)]
-                sec_rows.append(
-                    [
-                        _p(p.day),
-                        _p(slot_labels.get(normalize_key(p.slot_code), p.slot_code)),
-                        _p(f"{exam.course_code} — {exam.course_name}"),
-                        _p(p.room_code),
-                        _p(", ".join(exam.invigilators) or "—"),
-                    ]
-                )
-            story.append(_make_table(sec_rows, [110, 140, 310, 100, 140]))
+                row_cells = [
+                    _p(p.day),
+                    _p(slot_labels.get(normalize_key(p.slot_code), p.slot_code)),
+                    _p(f"{exam.course_code} — {exam.course_name}"),
+                    _p(p.room_code),
+                ]
+                if show_sec_invigilators:
+                    row_cells.append(_p(", ".join(exam.invigilators) or "—"))
+                sec_rows.append(row_cells)
+            sec_widths = (
+                [110, 140, 310, 100, 140]
+                if show_sec_invigilators
+                else [110, 140, 450, 100]
+            )
+            story.append(_make_table(sec_rows, sec_widths))
 
     if not story:
         if org_header:

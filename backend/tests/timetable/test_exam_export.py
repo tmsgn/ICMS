@@ -178,3 +178,81 @@ def test_exam_pdf_and_excel_export_from_stored_version_and_refused_on_violation(
     db.commit()
     assert client.get(f"/timetable/versions/{version_id}/export/exam-pdf", headers=hdr).status_code == 409
     assert client.get(f"/timetable/versions/{version_id}/export/exam-excel", headers=hdr).status_code == 409
+
+
+def test_exam_pdf_hides_empty_invigilator_column_per_table() -> None:
+    """Omit Invigilator(s) column when all exams in a table have empty invigilators; keep it otherwise."""
+    from app.modules.timetable.engine.exam import (
+        ExamImportData,
+        ExamInvigilator,
+        ExamItem,
+        ExamPlacement,
+        ExamRoom,
+        ExamSection,
+        ExamSettings,
+        ExamSlot,
+    )
+    from app.modules.timetable.engine.keys import normalize_key
+    from app.modules.timetable.exam_export import export_exam_pdf
+
+    slots = (ExamSlot("AM", "Morning", 0, 2, start_minute=510, duration_minutes=90),)
+    rooms = {normalize_key("DBL-1"): ExamRoom("DBL-1", "Main", 60, 2)}
+    sections = {
+        normalize_key("CS-2A"): ExamSection("CS-2A", "CS", 2, 40, "CS-2A", 2, department="CS"),
+        normalize_key("SE-2A"): ExamSection("SE-2A", "SE", 2, 40, "SE-2A", 3, department="SE"),
+    }
+    base_settings = ExamSettings(title="Semester Examination Schedule", exam_days=("Day 1", "Day 2"))
+
+    # Case 1: ALL empty invigilators -> Master AND both section pages omit "Invigilator"
+    empty_exams = (
+        ExamItem("EX-1", "CS201", "Algorithms", ("CS-2A",), "", (), 40, 2),
+        ExamItem("EX-2", "SE201", "Modeling", ("SE-2A",), "", (), 40, 3),
+    )
+    empty_placements = (
+        ExamPlacement("EX-1", "Day 1", "AM", "DBL-1"),
+        ExamPlacement("EX-2", "Day 2", "AM", "DBL-1"),
+    )
+    empty_data = ExamImportData(
+        settings=base_settings,
+        slots=slots,
+        rooms=rooms,
+        sections=sections,
+        invigilators={},
+        exams=empty_exams,
+    )
+    pdf_empty = export_exam_pdf(empty_data, empty_placements, layout="full")
+    doc_empty = pymupdf.open(stream=pdf_empty, filetype="pdf")
+    try:
+        assert doc_empty.page_count == 3  # Master + CS-2A + SE-2A
+        for page_idx, page in enumerate(doc_empty):
+            txt = page.get_text()
+            assert "Invigilator" not in txt, f"Page {page_idx + 1} unexpectedly showed Invigilator column: {txt}"
+            assert "DBL-1" in txt
+    finally:
+        doc_empty.close()
+
+    # Case 2: At least one non-empty invigilator -> Master & CS-2A show column + name; SE-2A omits it
+    mixed_exams = (
+        ExamItem("EX-1", "CS201", "Algorithms", ("CS-2A",), "", ("Inv Alpha",), 40, 2),
+        ExamItem("EX-2", "SE201", "Modeling", ("SE-2A",), "", (), 40, 3),
+    )
+    mixed_data = ExamImportData(
+        settings=base_settings,
+        slots=slots,
+        rooms=rooms,
+        sections=sections,
+        invigilators={normalize_key("Inv Alpha"): ExamInvigilator("Inv Alpha", (), 2)},
+        exams=mixed_exams,
+    )
+    pdf_mixed = export_exam_pdf(mixed_data, empty_placements, layout="full")
+    doc_mixed = pymupdf.open(stream=pdf_mixed, filetype="pdf")
+    try:
+        assert doc_mixed.page_count == 3
+        master_txt = doc_mixed[0].get_text()
+        cs_txt = doc_mixed[1].get_text()
+        se_txt = doc_mixed[2].get_text()
+        assert "Invigilator(s)" in master_txt and "Inv Alpha" in master_txt
+        assert "Invigilator(s)" in cs_txt and "Inv Alpha" in cs_txt
+        assert "Invigilator" not in se_txt
+    finally:
+        doc_mixed.close()

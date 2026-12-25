@@ -890,11 +890,11 @@ a:hover {
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border);
   height: 56px;
-  padding: 0 28px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   position: sticky;
   top: 0;
   z-index: 25;
@@ -906,7 +906,8 @@ a:hover {
   gap: 8px;
   font-size: 0.875rem;
   color: var(--text-muted);
-  min-width: 0;
+  flex: 1 1 auto;
+  min-width: 160px;
 }
 
 .topbar-crumb-current {
@@ -944,7 +945,7 @@ a:hover {
 }
 
 .topbar-faculty-badge {
-  max-width: 190px;
+  max-width: 165px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -953,7 +954,7 @@ a:hover {
 }
 
 .content {
-  padding: 28px 32px 48px;
+  padding: 24px 24px 44px;
   max-width: 1440px;
   width: 100%;
   margin: 0 auto;
@@ -1503,9 +1504,15 @@ a:hover {
 
 .command-strip {
   display: grid;
-  grid-template-columns: minmax(200px, 1.4fr) minmax(136px, 0.7fr) minmax(136px, 0.7fr) auto;
+  grid-template-columns: minmax(220px, 1.4fr) minmax(130px, 0.7fr) minmax(130px, 0.7fr) auto;
   gap: 12px;
   align-items: end;
+}
+
+@media (max-width: 1180px) {
+  .command-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .field {
@@ -1531,6 +1538,7 @@ a:hover {
 .select,
 .textarea {
   width: 100%;
+  max-width: 100%;
   min-width: 0;
   height: 36px;
   padding: 0 12px;
@@ -1541,6 +1549,12 @@ a:hover {
   font-size: 0.875rem;
   font-family: inherit;
   transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .textarea {
@@ -2051,12 +2065,12 @@ a:hover {
 
 .bdu-grid.exam-grid th.exam-day-col,
 .bdu-grid.exam-grid td.exam-day-col {
-  width: 210px;
-  min-width: 200px;
-  max-width: 240px;
+  width: 175px;
+  min-width: 165px;
+  max-width: 220px;
   vertical-align: top;
   overflow: hidden;
-  padding: 8px;
+  padding: 7px;
 }
 
 .bdu-grid.exam-grid td.exam-day-col .cell-entry {
@@ -2155,12 +2169,13 @@ a:hover {
 }
 
 .bdu-grid-6day {
-  min-width: 820px;
+  min-width: 740px;
 }
 
 .bdu-grid-6day th,
 .bdu-grid-6day td {
-  padding: 7px 8px;
+  padding: 6px 6px;
+  font-size: 0.78rem;
   overflow-wrap: anywhere;
 }
 

@@ -6,6 +6,10 @@ import {
   SlotFeasibilityInfo,
   SwapCandidateInfo,
 } from "../api/client";
+import {
+  getDuplicateRoomDisplayNames,
+  resolveRoomDisplayLabel,
+} from "../utils/roomDisplay";
 
 interface MoveDestinationModalProps {
   entry: OfficerGridEntry;
@@ -13,6 +17,7 @@ interface MoveDestinationModalProps {
   loading: boolean;
   error: string | null;
   busy: boolean;
+  roomDisplayMap?: ReadonlyMap<string, string>;
   onClose: () => void;
   onConfirmMove: (slot: SlotFeasibilityInfo, roomCode: string) => void;
   onConfirmSwap: (candidate: SwapCandidateInfo) => void;
@@ -31,6 +36,7 @@ export function MoveDestinationModal({
   loading,
   error,
   busy,
+  roomDisplayMap,
   onClose,
   onConfirmMove,
   onConfirmSwap,
@@ -119,7 +125,11 @@ export function MoveDestinationModal({
                 entry.session_type,
                 entry.group,
                 entry.sections.join(", "),
-                `Currently ${entry.day_name} ${entry.start_label || ""} (${entry.room_display})`,
+                `Currently ${entry.day_name} ${entry.start_label || ""} (${resolveRoomDisplayLabel(
+                  entry.room,
+                  entry.room_display,
+                  roomDisplayMap
+                )})`,
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -196,6 +206,12 @@ export function MoveDestinationModal({
                         slot.valid_rooms.find((r) => r.room_code === selectedRoom) ??
                         slot.valid_rooms[0];
 
+                      const slotRoomDupes = getDuplicateRoomDisplayNames(
+                        slot.valid_rooms.map((vr) => ({
+                          code: vr.room_code,
+                          display_name: vr.room_display,
+                        }))
+                      );
                       return (
                         <div key={k} className="picker-slot-row" data-testid={`picker-slot-${slot.day}-${slot.primary_start_block}`}>
                           <div>
@@ -244,7 +260,12 @@ export function MoveDestinationModal({
                             >
                               {slot.valid_rooms.map((vr) => (
                                 <option key={vr.room_code} value={vr.room_code}>
-                                  {vr.room_display}
+                                  {resolveRoomDisplayLabel(
+                                    vr.room_code,
+                                    vr.room_display,
+                                    roomDisplayMap,
+                                    slotRoomDupes
+                                  )}
                                   {vr.is_home_room ? " (Home)" : ""}
                                   {vr.is_current_room ? " (Current)" : ""}
                                 </option>
@@ -292,7 +313,11 @@ export function MoveDestinationModal({
                               sc.day_name && sc.time_label
                                 ? `${sc.day_name}, ${sc.time_label}`
                                 : null,
-                              sc.room_display || sc.room_code,
+                              resolveRoomDisplayLabel(
+                                sc.room_code,
+                                sc.room_display,
+                                roomDisplayMap
+                              ),
                             ]
                               .filter(Boolean)
                               .join(" · ")}

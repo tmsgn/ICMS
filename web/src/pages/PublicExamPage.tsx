@@ -148,7 +148,7 @@ export function PublicExamPage() {
         <>
           <section
             className="public-picker-bar no-print"
-            aria-label={hasFaculties ? "Faculty, Department, and Section Picker" : "Department and Section Picker"}
+            aria-label="Schedule Filters"
           >
             <div className="public-picker-fields">
               {hasFaculties && (
@@ -301,7 +301,7 @@ export function PublicExamPage() {
                             <th style={{ width: 110 }}>Time</th>
                             <th style={{ width: 120 }}>Course Code</th>
                             <th>Course Title</th>
-                            <th style={{ width: 120 }}>Room</th>
+                            <th style={{ minWidth: 120 }}>Room</th>
                           </tr>
                         </thead>
                         <tbody>

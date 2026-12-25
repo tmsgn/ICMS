@@ -181,3 +181,137 @@ def test_version_and_move_responses_include_ethiopian_display_messages_and_rule_
     assert ver2["violations"][0]["rule_label"] == "Instructor double-booked"
     assert "Tuesday" in ver2["violations"][0]["display_message"]
     assert "3:50-4:30 EC" in ver2["violations"][0]["display_message"]
+
+
+def test_format_violation_message_converts_non_hour_exam_times_to_ec() -> None:
+    from app.modules.timetable.display import format_time_range, format_violation_message
+
+    assert format_time_range(None, 8 * 60 + 30, 10 * 60) == "2:30-4:00 EC"
+    assert format_time_range(None, 14 * 60, 15 * 60 + 30) == "8:00-9:30 EC"
+    msg = format_violation_message(
+        "Room NDA 5 is booked by Faculty of Computing (Exam) on Monday, 08:30-10:00."
+    )
+    assert "2:30-4:00 EC" in msg
+    assert "08:30-10:00" not in msg
+    msg_pm = format_violation_message(
+        "Room NDA 5 is booked by Faculty of Computing (Exam) on Monday, 14:00-15:30."
+    )
+    assert "8:00-9:30 EC" in msg_pm
+    assert "14:00-15:30" not in msg_pm
+
+
+def test_duplicate_room_display_names_are_disambiguated() -> None:
+    from app.modules.timetable.display import (
+        build_room_display_map,
+        duplicate_room_display_names,
+        enrich_class_placement,
+        format_move_success,
+        format_room_display,
+    )
+    from app.modules.timetable.engine.keys import normalize_key
+    from app.modules.timetable.engine.models import Placement, Room
+    from dataclasses import replace
+    from tests.timetable.engine.test_solver_validator import tiny_data
+
+    rooms = {
+        normalize_key("DBL-1"): Room("DBL-1", "Block A", 30, "database_lab", (), 2, display_name="Database Lab"),
+        normalize_key("DBL-2"): Room("DBL-2", "Block B", 30, "database_lab", (), 3, display_name="database  lab"),
+        normalize_key("KOR-1"): Room("KOR-1", "Block C", 50, "computer_lab", (), 4, display_name="Korea Dual-Use Lab"),
+        normalize_key("NDA-5"): Room("NDA-5", "Main", 60, "lecture_hall", (), 5, display_name=""),
+        normalize_key("LH-1"): Room("LH-1", "Main", 60, "lecture_hall", (), 6, display_name="LH-1"),
+        normalize_key("NET-1"): Room("NET-1", "Main", 30, "network_lab", (), 7, display_name="Network Lab (NET-1)"),
+        normalize_key("NET-2"): Room("NET-2", "Main", 30, "network_lab", (), 8, display_name="Network Lab (NET-1)"),
+    }
+    dups = duplicate_room_display_names(rooms)
+    assert "database lab" in dups
+    assert "korea dual-use lab" not in dups
+
+    rmap = build_room_display_map(rooms)
+    assert rmap[normalize_key("DBL-1")] == "Database Lab (DBL-1)"
+    assert rmap[normalize_key("DBL-2")] == "database lab (DBL-2)"
+    assert rmap[normalize_key("KOR-1")] == "Korea Dual-Use Lab"
+    assert rmap[normalize_key("NDA-5")] == "NDA-5"
+    assert rmap[normalize_key("LH-1")] == "LH-1"
+    # When code is already inside display_name, do not double-append it.
+    assert rmap[normalize_key("NET-1")] == "Network Lab (NET-1)"
+    assert rmap[normalize_key("NET-2")] == "Network Lab (NET-1) (NET-2)"
+    assert format_room_display("DBL-1", "Database Lab", dups) == "Database Lab (DBL-1)"
+
+    base = tiny_data()
+    dup_rooms = {
+        normalize_key("R1"): Room("R1", "Main", 60, "lecture_hall", ("PROJECTOR",), 2, display_name="Lecture Hall A"),
+        normalize_key("R2"): Room("R2", "Lab", 40, "lab", ("GPU", "PROJECTOR"), 3, display_name="Database Lab"),
+        normalize_key("R3"): Room("R3", "Lab", 20, "lab", ("GPU",), 4, display_name="Database Lab"),
+    }
+    data = replace(base, rooms=dup_rooms)
+    p = Placement("A-LAB-G1", 0, 2, 8 * 60, 10 * 60, "R2")
+    enriched = enrich_class_placement(p, data)
+    assert enriched["room_display"] == "Database Lab (R2)"
+    assert "Database Lab (R2)" in enriched["display_label"]
+    msg = format_move_success(data, "A-LAB-G1", 2, "P1", "R2")
+    assert "Database Lab (R2)" in msg
+
+
+def test_api_duplicate_room_names_in_resources_grid_and_rooms(display_api_env) -> None:
+    from openpyxl import load_workbook
+    from io import BytesIO
+
+    db, client, headers = display_api_env
+    term_id = client.post("/timetable/terms", headers=headers, json={"name": "Dup Room Term"}).json()["id"]
+    files = {"file": ("t.xlsx", template_bytes(), XLSX_MIME)}
+    bid = client.post(f"/timetable/terms/{term_id}/import/preview", headers=headers, files=files).json()["batch_id"]
+    assert client.post(f"/timetable/terms/{term_id}/import/{bid}/confirm", headers=headers).status_code == 200
+
+    # Add two lab rooms that share the exact same display_name "Database Lab"
+    r1 = client.post(
+        f"/timetable/terms/{term_id}/rooms",
+        headers=headers,
+        json={"code": "DBL-1", "building": "Block A", "capacity": 40, "room_type": "project_lab", "display_name": "Database Lab"},
+    )
+    r2 = client.post(
+        f"/timetable/terms/{term_id}/rooms",
+        headers=headers,
+        json={"code": "DBL-2", "building": "Block B", "capacity": 40, "room_type": "project_lab", "display_name": "Database Lab"},
+    )
+    assert r1.status_code == 200 and r2.status_code == 200
+
+    rooms_list = client.get(f"/timetable/terms/{term_id}/rooms", headers=headers).json()
+    by_code = {r["code"]: r for r in rooms_list}
+    assert by_code["DBL-1"]["display_name"] == "Database Lab"  # raw editable field preserved
+    assert by_code["DBL-1"]["room_display"] == "Database Lab (DBL-1)"
+    assert by_code["DBL-2"]["room_display"] == "Database Lab (DBL-2)"
+
+    # Also verify unique rooms keep clean display label
+    r_uniq = client.post(
+        f"/timetable/terms/{term_id}/rooms",
+        headers=headers,
+        json={"code": "KOR-1", "building": "Block C", "capacity": 40, "room_type": "lecture_hall", "display_name": "Korea Dual-Use Lab"},
+    )
+    assert r_uniq.status_code == 200
+    assert r_uniq.json()["room_display"] == "Korea Dual-Use Lab"
+
+    job_id = client.post(
+        f"/timetable/terms/{term_id}/generate",
+        headers=headers,
+        json={"time_limit_seconds": 15},
+    ).json()["job_id"]
+    done = _poll_job(client, job_id, headers)
+    vid = int(done["version_id"])
+
+    resources = client.get(f"/timetable/versions/{vid}/resources", headers=headers).json()
+    res_rooms = {r["code"]: r for r in resources["rooms"]}
+    assert res_rooms["DBL-1"]["display_name"] == "Database Lab (DBL-1)"
+    assert res_rooms["DBL-2"]["display_name"] == "Database Lab (DBL-2)"
+    assert res_rooms["KOR-1"]["display_name"] == "Korea Dual-Use Lab"
+
+    grid_room = client.get(
+        f"/timetable/versions/{vid}/grid?kind=room&key=DBL-1", headers=headers
+    ).json()
+    assert grid_room["label"] == "Database Lab (DBL-1)"
+
+    # Check Excel export uses disambiguated room names when DBL-1 / DBL-2 are scheduled
+    xl = client.get(f"/timetable/versions/{vid}/export/excel", headers=headers)
+    assert xl.status_code == 200
+    wb = load_workbook(BytesIO(xl.content))
+    rooms_sheet_vals = [str(c.value or "") for row in wb["Rooms"].iter_rows(min_row=2) for c in row[:1]]
+    assert "Database Lab" not in rooms_sheet_vals  # never ambiguous bare duplicate name

@@ -15,7 +15,12 @@ from .engine.keys import normalize_key
 from .engine.models import ImportData, Placement
 from .engine.rules import day_name
 from .export import _course_name, _room_display, _section_display_name, _short_type
-from .layout import block_label
+from .layout import (
+    block_label,
+    build_room_display_map,
+    duplicate_room_display_names,
+    format_room_display,
+)
 
 RULE_LABELS: dict[str, str] = {
     # Class validator (18 kinds)
@@ -119,6 +124,13 @@ def format_time_range(data: ImportData | None, start_min: int, end_min: int) -> 
     end_pair = DEFAULT_ETHIOPIAN_BY_START.get(end_min - 60)
     if start_pair and end_pair:
         return f"{start_pair[0]}-{end_pair[1]} EC"
+    if 360 <= start_min < end_min <= 1140:
+        def _to_ec(mins: int) -> str:
+            h, m = divmod(mins, 60)
+            ec_h = ((h - 6) % 12) or 12
+            return f"{ec_h}:{m:02d}"
+
+        return f"{_to_ec(start_min)}-{_to_ec(end_min)} EC"
     return f"{start_min // 60:02d}:{start_min % 60:02d}-{end_min // 60:02d}:{end_min % 60:02d}"
 
 

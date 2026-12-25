@@ -25,6 +25,10 @@ import {
   SlotFeasibilityInfo,
   SwapCandidateInfo,
 } from "../api/client";
+import {
+  getDuplicateRoomDisplayNames,
+  resolveRoomDisplayLabel,
+} from "../utils/roomDisplay";
 
 export interface BduBlockDef {
   code: string;
@@ -222,6 +226,7 @@ interface DraggableEntryProps {
   interactive: boolean;
   locked: boolean;
   stopParentClick: boolean;
+  roomDisplayMap?: ReadonlyMap<string, string>;
   onSelect?: (entry: OfficerGridEntry) => void;
   onOpenMovePicker?: (entry: OfficerGridEntry) => void;
 }
@@ -232,9 +237,15 @@ function DraggableSessionCard({
   interactive,
   locked,
   stopParentClick,
+  roomDisplayMap,
   onSelect,
   onOpenMovePicker,
 }: DraggableEntryProps) {
+  const roomLabel = resolveRoomDisplayLabel(
+    entry.room,
+    entry.room_display,
+    roomDisplayMap
+  );
   const dragId = `entry:${entry.session_code}:${entry.occurrence}`;
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: dragId,
@@ -303,7 +314,7 @@ function DraggableSessionCard({
             Combined
           </span>
         )}
-        {gridKind !== "room" && <span className="cell-room">{entry.room_display}</span>}
+        {gridKind !== "room" && <span className="cell-room">{roomLabel}</span>}
       </div>
 
       {gridKind !== "teacher" && entry.teachers.length > 0 && (
@@ -350,6 +361,7 @@ interface DroppableCellProps {
   baseClassName: string;
   slotInfo: SlotFeasibilityInfo | null;
   draggingActive: boolean;
+  roomDisplayMap?: ReadonlyMap<string, string>;
   onHoverSlot: (slotKey: string | null) => void;
   onClick?: () => void;
   children?: React.ReactNode;
@@ -364,6 +376,7 @@ function DroppableGridTd({
   baseClassName,
   slotInfo,
   draggingActive,
+  roomDisplayMap,
   onHoverSlot,
   onClick,
   children,
@@ -400,6 +413,19 @@ function DroppableGridTd({
 
   const firstReason = slotInfo?.blocking_reasons[0];
   const bestRoom = slotInfo?.valid_rooms[0];
+  const bestRoomLabel = bestRoom
+    ? resolveRoomDisplayLabel(
+        bestRoom.room_code,
+        bestRoom.room_display,
+        roomDisplayMap,
+        getDuplicateRoomDisplayNames(
+          slotInfo!.valid_rooms.map((vr) => ({
+            code: vr.room_code,
+            display_name: vr.room_display,
+          }))
+        )
+      )
+    : "";
   const firstSwap = slotInfo?.swap_candidates[0];
 
   const hoverTitle =
@@ -411,7 +437,7 @@ function DroppableGridTd({
       : dropState === "valid" && bestRoom
         ? `${slotInfo!.valid_rooms.length} valid ${
             slotInfo!.valid_rooms.length === 1 ? "room" : "rooms"
-          } — best: ${bestRoom.room_display}${bestRoom.is_home_room ? " (Home)" : ""} · ${bestRoom.quality_delta.summary.join(", ")}`
+          } — best: ${bestRoomLabel}${bestRoom.is_home_room ? " (Home)" : ""} · ${bestRoom.quality_delta.summary.join(", ")}`
         : dropState === "swap" && firstSwap
           ? `Swap with ${firstSwap.course_name || firstSwap.session_code} (${firstSwap.quality_delta.summary.join(", ")})`
           : undefined;
@@ -444,7 +470,7 @@ function DroppableGridTd({
           <span>
             <CheckCircle2 size={12} aria-hidden="true" style={{ verticalAlign: "middle", marginRight: 3 }} />
             {bestRoom.is_home_room ? "Home · " : ""}
-            {bestRoom.room_display}
+            {bestRoomLabel}
             {formatMoreRooms(slotInfo.valid_rooms.length)}
           </span>
           <span className="drop-quality-chip">
@@ -521,6 +547,8 @@ export interface BduOfficerGridProps {
   selectedKey?: string | null;
   onSelectEntry?: (entry: OfficerGridEntry) => void;
   locked?: boolean;
+  /** Optional map of room code -> disambiguated display name. */
+  roomDisplayMap?: ReadonlyMap<string, string>;
   /** Pass to enable interactive drag-and-drop highlighting using server feasibility. */
   onFetchFeasibleMoves?: (entry: OfficerGridEntry) => Promise<FeasibleMovesResponse>;
   onDropMove?: (
@@ -543,6 +571,7 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
   selectedKey,
   onSelectEntry,
   locked = false,
+  roomDisplayMap,
   onFetchFeasibleMoves,
   onDropMove,
   onDropSwap,
@@ -827,6 +856,7 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
                         } ${isSelected ? "bdu-cell-selected" : ""}`}
                         slotInfo={slotInfo}
                         draggingActive={Boolean(activeEntry)}
+                        roomDisplayMap={roomDisplayMap}
                         onHoverSlot={setHoveredSlotKey}
                         onClick={() => {
                           if (onSelectEntry && firstEntry) onSelectEntry(firstEntry);
@@ -840,6 +870,7 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
                             interactive={interactive}
                             locked={locked}
                             stopParentClick={entries.length > 1}
+                            roomDisplayMap={roomDisplayMap}
                             onSelect={onSelectEntry}
                             onOpenMovePicker={onOpenMovePicker}
                           />
@@ -859,6 +890,7 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
                       baseClassName=""
                       slotInfo={slotInfo}
                       draggingActive={Boolean(activeEntry)}
+                      roomDisplayMap={roomDisplayMap}
                       onHoverSlot={setHoveredSlotKey}
                     />
                   );
@@ -975,7 +1007,18 @@ export const BduOfficerGrid = React.memo(function BduOfficerGrid({
                     <strong>
                       Valid — {hoveredSlot.day_name}, {hoveredSlot.time_label}:
                     </strong>{" "}
-                    Best room {hoveredSlot.valid_rooms[0].room_display}
+                    Best room{" "}
+                    {resolveRoomDisplayLabel(
+                      hoveredSlot.valid_rooms[0].room_code,
+                      hoveredSlot.valid_rooms[0].room_display,
+                      roomDisplayMap,
+                      getDuplicateRoomDisplayNames(
+                        hoveredSlot.valid_rooms.map((vr) => ({
+                          code: vr.room_code,
+                          display_name: vr.room_display,
+                        }))
+                      )
+                    )}
                     {hoveredSlot.valid_rooms[0].is_home_room ? " (Home room)" : ""} ·{" "}
                     {hoveredSlot.valid_rooms.length} valid{" "}
                     {hoveredSlot.valid_rooms.length === 1 ? "room" : "rooms"} · Quality:{" "}

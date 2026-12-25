@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Building2, CheckCircle2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { api, ApiError, TermRoom } from "../../api/client";
+import { buildRoomDisplayMap } from "../../utils/roomDisplay";
 import { EmptyState } from "../ui";
 
 interface ExamHallsPanelProps {
@@ -154,15 +155,18 @@ export function ExamHallsPanel({ termId }: ExamHallsPanelProps) {
   });
 
   const rooms = roomsQuery.data ?? [];
+  const roomDisplayMap = useMemo(() => buildRoomDisplayMap(rooms), [rooms]);
   const filteredRooms = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return rooms;
     return rooms.filter((r) => {
       const types = effectiveRoomTypes(r);
+      const formattedName = (roomDisplayMap.get(r.code) ?? "").toLowerCase();
       return (
         r.code.toLowerCase().includes(q) ||
         r.building.toLowerCase().includes(q) ||
         r.display_name.toLowerCase().includes(q) ||
+        formattedName.includes(q) ||
         types.some(
           (t) =>
             t.toLowerCase().includes(q) ||
@@ -170,7 +174,7 @@ export function ExamHallsPanel({ termId }: ExamHallsPanelProps) {
         )
       );
     });
-  }, [rooms, search]);
+  }, [rooms, roomDisplayMap, search]);
 
   const handleEdit = (room: TermRoom) => {
     const primary = room.room_type || "lecture_hall";
@@ -447,15 +451,23 @@ export function ExamHallsPanel({ termId }: ExamHallsPanelProps) {
             <tbody>
               {filteredRooms.map((room) => {
                 const allTypes = effectiveRoomTypes(room);
+                const formattedName = roomDisplayMap.get(room.code) ?? room.code;
                 return (
                   <tr key={room.id}>
                     <td className="mono" style={{ fontWeight: 500 }}>
                       {room.code}
-                      {room.display_name && room.display_name !== room.code && (
-                        <div style={{ fontSize: "0.75rem", fontFamily: "var(--font-sans)", color: "var(--text-muted)" }}>
-                          {room.display_name}
-                        </div>
-                      )}
+                      {formattedName &&
+                        formattedName.toLowerCase() !== room.code.toLowerCase() && (
+                          <div
+                            style={{
+                              fontSize: "0.75rem",
+                              fontFamily: "var(--font-sans)",
+                              color: "var(--text-muted)",
+                            }}
+                          >
+                            {formattedName}
+                          </div>
+                        )}
                     </td>
                     <td>{room.building || "—"}</td>
                     <td>

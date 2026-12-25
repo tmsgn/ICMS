@@ -343,3 +343,47 @@ def test_api_pdf_export_scope_filtering_422_and_draft_stamp(tmp_path: Path) -> N
     finally:
         db.close()
         eng.dispose()
+
+
+def test_duplicate_room_names_disambiguated_in_pdf_and_excel() -> None:
+    from openpyxl import load_workbook
+    from app.modules.timetable.export import export_excel
+
+    base = tiny_data()
+    rooms = {
+        normalize_key("R1"): Room("R1", "Main", 60, "lecture_hall", ("PROJECTOR",), 2, display_name="Korea Dual-Use Lab"),
+        normalize_key("R2"): Room("R2", "Lab", 40, "project_lab", ("GPU", "PROJECTOR"), 3, display_name="Database Lab"),
+        normalize_key("R3"): Room("R3", "Lab", 20, "project_lab", ("GPU",), 4, display_name="Database Lab"),
+    }
+    data = replace(base, rooms=rooms)
+    placements = valid_placements()
+
+    # PDF (Sections + Teachers + Rooms)
+    blob = export_pdf(data, placements, ExportOptions.from_scope("full"), version=1)
+    with pymupdf.open(stream=blob, filetype="pdf") as doc:
+        toc = doc.get_toc()
+        room_bookmarks = [title for level, title, _page in toc if level == 2 and title in {
+            "Korea Dual-Use Lab", "Database Lab (R2)", "Database Lab (R3)"
+        }]
+        assert room_bookmarks == ["Korea Dual-Use Lab", "Database Lab (R2)", "Database Lab (R3)"]
+        full_text = "\n".join(page.get_text() for page in doc)
+        assert "Database Lab (R2)" in full_text
+        assert "Database Lab (R3)" in full_text
+        assert "Room: Database Lab (R2)" in full_text
+        assert "Room: Database Lab (R3)" in full_text
+        assert "Room: Korea Dual-Use Lab" in full_text
+        # No bare ambiguous "Room: Database Lab |" header anywhere
+        assert "Room: Database Lab |" not in full_text
+
+    # Excel (section sheet + Teachers/Rooms summary sheets)
+    xl_blob = export_excel(data, placements, version=1)
+    wb = load_workbook(BytesIO(xl_blob))
+    room_col = [str(row[0].value or "") for row in wb["Rooms"].iter_rows(min_row=2)]
+    assert "Database Lab (R2)" in room_col
+    assert "Database Lab (R3)" in room_col
+    assert "Korea Dual-Use Lab" in room_col
+    assert "Database Lab" not in room_col
+    teacher_room_col = [str(row[7].value or "") for row in wb["Teachers"].iter_rows(min_row=2)]
+    assert "Database Lab (R2)" in teacher_room_col
+    assert "Database Lab (R3)" in teacher_room_col
+    assert "Database Lab" not in teacher_room_col

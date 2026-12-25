@@ -38,6 +38,7 @@ Confirmed hard rules:
 Soft goals:
   - Room stability per section (``w_exam_room_stability``: prefer one room across all exams).
   - Calendar-aware rest-day spacing (avoid true consecutive calendar days / soft ``min_rest_days``).
+  - Balanced shift usage across slots overall and per day (``w_exam_slot_balance``).
 """
 
 from __future__ import annotations
@@ -331,6 +332,71 @@ def _add_spacing_terms(
                     model.Add(both >= day_flags[d1] + day_flags[d2] - 1)
                     time_terms.append(25 * both)
     return time_terms
+
+
+def _add_slot_balance_terms(
+    model: cp_model.CpModel,
+    data: ExamImportData,
+    days: tuple[str, ...],
+    slots: tuple[ExamSlot, ...],
+    time_vars: list[dict[tuple[int, int], cp_model.IntVar]],
+) -> list[object]:
+    """Return soft objective terms that balance exams across time slots overall and per day.
+
+    Strictly soft: never modifies hard constraints, pinned slots, or ``allowed_slot_codes``.
+    Active only when ``len(slots) >= 2`` and ``data.settings.w_exam_slot_balance > 0``.
+    """
+    w_bal = int(getattr(data.settings, "w_exam_slot_balance", 0))
+    if w_bal <= 0 or len(slots) < 2 or not data.exams:
+        return []
+
+    n_exams = len(data.exams)
+    n_slots = len(slots)
+    terms: list[object] = []
+
+    # 1. Overall slot count imbalance + tiny +1 tie-breaker per later slot index
+    #    so odd counts lean slightly toward earlier/Morning slots (s_idx = 0).
+    slot_buckets: list[list[cp_model.IntVar]] = [[] for _ in range(n_slots)]
+    day_slot_buckets: list[list[list[cp_model.IntVar]]] = [
+        [[] for _ in range(n_slots)] for _ in range(len(days))
+    ]
+    for t_map in time_vars:
+        for (d_idx, s_idx), tv in t_map.items():
+            slot_buckets[s_idx].append(tv)
+            day_slot_buckets[d_idx][s_idx].append(tv)
+
+    slot_totals: list[cp_model.IntVar] = []
+    for s_idx, bucket in enumerate(slot_buckets):
+        sv = model.NewIntVar(0, len(bucket), f"slot_tot_{s_idx}")
+        model.Add(sv == (sum(bucket) if bucket else 0))
+        slot_totals.append(sv)
+        if s_idx > 0 and bucket:
+            terms.append(s_idx * sv)
+
+    max_slot = model.NewIntVar(0, n_exams, "slot_tot_max")
+    min_slot = model.NewIntVar(0, n_exams, "slot_tot_min")
+    model.AddMaxEquality(max_slot, slot_totals)
+    model.AddMinEquality(min_slot, slot_totals)
+    terms.append(w_bal * (max_slot - min_slot))
+
+    # 2. Per-day slot count imbalance so every exam day spreads across Morning & Afternoon.
+    day_weight = max(1, w_bal // 2)
+    for d_idx, per_slot in enumerate(day_slot_buckets):
+        day_cap = max((len(b) for b in per_slot), default=0)
+        if day_cap == 0:
+            continue
+        d_vars: list[cp_model.IntVar] = []
+        for s_idx, bucket in enumerate(per_slot):
+            dv = model.NewIntVar(0, len(bucket), f"dslot_{d_idx}_{s_idx}")
+            model.Add(dv == (sum(bucket) if bucket else 0))
+            d_vars.append(dv)
+        d_max = model.NewIntVar(0, day_cap, f"dslot_max_{d_idx}")
+        d_min = model.NewIntVar(0, day_cap, f"dslot_min_{d_idx}")
+        model.AddMaxEquality(d_max, d_vars)
+        model.AddMinEquality(d_min, d_vars)
+        terms.append(day_weight * (d_max - d_min))
+
+    return terms
 
 
 def _sort_placements(
@@ -738,8 +804,9 @@ def solve_exams_joint(
                 elif o_var is not None:
                     model.Add(o_var == 0)
 
-    # 5. Combined objective: rest-day spacing + room stability
+    # 5. Combined objective: rest-day spacing + slot balance + room stability
     obj_terms = _add_spacing_terms(model, data, days, sec_day_vars)
+    obj_terms.extend(_add_slot_balance_terms(model, data, days, slots, time_vars))
     w_room = int(data.settings.w_exam_room_stability)
     if w_room > 0:
         sec_exam_counts: dict[str, int] = defaultdict(int)
@@ -1003,8 +1070,9 @@ def solve_exams(
                 elif o_var is not None:
                     model.Add(o_var == 0)
 
-    # 5. Calendar-aware rest-day spacing & optional hard min_rest_days
+    # 5. Calendar-aware rest-day spacing, soft slot balance & optional hard min_rest_days
     time_terms = _add_spacing_terms(model, data, days, sec_day_vars)
+    time_terms.extend(_add_slot_balance_terms(model, data, days, slots, time_vars))
     if time_terms:
         model.Minimize(sum(time_terms))
 
