@@ -111,6 +111,11 @@ def main() -> None:
                 page.get_by_role("button", name="Sign in").click()
                 page.get_by_role("heading", name="Terms & Workbook Imports").wait_for(timeout=10_000)
 
+                # First-login spotlight tour opens once; skip cleanly
+                page.get_by_test_id("spotlight-tour").wait_for(timeout=5_000)
+                page.get_by_test_id("tour-skip-btn").click()
+                page.get_by_test_id("spotlight-tour").wait_for(state="detached", timeout=5_000)
+
                 # 3. Create term
                 page.get_by_label("Term Name").fill("BDU E2E 2019 Sem I")
                 page.get_by_label("Academic Year").fill("2019 EC")

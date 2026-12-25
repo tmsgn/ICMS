@@ -4,8 +4,10 @@
  */
 
 export const API_BASE_URL: string = (
-  import.meta.env.VITE_API_URL || "http://localhost:8000"
-).replace(/\/+$/, "");
+  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"
+)
+  .trim()
+  .replace(/\/+$/, "");
 
 const TOKEN_STORAGE_KEY = "icms_access_token";
 

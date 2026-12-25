@@ -1,21 +1,33 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BedDouble,
   CalendarDays,
   CalendarRange,
   ChevronRight,
+  Compass,
   ExternalLink,
   GraduationCap,
+  HelpCircle,
   Home,
   LogOut,
+  Menu,
   Moon,
+  RotateCcw,
   Settings2,
   SlidersHorizontal,
   Sun,
   UtensilsCrossed,
+  X,
 } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
+import { useGuide } from "../context/GuideContext";
+import {
+  hasSeenSpotlightTour,
+  scheduleFirstLoginTour,
+  setSpotlightTourSeen,
+} from "../utils/walkthrough";
+import { SpotlightTour } from "./SpotlightTour";
 import { BrandMark } from "./ui";
 
 const ROLE_LABELS: Record<string, string> = {
@@ -48,11 +60,146 @@ function getWorkspaceBreadcrumb(pathname: string): { section: string; page: stri
 
 export function AppShell() {
   const { user, logout, theme, toggleTheme } = useAuth();
+  const guide = useGuide();
   const navigate = useNavigate();
   const location = useLocation();
 
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [helpMenuOpen, setHelpMenuOpen] = useState(false);
+  const helpMenuWrapRef = useRef<HTMLDivElement | null>(null);
+  const mobileMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const autoTourCheckedRef = useRef(false);
+
   const canTimetable = user?.role === "admin" || user?.role === "timetable_officer";
   const crumb = getWorkspaceBreadcrumb(location.pathname);
+
+  const hasInlineGuide =
+    location.pathname.startsWith("/staff/timetable/terms") ||
+    location.pathname.startsWith("/staff/timetable/generate") ||
+    location.pathname.startsWith("/staff/timetable/exams") ||
+    location.pathname.startsWith("/staff/timetable/versions/");
+
+  const currentGuideFlow = location.pathname.startsWith("/staff/timetable/exams")
+    ? "exam"
+    : location.pathname.startsWith("/staff/timetable/versions/")
+      ? guide.activeFlow
+      : "class";
+
+  const isGuideOpen = hasInlineGuide && !guide.isHidden(currentGuideFlow);
+
+  // Close mobile drawer & help menu on navigation
+  useEffect(() => {
+    setMobileNavOpen(false);
+    setHelpMenuOpen(false);
+  }, [location.pathname, location.search]);
+
+  // Close mobile drawer on Escape
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMobileNavOpen(false);
+        mobileMenuBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileNavOpen]);
+
+  // Close Help popover on Escape or outside click
+  useEffect(() => {
+    if (!helpMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHelpMenuOpen(false);
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        helpMenuWrapRef.current &&
+        !helpMenuWrapRef.current.contains(e.target as Node)
+      ) {
+        setHelpMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [helpMenuOpen]);
+
+  const { inProvider, openGuide, openTour } = guide;
+  const username = user?.username ?? null;
+
+  // Auto-open the spotlight tour once on an officer's first login.
+  // StrictMode-safe: never marks checked until the tour triggers or is cancelled by user interaction,
+  // never waits for unrelated API calls, and cancels if the user starts typing or clicking.
+  useEffect(() => {
+    if (!canTimetable || !username || !inProvider) return;
+    if (autoTourCheckedRef.current) return;
+    if (!location.pathname.startsWith("/staff/timetable/terms")) return;
+
+    if (hasSeenSpotlightTour(username)) {
+      autoTourCheckedRef.current = true;
+      return;
+    }
+
+    return scheduleFirstLoginTour({
+      onTrigger: () => {
+        autoTourCheckedRef.current = true;
+        openGuide("class");
+        openTour();
+      },
+      onCancel: () => {
+        autoTourCheckedRef.current = true;
+      },
+    });
+  }, [canTimetable, username, inProvider, openGuide, openTour, location.pathname]);
+
+  const handleCloseTour = () => {
+    if (user) {
+      setSpotlightTourSeen(user.username, true);
+    } else {
+      setSpotlightTourSeen(null, true);
+    }
+    guide.closeTour();
+  };
+
+  const handleToggleGuideFromMenu = () => {
+    setHelpMenuOpen(false);
+    if (!hasInlineGuide) {
+      guide.openGuide("class");
+      navigate("/staff/timetable/terms");
+      return;
+    }
+    const wasHidden = guide.isHidden(currentGuideFlow);
+    guide.toggleGuide(currentGuideFlow);
+    if (wasHidden) {
+      window.setTimeout(() => {
+        const panel = document.querySelector<HTMLElement>(
+          `[data-testid="getting-started-${currentGuideFlow}"]`
+        );
+        if (panel) {
+          const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+          panel.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+        }
+      }, 40);
+    }
+  };
+
+  const handleReplayTourFromMenu = () => {
+    setHelpMenuOpen(false);
+    setMobileNavOpen(false);
+    guide.openGuide("class");
+    if (!location.pathname.startsWith("/staff/timetable/terms")) {
+      navigate("/staff/timetable/terms");
+      window.setTimeout(() => {
+        guide.openTour();
+      }, 180);
+    } else {
+      guide.openTour();
+    }
+  };
 
   const handleLogout = () => {
     logout();
@@ -65,24 +212,55 @@ export function AppShell() {
         Skip to main content
       </a>
 
-      <aside className="sidebar no-print" aria-label="Primary navigation">
-        <Link to="/staff/home" className="brand">
-          <BrandMark size={28} />
-          <div>
-            <div className="brand-title" translate="no">
-              BDU ICMS
+      {mobileNavOpen && (
+        <div
+          className="mobile-nav-backdrop no-print"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      <aside
+        id="staff-sidebar-nav"
+        className={`sidebar no-print${mobileNavOpen ? " sidebar-mobile-open" : ""}`}
+        aria-label="Primary navigation"
+      >
+        <div className="sidebar-brand-row">
+          <Link to="/staff/home" className="brand" onClick={() => setMobileNavOpen(false)}>
+            <BrandMark size={28} />
+            <div>
+              <div className="brand-title" translate="no">
+                BDU ICMS
+              </div>
+              <div className="brand-sub">Staff Operations</div>
             </div>
-            <div className="brand-sub">Staff Operations</div>
-          </div>
-        </Link>
+          </Link>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost mobile-nav-close-btn"
+            aria-label="Close navigation menu"
+            data-testid="mobile-menu-close-btn"
+            onClick={() => {
+              setMobileNavOpen(false);
+              mobileMenuBtnRef.current?.focus();
+            }}
+          >
+            <X size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
 
         {canTimetable && (
           <div className="nav-group">
             <div className="nav-section-label">Timetable office</div>
-            <nav className="nav-list" aria-label="Timetable module">
+            <nav
+              className="nav-list"
+              aria-label="Timetable module"
+              data-tour-target="nav-timetable"
+            >
               <NavLink
                 to="/staff/timetable/terms"
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileNavOpen(false)}
               >
                 <CalendarRange size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span>Terms &amp; Imports</span>
@@ -90,6 +268,7 @@ export function AppShell() {
               <NavLink
                 to="/staff/timetable/generate"
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileNavOpen(false)}
               >
                 <SlidersHorizontal size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span>Generate &amp; Versions</span>
@@ -97,6 +276,7 @@ export function AppShell() {
               <NavLink
                 to="/staff/timetable/exams"
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileNavOpen(false)}
               >
                 <GraduationCap size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span>Exam Schedule</span>
@@ -104,11 +284,16 @@ export function AppShell() {
               <NavLink
                 to="/staff/timetable/settings"
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileNavOpen(false)}
               >
                 <Settings2 size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span>Solver Settings</span>
               </NavLink>
-              <Link to="/timetable" className="nav-link">
+              <Link
+                to="/timetable"
+                className="nav-link"
+                onClick={() => setMobileNavOpen(false)}
+              >
                 <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span>Public Timetable</span>
               </Link>
@@ -123,11 +308,16 @@ export function AppShell() {
               <NavLink
                 to="/staff/home"
                 className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileNavOpen(false)}
               >
                 <Home size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span>Overview</span>
               </NavLink>
-              <Link to="/timetable" className="nav-link">
+              <Link
+                to="/timetable"
+                className="nav-link"
+                onClick={() => setMobileNavOpen(false)}
+              >
                 <CalendarDays size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span>Public Timetable</span>
               </Link>
@@ -167,10 +357,29 @@ export function AppShell() {
 
       <div className="main-area">
         <header className="topbar no-print">
-          <div className="topbar-crumb" aria-label="Current location">
-            <span>{crumb.section}</span>
-            <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" />
-            <span className="topbar-crumb-current">{crumb.page}</span>
+          <div className="topbar-left">
+            <button
+              ref={mobileMenuBtnRef}
+              type="button"
+              className="btn btn-sm mobile-menu-btn"
+              onClick={() => setMobileNavOpen((open) => !open)}
+              aria-expanded={mobileNavOpen}
+              aria-controls="staff-sidebar-nav"
+              data-testid="mobile-menu-btn"
+            >
+              {mobileNavOpen ? (
+                <X size={15} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Menu size={15} strokeWidth={1.75} aria-hidden="true" />
+              )}
+              <span>Menu</span>
+            </button>
+
+            <div className="topbar-crumb" aria-label="Current location">
+              <span>{crumb.section}</span>
+              <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" />
+              <span className="topbar-crumb-current">{crumb.page}</span>
+            </div>
           </div>
 
           <div className="topbar-right">
@@ -199,6 +408,55 @@ export function AppShell() {
                 )}
               </div>
             )}
+            {canTimetable && (
+              <div className="help-menu-wrap" ref={helpMenuWrapRef}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${isGuideOpen || helpMenuOpen ? "btn-help-active" : "btn-ghost"}`}
+                  onClick={() => setHelpMenuOpen((open) => !open)}
+                  aria-expanded={helpMenuOpen}
+                  aria-haspopup="menu"
+                  data-testid="topbar-help-btn"
+                >
+                  <HelpCircle size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Help</span>
+                </button>
+
+                {helpMenuOpen && (
+                  <div
+                    className="help-menu"
+                    role="menu"
+                    aria-label="Help options"
+                    data-testid="help-menu"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="help-menu-item"
+                      onClick={handleToggleGuideFromMenu}
+                      data-testid="help-toggle-guide-btn"
+                    >
+                      <Compass size={15} strokeWidth={1.6} aria-hidden="true" />
+                      <span>
+                        {isGuideOpen
+                          ? "Hide Getting started checklist"
+                          : "Show Getting started checklist"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="help-menu-item"
+                      onClick={handleReplayTourFromMenu}
+                      data-testid="help-replay-tour-btn"
+                    >
+                      <RotateCcw size={15} strokeWidth={1.6} aria-hidden="true" />
+                      <span>Replay quick tour</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             <button
               type="button"
               className="btn btn-sm btn-ghost"
@@ -223,6 +481,10 @@ export function AppShell() {
           <Outlet />
         </main>
       </div>
+
+      {canTimetable && (
+        <SpotlightTour open={guide.tourOpen} onClose={handleCloseTour} />
+      )}
     </div>
   );
 }

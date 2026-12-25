@@ -49,9 +49,11 @@ import { ExamMoveModal } from "../components/ExamMoveModal";
 import { parseSectionMeta } from "../components/exam/types";
 import { ExportExamModal } from "../components/ExportExamModal";
 import { ExportPdfModal, type PdfExportScope } from "../components/ExportPdfModal";
+import { GettingStartedGuide } from "../components/GettingStartedGuide";
 import { MoveDestinationModal } from "../components/MoveDestinationModal";
 import { EmptyState, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
+import { recordPdfExported, recordVersionReviewed } from "../utils/walkthrough";
 import {
   buildRoomDisplayMap,
   formatRoomOptionLabel,
@@ -271,6 +273,13 @@ export function VersionViewerPage() {
   const version = versionQuery.data;
   const isExam = version?.schedule_type === "exam";
   const isPublished = version?.status === "published";
+
+  useEffect(() => {
+    if (!version) return;
+    if (version.violations.length === 0) {
+      recordVersionReviewed(version.term_id, isExam ? "exam" : "class", version.id);
+    }
+  }, [version, isExam]);
 
   useDocumentTitle(
     version
@@ -878,6 +887,9 @@ export function VersionViewerPage() {
           format === "pdf" ? pdfName : `class_timetable_v${version.version_number}.xlsx`
         );
       }
+      if (format === "pdf") {
+        recordPdfExported(version.term_id, isExam ? "exam" : "class", version.id);
+      }
       if (format === "pdf" && !isExam) {
         setExportModalOpen(false);
       }
@@ -1059,6 +1071,7 @@ export function VersionViewerPage() {
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
+                  data-guide-target="publish-btn"
                   disabled={hasViolations || publishMutation.isPending}
                   title={blockReason}
                   onClick={() => publishMutation.mutate()}
@@ -1071,6 +1084,7 @@ export function VersionViewerPage() {
               <button
                 type="button"
                 className="btn btn-sm"
+                data-guide-target="export-pdf-btn"
                 disabled={hasViolations}
                 title={blockReason}
                 onClick={() => {
@@ -1102,16 +1116,30 @@ export function VersionViewerPage() {
               </button>
             </div>
           </div>
-          {hasViolations && (
+          {hasViolations ? (
             <div
               style={{ fontSize: "0.8125rem", color: "var(--danger)", fontWeight: 500 }}
               data-testid="disabled-actions-reason"
             >
               Publish and Export are disabled while {violations.length} violation(s) exist.
             </div>
+          ) : (
+            <div className="action-hint">
+              {isPublished
+                ? "Published — live on the public student page and locked against edits."
+                : "Publishing makes this version live for students and locks it against edits."}
+            </div>
           )}
         </div>
       </div>
+
+      <GettingStartedGuide
+        flow={isExam ? "exam" : "class"}
+        termId={version.term_id}
+        currentVersionId={version.id}
+        currentVersionViolationsCount={violations.length}
+        publishError={actionBanner?.kind === "error" ? actionBanner.text : null}
+      />
 
       {actionBanner && (
         <div
@@ -1250,6 +1278,7 @@ export function VersionViewerPage() {
           className="validation-strip"
           aria-labelledby="violations-heading"
           data-testid="violation-panel"
+          data-guide-target="violations-panel"
         >
           <div className="validation-strip-left">
             <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -1265,7 +1294,12 @@ export function VersionViewerPage() {
           </span>
         </section>
       ) : (
-        <section className="card" aria-labelledby="violations-heading" data-testid="violation-panel">
+        <section
+          className="card"
+          aria-labelledby="violations-heading"
+          data-testid="violation-panel"
+          data-guide-target="violations-panel"
+        >
           <div className="card-header">
             <h2 id="violations-heading" className="card-title">
               Rule Validation Report
@@ -1301,7 +1335,11 @@ export function VersionViewerPage() {
       {/* Class Schedule Viewer + Operations Workbench */}
       {!isExam ? (
         <>
-          <section className="card" aria-labelledby="grid-viewer-heading">
+          <section
+            className="card"
+            aria-labelledby="grid-viewer-heading"
+            data-guide-target="class-viewer-grid"
+          >
             <div className="card-header" style={{ marginBottom: 12 }}>
               <h2 id="grid-viewer-heading" className="card-title">
                 Timetable Grid (BDU 10-Period Layout)
@@ -1478,6 +1516,7 @@ export function VersionViewerPage() {
               className="card"
               style={{ marginBottom: 0 }}
               aria-labelledby="manual-adjust-heading"
+              data-guide-target="manual-adjust-panel"
             >
               <div className="card-header">
                 <div>
@@ -1919,7 +1958,11 @@ export function VersionViewerPage() {
         </>
       ) : (
         /* Exam Schedule Grid / Table */
-        <section className="card" aria-labelledby="exam-grid-heading">
+        <section
+          className="card"
+          aria-labelledby="exam-grid-heading"
+          data-guide-target="exam-viewer-grid"
+        >
           <div className="card-header" style={{ flexWrap: "wrap", gap: 12, marginBottom: 12 }}>
             <h2 id="exam-grid-heading" className="card-title">
               Exam Schedule Grid ({examPlacements.length} exams placed)

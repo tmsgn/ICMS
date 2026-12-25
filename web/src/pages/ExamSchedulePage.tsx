@@ -31,6 +31,7 @@ import {
   ExamPdfLayout,
 } from "../api/client";
 import { ExportExamModal } from "../components/ExportExamModal";
+import { GettingStartedGuide } from "../components/GettingStartedGuide";
 import { ExamEditModal } from "../components/exam/ExamEditModal";
 import { ExamHallsPanel } from "../components/exam/ExamHallsPanel";
 import { ExamImportValidateTab, ImportSubTab } from "../components/exam/ExamImportValidateTab";
@@ -49,6 +50,7 @@ import { EmptyState, useDocumentTitle } from "../components/ui";
 import { triggerBlobDownload } from "../utils/download";
 import { formatSolverQuality } from "../utils/solverQuality";
 import { getSavedTermId, setSavedTermId } from "../utils/termStorage";
+import { recordPdfExported } from "../utils/walkthrough";
 
 type PageTab = "schedule" | "exams" | "calendar" | "import";
 
@@ -108,6 +110,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   const [activeJobId, setActiveJobId] = useState<number | null>(null);
   const [banner, setBanner] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [setupWarnings, setSetupWarnings] = useState<string[]>([]);
+  const [examPreviewErrorCount, setExamPreviewErrorCount] = useState(0);
 
   // Exams tab filters & pagination
   const [examSearch, setExamSearch] = useState("");
@@ -316,6 +319,9 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         blob,
         `exam_timetable_v${versionNumber}${suffix}.${format === "pdf" ? "pdf" : "xlsx"}`
       );
+      if (format === "pdf" && selectedTermId) {
+        recordPdfExported(selectedTermId, "exam", versionId);
+      }
       setExportModal(null);
       setBanner({
         kind: "success",
@@ -524,6 +530,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 setActiveJobId(null);
                 setIsDirty(false);
                 setValidationIssues([]);
+                setExamPreviewErrorCount(0);
                 setExamPage(0);
                 setInvigPage(0);
               }}
@@ -538,6 +545,28 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
           </div>
         )}
       </div>
+
+      <GettingStartedGuide
+        flow="exam"
+        termId={selectedTermId}
+        activeJob={activeJob ?? null}
+        examPreviewErrorCount={examPreviewErrorCount}
+        onSwitchExamTab={(tab, subTab) => {
+          setActiveTab(tab);
+          if (subTab) {
+            setImportSubTab(subTab);
+          }
+          const nextParams = new URLSearchParams(searchParams);
+          if (tab === "schedule") {
+            nextParams.delete("tab");
+          } else if (tab === "import") {
+            nextParams.set("tab", subTab ?? importSubTab);
+          } else {
+            nextParams.set("tab", tab);
+          }
+          setSearchParams(nextParams, { replace: true });
+        }}
+      />
 
       <div className="alert alert-info">
         <Info size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -691,7 +720,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
 
                 <div
                   className="command-strip"
-                  style={{ gridTemplateColumns: "minmax(160px, 240px) auto 1fr" }}
+                  style={{ gridTemplateColumns: "minmax(160px, 240px) auto 1fr", alignItems: "start" }}
                 >
                   <div className="field">
                     <label htmlFor="exam-time-limit">Time Limit (seconds)</label>
@@ -704,12 +733,16 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                       value={timeLimit}
                       onChange={(e) => setTimeLimit(e.target.value)}
                     />
+                    <span className="field-hint">
+                      How long the solver searches for a clash-free, balanced exam layout.
+                    </span>
                   </div>
 
-                  <div className="row" style={{ alignSelf: "end" }}>
+                  <div className="row" style={{ alignSelf: "start", marginTop: 23 }}>
                     <button
                       type="button"
                       className="btn btn-primary"
+                      data-guide-target="generate-exam-btn"
                       disabled={!selectedTermId || generateMutation.isPending || isJobActive}
                       onClick={handleGenerateClick}
                     >
@@ -723,7 +756,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                   {draft.exams.length === 0 && (
                     <div
                       className="row"
-                      style={{ justifyContent: "flex-end", alignSelf: "end", gap: 8 }}
+                      style={{ justifyContent: "flex-end", alignSelf: "start", marginTop: 23, gap: 8 }}
                     >
                       <button
                         type="button"
@@ -744,7 +777,13 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 </div>
 
                 {activeJobId && (
-                  <div className="job-strip" data-testid="exam-job-panel" role="status" aria-live="polite">
+                  <div
+                    className="job-strip"
+                    data-testid="exam-job-panel"
+                    data-guide-target="exam-job-status"
+                    role="status"
+                    aria-live="polite"
+                  >
                     <div className="row" style={{ justifyContent: "space-between" }}>
                       <div className="row">
                         <strong className="mono">Exam Job #{activeJobId}</strong>
@@ -784,6 +823,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                           className={`alert alert-error${hasDiags ? " diagnostics-alert" : ""}`}
                           role="alert"
                           data-testid={hasDiags ? "exam-job-diagnostics-list" : undefined}
+                          data-guide-target="exam-job-diagnostics"
                           style={{ marginTop: 12, marginBottom: 0 }}
                         >
                           <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -815,9 +855,15 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
 
               <section className="card" style={{ marginBottom: 0 }} aria-labelledby="exam-versions-heading">
                 <div className="card-header">
-                  <h2 id="exam-versions-heading" className="card-title">
-                    Exam Schedule Versions ({versionList.length} / 10 max)
-                  </h2>
+                  <div>
+                    <h2 id="exam-versions-heading" className="card-title">
+                      Exam Schedule Versions ({versionList.length} / 10 max)
+                    </h2>
+                    <p className="card-desc">
+                      Each run saves a separate draft version. Open a version to review, move exams,
+                      publish, or export PDF.
+                    </p>
+                  </div>
                 </div>
 
                 {versionsQuery.isLoading && (
@@ -1323,7 +1369,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
               className="stack"
               style={{ gap: 20 }}
             >
-              <section className="card" style={{ marginBottom: 0 }} aria-labelledby="calendar-config-heading">
+              <section
+                className="card"
+                style={{ marginBottom: 0 }}
+                aria-labelledby="calendar-config-heading"
+                data-guide-target="exam-calendar-panel"
+              >
                 <div className="card-header">
                   <div>
                     <h2 id="calendar-config-heading" className="card-title">
@@ -1808,6 +1859,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 onSubTabChange={handleSelectImportSubTab}
                 onBanner={setBanner}
                 onWarnings={setSetupWarnings}
+                onPreviewErrorCountChange={setExamPreviewErrorCount}
               />
             </div>
           )}

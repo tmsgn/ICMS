@@ -23,6 +23,7 @@ import {
   TermSummary,
 } from "../api/client";
 import { useOptionalAuth } from "../auth/AuthContext";
+import { GettingStartedGuide } from "../components/GettingStartedGuide";
 import { EmptyState, FileDropzone, useDocumentTitle } from "../components/ui";
 import { formatLocalDateTime } from "../utils/datetime";
 import { triggerBlobDownload } from "../utils/download";
@@ -172,7 +173,7 @@ export function TermsImportsPage() {
   }, [showAddFaculty]);
 
   const termsQuery = useQuery({
-    queryKey: ["timetable", "terms", isAdmin ? filterFacultyId : null],
+    queryKey: isAdmin && filterFacultyId ? ["timetable", "terms", filterFacultyId] : ["timetable", "terms"],
     queryFn: () => api.listTerms(isAdmin && filterFacultyId ? filterFacultyId : undefined),
     retry: false,
   });
@@ -450,6 +451,145 @@ export function TermsImportsPage() {
       facultiesQuery.error instanceof ApiError &&
       facultiesQuery.error.status === 403);
 
+  const showCreateTermAtTop =
+    !termsQuery.isLoading && !termsQuery.isError && terms.length === 0 && !isUnscoped403;
+
+  const createTermCard = (
+    <section
+      className="card"
+      style={{ marginBottom: 0 }}
+      aria-labelledby="create-term-heading"
+      data-guide-target="create-term"
+    >
+      <div className="card-header">
+        <div>
+          <h2 id="create-term-heading" className="card-title">
+            Create Academic Term
+          </h2>
+          <p className="card-desc">
+            A term holds one semester’s courses, sections, rooms, and timetable versions
+          </p>
+        </div>
+      </div>
+
+      {createError && (
+        <div className="alert alert-error" role="alert">
+          <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+          <div className="alert-body">{createError}</div>
+        </div>
+      )}
+
+      <form onSubmit={handleCreateSubmit} className="stack" style={{ gap: 14 }}>
+        {isAdmin && (
+          <div className="field">
+            <label htmlFor="term-faculty">Faculty</label>
+            <select
+              id="term-faculty"
+              className="select"
+              value={createFacultyId ?? ""}
+              onChange={(e) =>
+                setCreateFacultyId(e.target.value ? Number(e.target.value) : null)
+              }
+              disabled={faculties.length === 0}
+            >
+              {faculties.length === 0 ? (
+                <option value="">No faculties available</option>
+              ) : (
+                faculties.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name} ({f.code})
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+        )}
+
+        {isOfficer && officerFacultyLabel && (
+          <div className="field">
+            <span
+              style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", fontWeight: 500 }}
+            >
+              Faculty
+            </span>
+            <div className="row" style={{ gap: 6 }}>
+              <span className="badge badge-neutral" data-testid="officer-term-faculty-badge">
+                <Building2 size={13} strokeWidth={1.5} aria-hidden="true" />
+                <span>{officerFacultyLabel}</span>
+              </span>
+            </div>
+          </div>
+        )}
+
+        <div className="field">
+          <label htmlFor="term-name">Term Name</label>
+          <input
+            id="term-name"
+            className="input"
+            autoComplete="off"
+            placeholder="e.g. 2019 EC Semester I…"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+          />
+        </div>
+
+        <div className="form-grid form-grid-2">
+          <div className="field">
+            <label htmlFor="term-year">Academic Year</label>
+            <input
+              id="term-year"
+              className="input"
+              autoComplete="off"
+              placeholder="e.g. 2019 EC…"
+              value={academicYear}
+              onChange={(e) => setAcademicYear(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="term-semester">Semester</label>
+            <input
+              id="term-semester"
+              className="input"
+              autoComplete="off"
+              placeholder="e.g. Semester I…"
+              value={semester}
+              onChange={(e) => setSemester(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="field">
+          <span style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", fontWeight: 500 }}>
+            Working days
+          </span>
+          <div className="row" style={{ gap: 6 }}>
+            {DAY_LABELS.map((d) => (
+              <label key={d.num} className="check-chip">
+                <input
+                  type="checkbox"
+                  checked={workingDays.includes(d.num)}
+                  onChange={() => toggleDay(d.num)}
+                />
+                <span>{d.name}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={createTermMutation.isPending || isUnscoped403}
+          style={{ width: "100%" }}
+        >
+          <CalendarPlus size={15} strokeWidth={1.5} aria-hidden="true" />
+          <span>{createTermMutation.isPending ? "Creating…" : "Create Term"}</span>
+        </button>
+      </form>
+    </section>
+  );
+
   return (
     <div>
       <div className="page-header">
@@ -473,7 +613,12 @@ export function TermsImportsPage() {
               <span>Add Faculty</span>
             </button>
           )}
-          <button type="button" className="btn btn-sm" onClick={handleDownloadTemplate}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-tour-target="download-template"
+            onClick={handleDownloadTemplate}
+          >
             <Download size={15} strokeWidth={1.5} aria-hidden="true" />
             <span>Download Blank Excel Template (.xlsx)</span>
           </button>
@@ -484,6 +629,15 @@ export function TermsImportsPage() {
           )}
         </div>
       </div>
+
+      <GettingStartedGuide
+        flow="class"
+        termId={selectedTermId}
+        importPreviewErrorCount={preview && !preview.ok ? preview.counts.errors : 0}
+        importUnresolvedLecturerCount={preview && preview.ok ? unresolvedMatchCount : 0}
+        importPreviewReady={Boolean(preview && preview.ok && unresolvedMatchCount === 0)}
+        isUnscoped403={isUnscoped403}
+      />
 
       {isUnscoped403 && (
         <div className="alert alert-error" role="alert" data-testid="faculty-access-error">
@@ -509,6 +663,12 @@ export function TermsImportsPage() {
         </div>
       )}
 
+      {showCreateTermAtTop && (
+        <div className="create-term-priority" data-testid="create-term-top-slot">
+          {createTermCard}
+        </div>
+      )}
+
       <div className="workspace-split">
         {/* Primary Column: Workbook Import + Preview + Import History */}
         <div className="stack" style={{ gap: 20 }}>
@@ -516,6 +676,7 @@ export function TermsImportsPage() {
             className="card"
             style={{ marginBottom: 0 }}
             aria-labelledby="workbook-import-heading"
+            data-guide-target="import-workbook"
           >
             <div className="card-header">
               <div>
@@ -693,7 +854,7 @@ export function TermsImportsPage() {
                 )}
 
                 {!preview.ok && (
-                  <div className="alert alert-error" role="alert">
+                  <div className="alert alert-error" role="alert" data-guide-target="import-errors">
                     <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
                     <div className="alert-body">
                       Cannot commit this workbook while {preview.counts.errors} validation error(s)
@@ -838,6 +999,7 @@ export function TermsImportsPage() {
                   <section
                     aria-labelledby="lecturer-match-heading"
                     data-testid="lecturer-match-panel"
+                    data-guide-target="lecturer-matches"
                     style={{
                       marginBottom: 16,
                       padding: 16,
@@ -1131,6 +1293,7 @@ export function TermsImportsPage() {
                     <button
                       type="button"
                       className="btn btn-primary"
+                      data-guide-target="confirm-import-btn"
                       disabled={!preview.ok || confirmMutation.isPending || hasUnresolvedMatches}
                       onClick={() =>
                         confirmMutation.mutate({
@@ -1298,7 +1461,11 @@ export function TermsImportsPage() {
               <EmptyState
                 icon={<CalendarPlus size={18} strokeWidth={1.5} />}
                 title="No academic terms yet"
-                description="Create your first academic term below to begin importing course offerings."
+                description={
+                  showCreateTermAtTop
+                    ? "Create your first academic term above to begin importing course offerings."
+                    : "Create your first academic term below to begin importing course offerings."
+                }
               />
             )}
 
@@ -1347,138 +1514,7 @@ export function TermsImportsPage() {
             )}
           </section>
 
-          <section
-            className="card"
-            style={{ marginBottom: 0 }}
-            aria-labelledby="create-term-heading"
-          >
-            <div className="card-header">
-              <div>
-                <h2 id="create-term-heading" className="card-title">
-                  Create Academic Term
-                </h2>
-                <p className="card-desc">
-                  Each term isolates its own courses, sections, rooms, and timetable versions
-                </p>
-              </div>
-            </div>
-
-            {createError && (
-              <div className="alert alert-error" role="alert">
-                <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
-                <div className="alert-body">{createError}</div>
-              </div>
-            )}
-
-            <form onSubmit={handleCreateSubmit} className="stack" style={{ gap: 14 }}>
-              {isAdmin && (
-                <div className="field">
-                  <label htmlFor="term-faculty">Faculty</label>
-                  <select
-                    id="term-faculty"
-                    className="select"
-                    value={createFacultyId ?? ""}
-                    onChange={(e) =>
-                      setCreateFacultyId(e.target.value ? Number(e.target.value) : null)
-                    }
-                    disabled={faculties.length === 0}
-                  >
-                    {faculties.length === 0 ? (
-                      <option value="">No faculties available</option>
-                    ) : (
-                      faculties.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name} ({f.code})
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-              )}
-
-              {isOfficer && officerFacultyLabel && (
-                <div className="field">
-                  <span
-                    style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", fontWeight: 500 }}
-                  >
-                    Faculty
-                  </span>
-                  <div className="row" style={{ gap: 6 }}>
-                    <span className="badge badge-neutral" data-testid="officer-term-faculty-badge">
-                      <Building2 size={13} strokeWidth={1.5} aria-hidden="true" />
-                      <span>{officerFacultyLabel}</span>
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              <div className="field">
-                <label htmlFor="term-name">Term Name</label>
-                <input
-                  id="term-name"
-                  className="input"
-                  autoComplete="off"
-                  placeholder="e.g. 2019 EC Semester I…"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="form-grid" style={{ gridTemplateColumns: "1fr 1fr" }}>
-                <div className="field">
-                  <label htmlFor="term-year">Academic Year</label>
-                  <input
-                    id="term-year"
-                    className="input"
-                    autoComplete="off"
-                    placeholder="e.g. 2019 EC…"
-                    value={academicYear}
-                    onChange={(e) => setAcademicYear(e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label htmlFor="term-semester">Semester</label>
-                  <input
-                    id="term-semester"
-                    className="input"
-                    autoComplete="off"
-                    placeholder="e.g. Semester I…"
-                    value={semester}
-                    onChange={(e) => setSemester(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="field">
-                <span style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", fontWeight: 500 }}>
-                  Working days
-                </span>
-                <div className="row" style={{ gap: 6 }}>
-                  {DAY_LABELS.map((d) => (
-                    <label key={d.num} className="check-chip">
-                      <input
-                        type="checkbox"
-                        checked={workingDays.includes(d.num)}
-                        onChange={() => toggleDay(d.num)}
-                      />
-                      <span>{d.name}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={createTermMutation.isPending || isUnscoped403}
-                style={{ width: "100%" }}
-              >
-                <CalendarPlus size={15} strokeWidth={1.5} aria-hidden="true" />
-                <span>{createTermMutation.isPending ? "Creating…" : "Create Term"}</span>
-              </button>
-            </form>
-          </section>
+          {!showCreateTermAtTop && createTermCard}
         </div>
       </div>
 

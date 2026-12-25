@@ -1,6 +1,7 @@
 import React from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
+import { GuideProvider } from "./context/GuideContext";
 import { AppShell } from "./components/Layout";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { ForbiddenPage, StaffHomePage, UnauthorizedPage } from "./pages/ErrorPages";
@@ -85,7 +86,9 @@ export function AppRoutes() {
 export default function App() {
   return (
     <AuthProvider>
-      <AppRoutes />
+      <GuideProvider>
+        <AppRoutes />
+      </GuideProvider>
     </AuthProvider>
   );
 }
