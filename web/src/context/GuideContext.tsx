@@ -19,6 +19,9 @@ interface GuideContextValue {
   clearPendingHighlight: () => void;
   announcement: string;
   progressTick: number;
+  tourOpen: boolean;
+  openTour: () => void;
+  closeTour: () => void;
 }
 
 const noop = () => {};
@@ -38,6 +41,9 @@ const FALLBACK_VALUE: GuideContextValue = {
   clearPendingHighlight: noop,
   announcement: "",
   progressTick: 0,
+  tourOpen: false,
+  openTour: noop,
+  closeTour: noop,
 };
 
 const GuideContext = createContext<GuideContextValue>(FALLBACK_VALUE);
@@ -51,6 +57,7 @@ export function GuideProvider({ children }: { children: React.ReactNode }) {
   const [pendingHighlight, setPendingHighlight] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [progressTick, setProgressTick] = useState(0);
+  const [tourOpen, setTourOpen] = useState(false);
 
   useEffect(() => {
     const onProgress = () => setProgressTick((n) => n + 1);
@@ -94,6 +101,16 @@ export function GuideProvider({ children }: { children: React.ReactNode }) {
     setPendingHighlight(null);
   }, []);
 
+  const openTour = useCallback(() => {
+    setTourOpen(true);
+    setAnnouncement("Quick tour started. Press Escape or Skip anytime to close.");
+  }, []);
+
+  const closeTour = useCallback(() => {
+    setTourOpen(false);
+    setAnnouncement("Quick tour closed.");
+  }, []);
+
   const value = useMemo<GuideContextValue>(
     () => ({
       inProvider: true,
@@ -108,6 +125,9 @@ export function GuideProvider({ children }: { children: React.ReactNode }) {
       clearPendingHighlight,
       announcement,
       progressTick,
+      tourOpen,
+      openTour,
+      closeTour,
     }),
     [
       activeFlow,
@@ -120,6 +140,9 @@ export function GuideProvider({ children }: { children: React.ReactNode }) {
       clearPendingHighlight,
       announcement,
       progressTick,
+      tourOpen,
+      openTour,
+      closeTour,
     ]
   );
 

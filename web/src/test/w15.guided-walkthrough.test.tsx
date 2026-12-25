@@ -15,8 +15,10 @@ import { VersionViewerPage } from "../pages/VersionViewerPage";
 import {
   computeClassGuideState,
   computeExamGuideState,
+  hasSeenSpotlightTour,
   isGuideHidden,
   setGuideHidden,
+  setSpotlightTourSeen,
 } from "../utils/walkthrough";
 
 const SAMPLE_TERM: TermSummary = {
@@ -180,6 +182,13 @@ describe("W15: Guided Walkthrough state computation (real-data ticks & stuck rec
     expect(s6.completedCount).toBe(6);
     expect(s6.allDone).toBe(true);
     expect(s6.activeStep).toBeNull();
+    expect(s6.action?.label).toBe("View public timetable");
+
+    // Plain-word button labels (never jargon like "Focus..." or "Highlight...")
+    expect(s0.action?.label).toBe("Show me");
+    expect(s2.action?.label).toBe("Show me");
+    expect(s4.action?.label).toBe("Show me");
+    expect(s5.action?.label).toBe("Show me");
   });
 
   it("explains stuck recovery states for import errors, infeasible solver, timeout, and publish conflicts", () => {
@@ -333,6 +342,7 @@ describe("W15: Guided Walkthrough UI integration", () => {
     const guidePanel = screen.getByTestId("getting-started-class");
     expect(within(guidePanel).getByTestId("guide-progress-badge")).toHaveTextContent("0 of 6 done");
     expect(within(guidePanel).getByTestId("guide-step-create-term")).toHaveAttribute("aria-current", "step");
+    expect(within(guidePanel).getByTestId("guide-action-btn")).toHaveTextContent("Show me");
 
     await user.click(within(guidePanel).getByTestId("guide-action-btn"));
     const highlighted = document.querySelector('[data-guide-target="create-term"]');
@@ -371,7 +381,8 @@ describe("W15: Guided Walkthrough UI integration", () => {
     expect(screen.getByTestId("guide-step-import-data")).toHaveAttribute("aria-current", "step");
   });
 
-  it("can hide the guide without blocking the page and reopen it from the topbar Help button", async () => {
+  it("can hide the guide without blocking the page and reopen it from the topbar Help menu", async () => {
+    setSpotlightTourSeen("officer", true);
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith("/auth/me")) {
@@ -412,19 +423,134 @@ describe("W15: Guided Walkthrough UI integration", () => {
 
     expect(await screen.findByTestId("getting-started-class")).toBeInTheDocument();
     const helpBtn = await screen.findByTestId("topbar-help-btn");
-    expect(helpBtn).toHaveAttribute("aria-pressed", "true");
 
     // Hide from panel
     await user.click(screen.getByTestId("guide-hide-btn"));
     expect(screen.queryByTestId("getting-started-class")).not.toBeInTheDocument();
     expect(isGuideHidden("class")).toBe(true);
-    expect(helpBtn).toHaveAttribute("aria-pressed", "false");
 
-    // Reopen from Help button
+    // Reopen from Help menu
     await user.click(helpBtn);
+    await user.click(await screen.findByTestId("help-toggle-guide-btn"));
     expect(await screen.findByTestId("getting-started-class")).toBeInTheDocument();
     expect(isGuideHidden("class")).toBe(false);
-    expect(helpBtn).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows the spotlight tour once on first login, supports Back/Next/Escape, replays from Help, and collapses staff menu behind Menu button", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            id: 2,
+            username: "new_officer",
+            role: "timetable_officer",
+            faculty_id: 1,
+            faculty_code: "FCSE",
+            faculty_name: "Computing",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={makeQc()}>
+        <MemoryRouter initialEntries={["/staff/timetable/terms"]}>
+          <AuthProvider>
+            <GuideProvider>
+              <Routes>
+                <Route path="/staff" element={<AppShell />}>
+                  <Route path="timetable/terms" element={<TermsImportsPage />} />
+                </Route>
+              </Routes>
+            </GuideProvider>
+          </AuthProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // Spotlight tour opens automatically on first login
+    const tour = await screen.findByTestId("spotlight-tour");
+    expect(within(tour).getByTestId("tour-step-counter")).toHaveTextContent(/^Step 1 of [1-5]$/);
+    expect(within(tour).getByTestId("tour-back-btn")).toBeDisabled();
+
+    // Advance with Next, return with Back
+    await user.click(within(tour).getByTestId("tour-next-btn"));
+    expect(within(tour).getByTestId("tour-step-counter")).toHaveTextContent(/^Step 2 of [1-5]$/);
+    expect(within(tour).getByTestId("tour-back-btn")).toBeEnabled();
+    await user.click(within(tour).getByTestId("tour-back-btn"));
+    expect(within(tour).getByTestId("tour-step-counter")).toHaveTextContent(/^Step 1 of [1-5]$/);
+
+    // Close on Escape and mark seen
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByTestId("spotlight-tour")).not.toBeInTheDocument();
+    });
+    expect(hasSeenSpotlightTour("new_officer")).toBe(true);
+
+    // Mobile Menu toggle opens/closes the staff sidebar drawer
+    const menuBtn = screen.getByTestId("mobile-menu-btn");
+    expect(menuBtn).toHaveAttribute("aria-expanded", "false");
+    await user.click(menuBtn);
+    expect(menuBtn).toHaveAttribute("aria-expanded", "true");
+    expect(document.getElementById("staff-sidebar-nav")).toHaveClass("sidebar-mobile-open");
+    await user.keyboard("{Escape}");
+    expect(menuBtn).toHaveAttribute("aria-expanded", "false");
+
+    // Help -> Replay quick tour reopens the tour at Step 1
+    await user.click(screen.getByTestId("topbar-help-btn"));
+    await user.click(await screen.findByTestId("help-replay-tour-btn"));
+    const replayed = await screen.findByTestId("spotlight-tour");
+    expect(within(replayed).getByTestId("tour-step-counter")).toHaveTextContent(/^Step 1 of [1-5]$/);
+    await user.click(within(replayed).getByTestId("tour-skip-btn"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("spotlight-tour")).not.toBeInTheDocument();
+    });
+  });
+
+  it("renders the all-done action button as an active primary button (not muted)", async () => {
+    window.localStorage.setItem("icms_guide_exported_pdf_exam_1", JSON.stringify([202]));
+    const publishedExam: VersionSummary = {
+      ...PUBLISHED_VERSION,
+      id: 202,
+      schedule_type: "exam",
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(JSON.stringify([SAMPLE_TERM]), { status: 200 });
+      }
+      if (url.includes("/import/batches")) {
+        return new Response(JSON.stringify([COMMITTED_BATCH]), { status: 200 });
+      }
+      if (url.includes("/exams/setup")) {
+        return new Response(JSON.stringify(READY_EXAM_SETUP), { status: 200 });
+      }
+      if (url.includes("/versions")) {
+        return new Response(JSON.stringify([publishedExam]), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    render(
+      <QueryClientProvider client={makeQc()}>
+        <MemoryRouter initialEntries={["/staff/timetable/exams"]}>
+          <GuideProvider>
+            <ExamSchedulePage />
+          </GuideProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const btn = await screen.findByRole("button", { name: /view public exams/i });
+    expect(btn).toBeEnabled();
+    expect(btn).toHaveClass("btn-primary");
   });
 
   it("keeps the exam guide separate from the class guide and shows plain-language explanations", async () => {

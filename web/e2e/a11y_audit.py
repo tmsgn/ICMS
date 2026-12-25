@@ -277,6 +277,23 @@ def main() -> None:
                 page.get_by_role("button", name="Sign in").click()
                 page.get_by_role("heading", name="Terms & Workbook Imports").wait_for(timeout=10_000)
 
+                # 3b. First-login Spotlight Tour (Light Desktop + Phone)
+                page.get_by_test_id("spotlight-tour").wait_for(timeout=5_000)
+                page.wait_for_timeout(200)
+                reports.append(_run_axe(page, "/staff/timetable/terms (Spotlight Tour Desktop)"))
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.wait_for_timeout(200)
+                reports.append(_run_axe(page, "/staff/timetable/terms (Spotlight Tour Phone)"))
+                page.keyboard.press("Escape")
+                page.get_by_test_id("spotlight-tour").wait_for(state="detached", timeout=5_000)
+                reports.append(_run_axe(page, "/staff/timetable/terms (Phone Collapsed Menu)"))
+                page.get_by_test_id("mobile-menu-btn").click()
+                page.wait_for_timeout(150)
+                reports.append(_run_axe(page, "/staff/timetable/terms (Phone Open Menu Drawer)"))
+                page.keyboard.press("Escape")
+                page.set_viewport_size({"width": 1280, "height": 800})
+                page.wait_for_timeout(150)
+
                 # 4. Terms & Imports
                 reports.append(_run_axe(page, "/staff/timetable/terms"))
 

@@ -369,7 +369,7 @@ export function GettingStartedGuide({
         {state.action && (
           <button
             type="button"
-            className={`btn btn-sm ${state.allDone ? "" : "btn-primary"} guide-action-btn`}
+            className="btn btn-sm btn-primary guide-action-btn"
             onClick={() => handleAction(state.action!)}
             data-testid="guide-action-btn"
           >

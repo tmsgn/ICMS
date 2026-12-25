@@ -50,6 +50,7 @@ export interface GuideState {
 const HIDDEN_PREFIX = "icms_guide_hidden_";
 const REVIEWED_PREFIX = "icms_guide_reviewed_";
 const EXPORTED_PREFIX = "icms_guide_exported_pdf_";
+const TOUR_SEEN_PREFIX = "icms_spotlight_tour_done_";
 
 function safeGet(key: string): string | null {
   try {
@@ -101,6 +102,16 @@ export function isGuideHidden(flow: GuideFlow): boolean {
 
 export function setGuideHidden(flow: GuideFlow, hidden: boolean): void {
   safeSet(`${HIDDEN_PREFIX}${flow}`, hidden ? "1" : "0");
+}
+
+export function hasSeenSpotlightTour(username?: string | null): boolean {
+  const key = (username || "staff").trim().toLowerCase();
+  return safeGet(`${TOUR_SEEN_PREFIX}${key}`) === "1";
+}
+
+export function setSpotlightTourSeen(username?: string | null, seen = true): void {
+  const key = (username || "staff").trim().toLowerCase();
+  safeSet(`${TOUR_SEEN_PREFIX}${key}`, seen ? "1" : "0");
 }
 
 export function getReviewedVersionIds(termId: number, flow: GuideFlow): number[] {
@@ -343,7 +354,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         "Your published class timetable is live for students on the public page and exported to PDF.",
       recoveryNote: null,
       action: {
-        label: "View public page",
+        label: "View public timetable",
         to: "/timetable",
         targetId: "",
       },
@@ -369,7 +380,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         instruction =
           "Enter a term name, academic year, and semester to hold this semester's courses, rooms, and schedules.";
         action = {
-          label: onTerms ? "Focus term form" : "Go to Terms & Imports",
+          label: onTerms ? "Show me" : "Go to Terms & Imports",
           to: "/staff/timetable/terms",
           targetId: "create-term",
         };
@@ -385,7 +396,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         recoveryNote =
           "Tip: you can download the blank template on this page to compare column headers and sheet names.";
         action = {
-          label: "View error list",
+          label: "Show errors",
           to: "/staff/timetable/terms",
           targetId: "import-errors",
         };
@@ -397,7 +408,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         recoveryNote =
           "Use 'Link all exact matches' or 'Treat all remaining as new' to finish quickly.";
         action = {
-          label: "Jump to matches",
+          label: "Show matches",
           to: "/staff/timetable/terms",
           targetId: "lecturer-matches",
         };
@@ -406,7 +417,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         instruction =
           "Your workbook passed all checks with 0 errors. Click Confirm Import below to save it into this term.";
         action = {
-          label: "Jump to confirm button",
+          label: "Show me",
           to: "/staff/timetable/terms",
           targetId: "confirm-import-btn",
         };
@@ -415,7 +426,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         instruction =
           "Upload your term's .xlsx workbook to validate sections, teachers, rooms, and sessions before saving.";
         action = {
-          label: onTerms ? "Go to upload box" : "Go to Terms & Imports",
+          label: onTerms ? "Show me" : "Go to Terms & Imports",
           to: "/staff/timetable/terms",
           targetId: "import-workbook",
         };
@@ -429,7 +440,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         instruction = info.instruction;
         recoveryNote = info.recoveryNote;
         action = {
-          label: onGenerate ? "Inspect diagnostics" : "Go to Generate & Versions",
+          label: onGenerate ? "Show details" : "Go to Generate & Versions",
           to: "/staff/timetable/generate",
           targetId: "job-diagnostics",
         };
@@ -447,7 +458,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         instruction =
           "Run the solver to place every class session without room, teacher, or student-group clashes.";
         action = {
-          label: onGenerate ? "Highlight Generate button" : "Go to Generate & Versions",
+          label: onGenerate ? "Show me" : "Go to Generate & Versions",
           to: "/staff/timetable/generate",
           targetId: "generate-class-btn",
         };
@@ -464,7 +475,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         recoveryNote =
           "You can drag any class card onto a green slot, or use Manual Review & Adjust below the grid.";
         action = {
-          label: onViewer ? "Jump to violations" : `Open draft v${targetVer.version_number}`,
+          label: onViewer ? "Show issues" : `Open draft v${targetVer.version_number}`,
           to: `/staff/timetable/versions/${targetVer.id}`,
           targetId: onViewer ? "violations-panel" : "class-viewer-grid",
         };
@@ -473,7 +484,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         instruction =
           "Open your generated draft to inspect sections, teachers, and rooms, and drag or adjust any class if needed.";
         action = {
-          label: onViewer ? "Highlight schedule grid" : `Open draft v${targetVer.version_number}`,
+          label: onViewer ? "Show me" : `Open draft v${targetVer.version_number}`,
           to: `/staff/timetable/versions/${targetVer.id}`,
           targetId: "class-viewer-grid",
         };
@@ -489,7 +500,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
           "Another faculty may already use a shared room or instructor at that time. Adjust the conflicting session or regenerate, then try publishing again.";
         recoveryNote = input.publishError;
         action = {
-          label: onViewer ? "Jump to manual adjust" : `Open draft v${targetVer.version_number}`,
+          label: onViewer ? "Show adjust panel" : `Open draft v${targetVer.version_number}`,
           to: `/staff/timetable/versions/${targetVer.id}`,
           targetId: "manual-adjust-panel",
         };
@@ -498,7 +509,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         instruction =
           "Publishing makes this version live for students on the public page and locks it against accidental edits.";
         action = {
-          label: onViewer ? "Highlight Publish button" : `Open v${targetVer.version_number} to publish`,
+          label: onViewer ? "Show me" : `Open v${targetVer.version_number} to publish`,
           to: `/staff/timetable/versions/${targetVer.id}`,
           targetId: "publish-btn",
         };
@@ -513,7 +524,7 @@ export function computeClassGuideState(input: ClassGuideInput): GuideState {
         instruction =
           "Download the clean A4 landscape PDF for noticeboards (full booklet or sections, teachers, or rooms only).";
         action = {
-          label: onViewer ? "Highlight PDF button" : `Open v${targetVer.version_number} to export`,
+          label: onViewer ? "Show me" : `Open v${targetVer.version_number} to export`,
           to: `/staff/timetable/versions/${targetVer.id}`,
           targetId: "export-pdf-btn",
         };
@@ -664,7 +675,7 @@ export function computeExamGuideState(input: ExamGuideInput): GuideState {
         recoveryNote =
           "Tip: if you already imported the class workbook, Derive from Offerings creates the exam list automatically.";
         action = {
-          label: "Jump to Import & Validate",
+          label: "Show errors",
           to: "/staff/timetable/exams?tab=workbook",
           targetId: "exam-import-tools",
           tab: "import",
@@ -713,7 +724,7 @@ export function computeExamGuideState(input: ExamGuideInput): GuideState {
         recoveryNote =
           "Check hall capacities under Days, Slots & Halls, or add an extra exam day if too many common-course sections overlap.";
         action = {
-          label: "Inspect diagnostics",
+          label: "Show details",
           to: "/staff/timetable/exams?tab=schedule",
           targetId: "exam-job-diagnostics",
           tab: "schedule",
@@ -733,7 +744,7 @@ export function computeExamGuideState(input: ExamGuideInput): GuideState {
         instruction =
           "Run the exam solver to assign every course to a clash-free day, shift, and hall.";
         action = {
-          label: onExams ? "Highlight generator" : "Go to Schedule & Versions",
+          label: onExams ? "Show me" : "Go to Schedule & Versions",
           to: "/staff/timetable/exams?tab=schedule",
           targetId: "generate-exam-btn",
           tab: "schedule",
@@ -749,7 +760,7 @@ export function computeExamGuideState(input: ExamGuideInput): GuideState {
         instruction =
           "Open the draft exam schedule and use Move / Swap on any conflicting exam until violations reach 0.";
         action = {
-          label: onViewer ? "Jump to violations" : `Open exam draft v${targetVer.version_number}`,
+          label: onViewer ? "Show issues" : `Open exam draft v${targetVer.version_number}`,
           to: `/staff/timetable/versions/${targetVer.id}`,
           targetId: onViewer ? "violations-panel" : "exam-viewer-grid",
         };
@@ -758,7 +769,7 @@ export function computeExamGuideState(input: ExamGuideInput): GuideState {
         instruction =
           "Open the generated exam version to check dates, Morning/Afternoon balance, and rooms, or click Move / Swap to adjust.";
         action = {
-          label: onViewer ? "Highlight exam grid" : `Open exam draft v${targetVer.version_number}`,
+          label: onViewer ? "Show me" : `Open exam draft v${targetVer.version_number}`,
           to: `/staff/timetable/versions/${targetVer.id}`,
           targetId: "exam-viewer-grid",
         };
@@ -774,7 +785,7 @@ export function computeExamGuideState(input: ExamGuideInput): GuideState {
           "Another faculty already holds a hall or instructor at that date and time. Use Move / Swap to pick another room or shift, then publish again.";
         recoveryNote = input.publishError;
         action = {
-          label: onViewer ? "Highlight exam grid" : `Open exam draft v${targetVer.version_number}`,
+          label: onViewer ? "Show me" : `Open exam draft v${targetVer.version_number}`,
           to: `/staff/timetable/versions/${targetVer.id}`,
           targetId: "exam-viewer-grid",
         };
@@ -783,7 +794,7 @@ export function computeExamGuideState(input: ExamGuideInput): GuideState {
         instruction =
           "Publishing releases this exam schedule to students on the public exam page and locks it against accidental edits.";
         action = {
-          label: onViewer ? "Highlight Publish button" : `Open v${targetVer.version_number} to publish`,
+          label: onViewer ? "Show me" : `Open v${targetVer.version_number} to publish`,
           to: `/staff/timetable/versions/${targetVer.id}`,
           targetId: "publish-btn",
         };
@@ -798,7 +809,7 @@ export function computeExamGuideState(input: ExamGuideInput): GuideState {
         instruction =
           "Download the official BDU flat table or Master / Per-Section PDF to print and share.";
         action = {
-          label: onViewer ? "Highlight PDF button" : `Open v${targetVer.version_number} to export`,
+          label: onViewer ? "Show me" : `Open v${targetVer.version_number} to export`,
           to: `/staff/timetable/versions/${targetVer.id}`,
           targetId: "export-pdf-btn",
         };

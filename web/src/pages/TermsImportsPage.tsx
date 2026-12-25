@@ -613,7 +613,12 @@ export function TermsImportsPage() {
               <span>Add Faculty</span>
             </button>
           )}
-          <button type="button" className="btn btn-sm" onClick={handleDownloadTemplate}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-tour-target="download-template"
+            onClick={handleDownloadTemplate}
+          >
             <Download size={15} strokeWidth={1.5} aria-hidden="true" />
             <span>Download Blank Excel Template (.xlsx)</span>
           </button>
