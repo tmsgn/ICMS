@@ -135,14 +135,21 @@ export function SpotlightTour({ open, onClose }: SpotlightTourProps) {
     }, 0);
   }, [onClose]);
 
-  // Resolve visible steps when the tour opens
+  // Resolve visible steps immediately when the tour opens (no artificial wait for API data)
   useEffect(() => {
     if (!open) return;
     prevFocusRef.current = document.activeElement as HTMLElement | null;
     setStepIdx(0);
 
+    const immediate = resolveAvailableSteps();
+    if (immediate.length > 0) {
+      setSteps(immediate);
+      return;
+    }
+
     let cancelled = false;
     let attempts = 0;
+    let retryTimer: number | null = null;
 
     const scan = () => {
       if (cancelled) return;
@@ -152,13 +159,13 @@ export function SpotlightTour({ open, onClose }: SpotlightTourProps) {
         return;
       }
       attempts += 1;
-      window.setTimeout(scan, 100);
+      retryTimer = window.setTimeout(scan, 50);
     };
 
-    const timer = window.setTimeout(scan, 40);
+    retryTimer = window.setTimeout(scan, 20);
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
     };
   }, [open]);
 
@@ -180,11 +187,29 @@ export function SpotlightTour({ open, onClose }: SpotlightTourProps) {
     if (!open || steps.length === 0) return;
     const t = window.setTimeout(() => {
       nextBtnRef.current?.focus();
-    }, 50);
+    }, 30);
     return () => window.clearTimeout(t);
   }, [open, steps.length, stepIdx]);
 
-  const currentStep = steps[stepIdx] ?? null;
+  // Re-resolve live DOM element for the active step if the page layout updates while touring
+  const currentStep = (() => {
+    const base = steps[stepIdx] ?? null;
+    if (!base) return null;
+    if (document.body.contains(base.el) && isVisibleElement(base.el)) {
+      return base;
+    }
+    for (const sel of base.def.selectors) {
+      const fresh = document.querySelector<HTMLElement>(sel);
+      if (fresh && isVisibleElement(fresh)) {
+        return {
+          def: base.def,
+          el: fresh,
+          isMobileMenu: sel === '[data-testid="mobile-menu-btn"]',
+        };
+      }
+    }
+    return base;
+  })();
 
   const measureAndPosition = useCallback(() => {
     if (!open || !currentStep) return;

@@ -13,10 +13,13 @@ import { GenerateVersionsPage } from "../pages/GenerateVersionsPage";
 import { ExamSchedulePage } from "../pages/ExamSchedulePage";
 import { VersionViewerPage } from "../pages/VersionViewerPage";
 import {
+  AUTO_TOUR_DELAY_MS,
+  AUTO_TOUR_MAX_ELAPSED_MS,
   computeClassGuideState,
   computeExamGuideState,
   hasSeenSpotlightTour,
   isGuideHidden,
+  scheduleFirstLoginTour,
   setGuideHidden,
   setSpotlightTourSeen,
 } from "../utils/walkthrough";
@@ -671,5 +674,125 @@ describe("W15: Guided Walkthrough UI integration", () => {
     await waitFor(() => {
       expect(screen.getByTestId("guide-progress-badge")).toHaveTextContent("4 of 6 done");
     });
+  });
+
+  it("auto-opens the spotlight tour cleanly under React.StrictMode double-mount", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            id: 2,
+            username: "strict_officer",
+            role: "timetable_officer",
+            faculty_id: 1,
+            faculty_code: "FCSE",
+            faculty_name: "Computing",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    render(
+      <React.StrictMode>
+        <QueryClientProvider client={makeQc()}>
+          <MemoryRouter initialEntries={["/staff/timetable/terms"]}>
+            <AuthProvider>
+              <GuideProvider>
+                <Routes>
+                  <Route path="/staff" element={<AppShell />}>
+                    <Route path="timetable/terms" element={<TermsImportsPage />} />
+                  </Route>
+                </Routes>
+              </GuideProvider>
+            </AuthProvider>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </React.StrictMode>
+    );
+
+    const tour = await screen.findByTestId("spotlight-tour");
+    expect(within(tour).getByTestId("tour-step-counter")).toHaveTextContent(/^Step 1 of [1-5]$/);
+  });
+});
+
+describe("W15: First-login tour timing and interaction guards", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  it("triggers promptly within AUTO_TOUR_DELAY_MS when the user has not interacted", () => {
+    const onTrigger = vi.fn();
+    const onCancel = vi.fn();
+    const dispose = scheduleFirstLoginTour({ onTrigger, onCancel });
+
+    vi.advanceTimersByTime(AUTO_TOUR_DELAY_MS - 1);
+    expect(onTrigger).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(onTrigger).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+    dispose();
+    vi.useRealTimers();
+  });
+
+  it("cancels immediately if the user starts typing or clicking before it opens", () => {
+    const onTrigger = vi.fn();
+    const onCancel = vi.fn();
+    const dispose = scheduleFirstLoginTour({ onTrigger, onCancel });
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    vi.advanceTimersByTime(AUTO_TOUR_DELAY_MS + 500);
+    expect(onTrigger).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledWith("user_interaction");
+    dispose();
+
+    const onTriggerClick = vi.fn();
+    const onCancelClick = vi.fn();
+    const dispose2 = scheduleFirstLoginTour({
+      onTrigger: onTriggerClick,
+      onCancel: onCancelClick,
+    });
+    window.dispatchEvent(new Event("pointerdown"));
+    vi.advanceTimersByTime(AUTO_TOUR_DELAY_MS + 500);
+    expect(onTriggerClick).not.toHaveBeenCalled();
+    expect(onCancelClick).toHaveBeenCalledWith("user_interaction");
+    dispose2();
+    vi.useRealTimers();
+  });
+
+  it("refuses to pop up if an input is already focused or if throttled past maxElapsedMs", () => {
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+
+    const onTriggerFocus = vi.fn();
+    const onCancelFocus = vi.fn();
+    const disposeFocus = scheduleFirstLoginTour({
+      onTrigger: onTriggerFocus,
+      onCancel: onCancelFocus,
+    });
+    vi.advanceTimersByTime(AUTO_TOUR_DELAY_MS + 50);
+    expect(onTriggerFocus).not.toHaveBeenCalled();
+    expect(onCancelFocus).toHaveBeenCalledWith("input_focused");
+    disposeFocus();
+    input.remove();
+
+    let fakeNow = 1000;
+    const onTriggerLate = vi.fn();
+    const onCancelLate = vi.fn();
+    const disposeLate = scheduleFirstLoginTour({
+      now: () => fakeNow,
+      onTrigger: onTriggerLate,
+      onCancel: onCancelLate,
+    });
+    fakeNow += AUTO_TOUR_MAX_ELAPSED_MS + 2000;
+    vi.advanceTimersByTime(AUTO_TOUR_DELAY_MS);
+    expect(onTriggerLate).not.toHaveBeenCalled();
+    expect(onCancelLate).toHaveBeenCalledWith("too_late");
+    disposeLate();
+    vi.useRealTimers();
   });
 });

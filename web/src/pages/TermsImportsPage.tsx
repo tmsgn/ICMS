@@ -173,7 +173,7 @@ export function TermsImportsPage() {
   }, [showAddFaculty]);
 
   const termsQuery = useQuery({
-    queryKey: ["timetable", "terms", isAdmin ? filterFacultyId : null],
+    queryKey: isAdmin && filterFacultyId ? ["timetable", "terms", filterFacultyId] : ["timetable", "terms"],
     queryFn: () => api.listTerms(isAdmin && filterFacultyId ? filterFacultyId : undefined),
     retry: false,
   });

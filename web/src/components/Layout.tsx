@@ -22,7 +22,11 @@ import {
 } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { useGuide } from "../context/GuideContext";
-import { hasSeenSpotlightTour, setSpotlightTourSeen } from "../utils/walkthrough";
+import {
+  hasSeenSpotlightTour,
+  scheduleFirstLoginTour,
+  setSpotlightTourSeen,
+} from "../utils/walkthrough";
 import { SpotlightTour } from "./SpotlightTour";
 import { BrandMark } from "./ui";
 
@@ -124,21 +128,33 @@ export function AppShell() {
     };
   }, [helpMenuOpen]);
 
-  // Auto-open the spotlight tour once on an officer's first login
+  const { inProvider, openGuide, openTour } = guide;
+  const username = user?.username ?? null;
+
+  // Auto-open the spotlight tour once on an officer's first login.
+  // StrictMode-safe: never marks checked until the tour triggers or is cancelled by user interaction,
+  // never waits for unrelated API calls, and cancels if the user starts typing or clicking.
   useEffect(() => {
-    if (!canTimetable || !user || !guide.inProvider) return;
+    if (!canTimetable || !username || !inProvider) return;
     if (autoTourCheckedRef.current) return;
     if (!location.pathname.startsWith("/staff/timetable/terms")) return;
 
-    autoTourCheckedRef.current = true;
-    if (!hasSeenSpotlightTour(user.username)) {
-      const timer = window.setTimeout(() => {
-        guide.openGuide("class");
-        guide.openTour();
-      }, 220);
-      return () => window.clearTimeout(timer);
+    if (hasSeenSpotlightTour(username)) {
+      autoTourCheckedRef.current = true;
+      return;
     }
-  }, [canTimetable, user, guide, location.pathname]);
+
+    return scheduleFirstLoginTour({
+      onTrigger: () => {
+        autoTourCheckedRef.current = true;
+        openGuide("class");
+        openTour();
+      },
+      onCancel: () => {
+        autoTourCheckedRef.current = true;
+      },
+    });
+  }, [canTimetable, username, inProvider, openGuide, openTour, location.pathname]);
 
   const handleCloseTour = () => {
     if (user) {

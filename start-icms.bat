@@ -105,7 +105,9 @@ echo --------------------------------------------------------
 echo.
 
 REM --- Start backend and web servers in titled minimized windows ---
-echo [4/5] Starting Backend ^(http://localhost:8000^) and Web ^(http://localhost:5173^)...
+echo [4/5] Starting Backend ^(http://127.0.0.1:8000^) and Web ^(http://localhost:5173^)...
+if not defined CORS_ORIGINS set "CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173"
+if not defined VITE_API_URL set "VITE_API_URL=http://127.0.0.1:8000"
 if defined PY_ARG (
     start "ICMS Backend" /D "%BACKEND%" /MIN cmd /k "title ICMS Backend && "%PY_EXE%" %PY_ARG% -m uvicorn app.main:app --host 127.0.0.1 --port 8000"
 ) else (

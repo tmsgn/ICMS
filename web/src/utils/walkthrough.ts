@@ -114,6 +114,87 @@ export function setSpotlightTourSeen(username?: string | null, seen = true): voi
   safeSet(`${TOUR_SEEN_PREFIX}${key}`, seen ? "1" : "0");
 }
 
+export const AUTO_TOUR_DELAY_MS = 80;
+export const AUTO_TOUR_MAX_ELAPSED_MS = 1000;
+
+function isInteractiveInputFocused(): boolean {
+  if (typeof document === "undefined") return false;
+  const el = document.activeElement as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+}
+
+export interface ScheduleFirstLoginTourOptions {
+  delayMs?: number;
+  maxElapsedMs?: number;
+  now?: () => number;
+  onTrigger: () => void;
+  onCancel?: (reason: "user_interaction" | "input_focused" | "too_late") => void;
+}
+
+/**
+ * Schedules the one-time first-login spotlight tour without waiting for slow network data.
+ * Safe under React 18 StrictMode double-mount/cleanup, cancels immediately if the user
+ * starts clicking or typing, and refuses to pop up late if throttled past `maxElapsedMs`.
+ */
+export function scheduleFirstLoginTour({
+  delayMs = AUTO_TOUR_DELAY_MS,
+  maxElapsedMs = AUTO_TOUR_MAX_ELAPSED_MS,
+  now = () => Date.now(),
+  onTrigger,
+  onCancel,
+}: ScheduleFirstLoginTourOptions): () => void {
+  if (isInteractiveInputFocused()) {
+    onCancel?.("input_focused");
+    return () => {};
+  }
+
+  let finished = false;
+  const scheduledAt = now();
+
+  const cleanupListeners = () => {
+    window.removeEventListener("pointerdown", onUserInteract, true);
+    window.removeEventListener("keydown", onUserInteract, true);
+    window.removeEventListener("input", onUserInteract, true);
+  };
+
+  const onUserInteract = () => {
+    if (finished) return;
+    finished = true;
+    window.clearTimeout(timer);
+    cleanupListeners();
+    onCancel?.("user_interaction");
+  };
+
+  window.addEventListener("pointerdown", onUserInteract, true);
+  window.addEventListener("keydown", onUserInteract, true);
+  window.addEventListener("input", onUserInteract, true);
+
+  const timer = window.setTimeout(() => {
+    if (finished) return;
+    finished = true;
+    cleanupListeners();
+
+    if (isInteractiveInputFocused()) {
+      onCancel?.("input_focused");
+      return;
+    }
+    if (now() - scheduledAt > maxElapsedMs) {
+      onCancel?.("too_late");
+      return;
+    }
+    onTrigger();
+  }, delayMs);
+
+  return () => {
+    if (finished) return;
+    finished = true;
+    window.clearTimeout(timer);
+    cleanupListeners();
+  };
+}
+
 export function getReviewedVersionIds(termId: number, flow: GuideFlow): number[] {
   return readIdList(`${REVIEWED_PREFIX}${flow}_${termId}`);
 }
