@@ -245,12 +245,20 @@ def test_manual_move_appears_in_exported_excel_rooms_sheet_and_pdf_footer() -> N
         version=1,
         report=moved.report,
     )
+    from app.modules.timetable.engine.keys import normalize_key
+    from app.modules.timetable.layout import build_room_display_map
+
+    expected_room_label = build_room_display_map(data.rooms).get(
+        normalize_key(new_room), new_room
+    )
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:
         assert doc.page_count >= 3
         for page in doc:
             assert "Version 1" in page.get_text()
-        room_pages = [p.get_text() for p in doc if f"Room: {new_room}" in p.get_text()]
+        room_pages = [
+            p.get_text() for p in doc if f"Room: {expected_room_label}" in p.get_text()
+        ]
         assert len(room_pages) == 1
         assert "Algorithms" in room_pages[0]
     finally:
@@ -262,7 +270,7 @@ def test_manual_move_appears_in_exported_excel_rooms_sheet_and_pdf_footer() -> N
     rooms_rows = list(wb["Rooms"].iter_rows(min_row=2, values_only=True))
     expected_start = format_minutes(free_block.start)
     assert any(
-        row[0] == new_room
+        row[0] == expected_room_label
         and row[1] == day_name(new_day)
         and row[2] == expected_start
         and "Algorithms" in str(row[4])

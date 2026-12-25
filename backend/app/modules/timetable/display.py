@@ -15,7 +15,12 @@ from .engine.keys import normalize_key
 from .engine.models import ImportData, Placement
 from .engine.rules import day_name
 from .export import _course_name, _room_display, _section_display_name, _short_type
-from .layout import block_label
+from .layout import (
+    block_label,
+    build_room_display_map,
+    duplicate_room_display_names,
+    format_room_display,
+)
 
 RULE_LABELS: dict[str, str] = {
     # Class validator (18 kinds)

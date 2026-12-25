@@ -100,7 +100,15 @@ from .export import (
 )
 from .importer import read_workbook
 from .importers import compute_workbook_settings_changes, upsert_import_data_into_term
-from .layout import block_label, build_day_grid, room_display, section_display
+from .layout import (
+    block_label,
+    build_day_grid,
+    build_room_display_map,
+    duplicate_room_display_names,
+    format_room_display,
+    room_display,
+    section_display,
+)
 from .models import (
     TTCampusLecturer,
     TTExam,
@@ -1662,12 +1670,15 @@ def get_version_resources(
         ),
         key=lambda item: item["name"].casefold(),
     )
+    room_disp_map = build_room_display_map(data.rooms)
     rooms = sorted(
         (
             {
                 "key": r.code,
                 "code": r.code,
-                "display_name": room_display(r, r.code),
+                "display_name": room_disp_map.get(
+                    normalize_key(r.code), room_display(r, r.code)
+                ),
                 "building": r.building,
                 "room_type": r.room_type,
                 "room_types": list(r.effective_room_types),
@@ -1736,7 +1747,8 @@ def get_version_grid(
         if room is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found.")
         resolved_code = room.code
-        label = room_display(room, room.code)
+        room_disp_map = build_room_display_map(data.rooms)
+        label = room_disp_map.get(norm_key, room_display(room, room.code))
         lines_fn = room_cell_lines
 
     grid = build_day_grid(
@@ -3950,7 +3962,11 @@ def manual_swap_exams(
 # ------------------------------------------------------------------ term rooms management
 
 
-def _serialize_room(room: TTRoom) -> dict[str, Any]:
+def _serialize_room(
+    room: TTRoom,
+    *,
+    duplicate_names: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
     eff_types: list[str] = []
     seen: set[str] = set()
     for raw_t in (room.room_type, *(room.room_types or ())):
@@ -3968,6 +3984,7 @@ def _serialize_room(room: TTRoom) -> dict[str, Any]:
         "room_type": room.room_type,
         "room_types": eff_types,
         "display_name": room.display_name,
+        "room_display": format_room_display(room.code, room.display_name, duplicate_names),
     }
 
 
@@ -3982,7 +3999,8 @@ def list_term_rooms(
     rooms = list(
         db.scalars(select(TTRoom).where(TTRoom.term_id == term_id).order_by(TTRoom.code))
     )
-    return [_serialize_room(r) for r in rooms]
+    dups = duplicate_room_display_names(rooms)
+    return [_serialize_room(r, duplicate_names=dups) for r in rooms]
 
 
 @router.post("/terms/{term_id}/rooms")
@@ -4061,7 +4079,9 @@ def upsert_term_room(
     db.commit()
     db.refresh(room)
     _invalidate_bind_cache(db)
-    return _serialize_room(room)
+    all_rooms = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term_id)))
+    dups = duplicate_room_display_names(all_rooms)
+    return _serialize_room(room, duplicate_names=dups)
 
 
 @router.delete("/terms/{term_id}/rooms/{room_id}")

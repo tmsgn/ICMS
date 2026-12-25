@@ -38,9 +38,15 @@ def format_minutes(minutes: int) -> str:
 from .layout import (
     ROW_FLOOR_PT,
     band_minimum_heights,
+    build_day_grid,
+    build_room_display_map,
     build_resource_spans,
     distribute_band_heights,
+    duplicate_room_display_names,
     ethiopian_range,
+    format_room_display,
+    grid_to_matrix,
+    section_display,
 )
 from .engine.models import ImportData, Placement, Section, Session
 from .engine.rules import booked_teachers, day_name, is_lab_session
@@ -190,9 +196,10 @@ def format_room_type(room_type: str | None) -> str:
     return " ".join(formatted)
 
 
-def format_room_header(room) -> str:
+def format_room_header(room, *, display_label: str | None = None) -> str:
     """Format room PDF page header without snake_case room types or empty pipes."""
-    parts = [f"Room: {room.code}"]
+    room_label = (display_label or "").strip() or room.code
+    parts = [f"Room: {room_label}"]
     building = (getattr(room, "building", "") or "").strip()
     if building:
         parts.append(building)
@@ -277,9 +284,10 @@ def section_info(section: Section) -> str:
 
 def _room_display(data: ImportData, code: str) -> str:
     room = data.rooms.get(normalize_key(code))
-    if room is not None and room.display_name:
-        return room.display_name
-    return code
+    if room is None:
+        return code
+    dups = duplicate_room_display_names(data.rooms)
+    return format_room_display(room.code, room.display_name, dups)
 
 
 def _section_display_name(data: ImportData, section_code: str) -> str:
@@ -492,8 +500,6 @@ def _base_table_style() -> list[tuple[object, ...]]:
 
 
 
-from .layout import build_day_grid, grid_to_matrix, section_display  # noqa: E402
-
 PDF_FONT = "Times-Roman"
 PDF_FONT_BOLD = "Times-Bold"
 
@@ -506,7 +512,15 @@ PDF_FONT_BOLD = "Times-Bold"
 ENTRY_GAP_LINES = 1  # one blank line between stacked entries (~4 pt at 6 pt+)
 PAGE_FONT_MAX = 11.0  # Stage 9: largest font tried is 11 pt (down to 6 pt)
 PAGE_FONT_MIN = 6.0
+CROWDED_CELL_FONT_MIN = 4.2
 CELL_PADDING = 4.0
+DEFAULT_CELL_HPAD = 3.0
+DEFAULT_CELL_VPAD = 2.0
+CROWDED_CELL_HPAD = 2.0
+CROWDED_CELL_VPAD = 1.5
+CELL_HEIGHT_SAFETY_PT = 1.6
+CELL_WIDTH_SAFETY_PT = 1.4
+FRAME_VPAD_TOTAL = 12.0  # ReportLab SimpleDocTemplate default top+bottom frame padding
 ENTRY_GAP_PT = 4.0  # ~4 pt between stacked entries
 # Stage 9 fixed header sizes (do NOT shrink with table text)
 TITLE_FONT = 14.0
@@ -774,6 +788,156 @@ def _collect_render_cells(
     return cells
 
 
+def _measure_title_reserve(data: ImportData, *, faculty_name: str | None = None) -> float:
+    """Measure exact vertical space consumed by org line + title above the table."""
+    avail_w = CONTENT_WIDTH - 12.0
+    total = 0.0
+    if faculty_name and faculty_name.strip():
+        org_style = ParagraphStyle(
+            "stageorg_measure", fontName=PDF_FONT_BOLD, fontSize=9, leading=11,
+            textColor=colors.HexColor("#1F3864"), alignment=TA_CENTER, spaceAfter=1,
+        )
+        p_org = Paragraph(escape(f"Bahir Dar University — {faculty_name.strip()}"), org_style)
+        _, h_org = p_org.wrap(avail_w, 1000)
+        total += h_org + 1.0
+    title_style = ParagraphStyle(
+        "stagetitle_measure", fontName=PDF_FONT_BOLD, fontSize=TITLE_FONT, leading=TITLE_FONT + 2,
+        textColor=colors.black, alignment=TA_CENTER, spaceAfter=4,
+    )
+    p_title = Paragraph(escape(data.settings.title), title_style)
+    _, h_title = p_title.wrap(avail_w, 1000)
+    total += h_title + 4.0
+    return total + FRAME_VPAD_TOTAL + 4.0
+
+
+def _build_measured_paragraph(
+    lines: list[str],
+    size: float,
+    col_width_sum: float,
+    *,
+    session_cell: bool,
+    is_header: bool,
+    bold: bool,
+    align: int,
+    hpad: float,
+    vpad: float,
+    leading_factor: float = 1.15,
+) -> tuple[Paragraph, float]:
+    """Wrap cell text cleanly inside padding, measure true ReportLab height + safety."""
+    avail_w = max(8.0, col_width_sum - 2.0 * hpad - CELL_WIDTH_SAFETY_PT)
+    font_name = PDF_FONT_BOLD if bold else PDF_FONT
+    leading = size * leading_factor
+    style_obj = ParagraphStyle(
+        "cell",
+        fontName=font_name,
+        fontSize=size,
+        leading=leading,
+        textColor=colors.black,
+        alignment=align,
+        spaceBefore=0,
+        spaceAfter=0,
+        splitLongWords=1,
+    )
+    if is_header or bold:
+        wrapped = [
+            (w, True)
+            for line in (x for x in lines if str(x).strip() != "")
+            for w in _wrap_font(str(line), font_name, size, avail_w)
+        ]
+        markup = "<br/>".join(escape(text) for text, _ in wrapped)
+    else:
+        wrapped = _wrapped_lines(
+            [str(x) for x in lines], size, avail_w, session_cell=session_cell
+        )
+        markup = _markup(wrapped)
+    para = Paragraph(markup, style_obj)
+    wrap_w = max(8.0, col_width_sum - 2.0 * hpad - 0.6)
+    _, p_height = para.wrap(wrap_w, 1000.0)
+    # Include font descender/ascender slack beyond ReportLab's leading box so
+    # PyMuPDF text span bboxes never cross horizontal cell borders.
+    glyph_slack = max(0.0, (1.14 - leading_factor) * size)
+    required_h = p_height + 2.0 * vpad + CELL_HEIGHT_SAFETY_PT + glyph_slack
+    return para, required_h
+
+
+def _reclaim_slack_and_grow(
+    row_heights: list[float],
+    min_row_heights: list[float],
+    span_constraints: list[tuple[int, int, float]],
+    header_rows: int,
+    max_total_height: float,
+) -> tuple[list[float], bool]:
+    """Grow rows to satisfy every cell constraint while keeping total <= max_total_height.
+
+    Returns ``(new_row_heights, all_fit)``.
+    """
+    heights = list(row_heights)
+    n_rows = len(heights)
+    mins = [max(0.0, min_row_heights[i]) for i in range(n_rows)]
+
+    # 1. Enforce per-row floors first.
+    for r in range(n_rows):
+        if heights[r] < mins[r]:
+            heights[r] = mins[r]
+
+    # 2. Enforce multi-row span constraints (shortest spans first so 1-row cells win).
+    ordered = sorted(span_constraints, key=lambda item: (item[1] - item[0], item[0]))
+    for r0, r1, req_h in ordered:
+        r0 = max(0, min(r0, n_rows - 1))
+        r1 = max(r0 + 1, min(r1, n_rows))
+        cur = sum(heights[r0:r1])
+        deficit = req_h - cur
+        if deficit > 1e-4:
+            span_len = r1 - r0
+            extra = deficit / span_len
+            for r in range(r0, r1):
+                heights[r] += extra
+
+    # 3. If total exceeds max_total_height, reclaim slack from body rows (and never break constraints).
+    total = sum(heights)
+    if total > max_total_height + 1e-4:
+        excess = total - max_total_height
+        # Compute safe floor for each row accounting for single-row constraints.
+        safe_floor = list(mins)
+        for r0, r1, req_h in ordered:
+            if r1 - r0 == 1 and r0 < n_rows:
+                safe_floor[r0] = max(safe_floor[r0], req_h)
+        # Reclaim iteratively so multi-row span constraints are preserved as much as possible.
+        for _ in range(4):
+            total = sum(heights)
+            excess = total - max_total_height
+            if excess <= 1e-4:
+                break
+            body_indices = [r for r in range(header_rows, n_rows)]
+            slack_by_row = {r: max(0.0, heights[r] - safe_floor[r]) for r in body_indices}
+            # Reduce row slack for any multi-row constraint that would break
+            total_slack = sum(slack_by_row.values())
+            if total_slack <= 1e-4:
+                break
+            take_ratio = min(1.0, excess / total_slack)
+            for r in body_indices:
+                heights[r] -= slack_by_row[r] * take_ratio
+            # Restore any multi-row span that dipped below its requirement.
+            for r0, r1, req_h in ordered:
+                if r1 - r0 <= 1:
+                    continue
+                cur = sum(heights[r0:r1])
+                if cur < req_h - 1e-4:
+                    add_each = (req_h - cur) / (r1 - r0)
+                    for r in range(r0, r1):
+                        heights[r] += add_each
+                    # Re-mark these rows as tight on next pass by updating safe_floor proportionally
+                    for r in range(r0, r1):
+                        safe_floor[r] = max(safe_floor[r], heights[r])
+
+    # Check whether both page budget AND every span constraint are satisfied.
+    page_ok = sum(heights) <= max_total_height + 0.1
+    cells_ok = all(
+        sum(heights[r0:r1]) >= req_h - 0.1 for r0, r1, req_h in ordered
+    )
+    return heights, (page_ok and cells_ok)
+
+
 def _grid_table(
     data: ImportData,
     grid,
@@ -783,16 +947,17 @@ def _grid_table(
     header_height: float = 22.0,
     lunch_height: float = 22.0,
     crowded: list[str] | None = None,
+    title_reserve: float | None = None,
 ) -> Table:
-    """Stage 7/8 table. Title is NOT inside; caller renders it above.
+    """Stage 7/8/9 table with exact ReportLab height measurement and zero cell overflow.
 
     Row 1: 'Time' merged vertically across first two rows | section display
     merged across days. Row 2: day names. Every period its own Time row.
     'Lunch break' full-width merged ~22 pt. Table stretches to fill page
-    height. Stage 8: ONE font size for the whole page, the largest (10..6 pt)
-    at which every cell fits; nothing truncated; un-fittable cells printed at
-    6 pt + 'Cell crowded'; course name BOLD in every entry; ~4 pt between
-    stacked entries.
+    height. Measures every cell's actual ReportLab ``Paragraph.wrap`` height,
+    grows tight rows by reclaiming slack from empty/tall rows, and adaptively
+    steps down font size / leading on crowded single-period cells so NOTHING is
+    truncated and EVERY entity stays on 1 landscape page with zero border crossing.
     """
     matrix, merges = grid_to_matrix(grid, header_rows=2)
     n_rows = len(matrix)
@@ -805,12 +970,11 @@ def _grid_table(
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("GRID", (0, 0), (-1, -1), 0.4, colors.black),
         ("BOX", (0, 0), (-1, -1), 0.8, colors.black),
-        ("LEFTPADDING", (0, 0), (-1, -1), 3),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-        ("TOPPADDING", (0, 0), (-1, -1), 2),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ("LEFTPADDING", (0, 0), (-1, -1), DEFAULT_CELL_HPAD),
+        ("RIGHTPADDING", (0, 0), (-1, -1), DEFAULT_CELL_HPAD),
+        ("TOPPADDING", (0, 0), (-1, -1), DEFAULT_CELL_VPAD),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), DEFAULT_CELL_VPAD),
     ]
-    # no colours; serif black handled by no BACKGROUND
 
     # 'Time' merged vertically across first two rows
     style.append(("SPAN", (0, 0), (0, 1)))
@@ -823,10 +987,10 @@ def _grid_table(
     # ---- Stage 9 VARIABLE band heights + fixed headers + one page font size ----
     header_rows = 2
     n_lunch = sum(1 for t in grid.rows if t.kind == "lunch")
-    title_reserve = 46.0  # title above table + spacing
-    # fixed header + lunch rows; rest is available for teaching bands
+    effective_title_reserve = title_reserve if title_reserve is not None else 46.0
+    max_table_height = max(120.0, CONTENT_HEIGHT - effective_title_reserve)
     available = (
-        CONTENT_HEIGHT - title_reserve
+        max_table_height
         - header_rows * header_height - n_lunch * lunch_height
     )
     session_positions = {
@@ -842,7 +1006,7 @@ def _grid_table(
     for r_res, c_res in reserved_positions:
         style.append(("BACKGROUND", (c_res, r_res), (c_res, r_res), colors.HexColor("#F3F4F6")))
         style.append(("VALIGN", (c_res, r_res), (c_res, r_res), "MIDDLE"))
-    # session cells (not headers) drive sizing
+    # session cells (not headers) drive initial sizing
     raw_session_cells = _collect_session_cells(full, grid, day_width, header_rows)
     # blank out empty list cells
     for r in range(n_rows):
@@ -851,68 +1015,266 @@ def _grid_table(
             if isinstance(v, list) and not any(str(x).strip() != "" for x in v):
                 full[r][c] = ""
 
-    # header rows are FIXED size and don't shrink; re-collect non-header cells only
     page_size, row_heights = _page_layout(
         data, grid, raw_session_cells, available, header_height, lunch_height,
         header_rows, n_rows,
     )
 
-    # ---- render ----
-    for cell in _collect_render_cells(
+    render_cells = _collect_render_cells(
         full, merges, day_width, session_positions, header_rows, n_cols,
         row_heights, body_min,
-    ):
-        r, c = cell.r, cell.c
-        align = TA_CENTER if cell.center else TA_LEFT
-        if cell.is_header:
-            # Stage 9 FIXED header sizes (not shrinking):
-            # section-name row 11 bold / day names 10 bold /
-            # Time column 9 not bold (incl. 'Time' header). Title 14 handled above table.
-            if r == 0 and c == 0:  # 'Time' merged header
-                size, font_name, bold = TIME_FONT, PDF_FONT, False
-            elif r == 0:  # section name row
-                size, font_name, bold = SECTION_FONT, PDF_FONT_BOLD, True
-            elif r == header_rows - 1 and c == 0:
-                size, font_name, bold = TIME_FONT, PDF_FONT, False
-            elif r == header_rows - 1:  # day names bold
-                size, font_name, bold = DAY_FONT, PDF_FONT_BOLD, True
-            elif c == 0:  # time labels 9pt not bold
-                size, font_name, bold = TIME_FONT, PDF_FONT, False
+    )
+    # Precompute exact merged column widths for every cell
+    col_span_widths: dict[tuple[int, int], float] = {
+        (cell.r, cell.c): sum(col_widths[cell.c : cell.c + cell.colspan])
+        for cell in render_cells
+    }
+    lunch_row_indices = {
+        header_rows + t.block_index for t in grid.rows if t.kind == "lunch"
+    }
+
+    # Build/measure non-session cells (headers, time labels, lunch, reserved).
+    def _measure_header_and_fixed() -> tuple[
+        dict[tuple[int, int], tuple[Paragraph, float, float, float]],
+        list[float],
+    ]:
+        rendered: dict[tuple[int, int], tuple[Paragraph, float, float, float]] = {}
+        mins = [0.0] * n_rows
+        for r in range(n_rows):
+            if r < header_rows:
+                mins[r] = header_height
+            elif r in lunch_row_indices:
+                mins[r] = lunch_height
             else:
-                size, font_name, bold = page_size, PDF_FONT_BOLD, True
-            style_name = ParagraphStyle(
-                "cell", fontName=font_name, fontSize=size, leading=size * 1.15,
-                textColor=colors.black, alignment=align, spaceBefore=0, spaceAfter=0,
+                mins[r] = ROW_FLOOR_PT
+
+        for cell in render_cells:
+            r, c = cell.r, cell.c
+            if c > 0 and cell.session_cell:
+                continue
+            cw = col_span_widths[(r, c)]
+            align = TA_CENTER if cell.center else TA_LEFT
+            hpad, vpad = DEFAULT_CELL_HPAD, DEFAULT_CELL_VPAD
+            if cell.is_header:
+                if r == 0 and c == 0:
+                    base_size, bold = TIME_FONT, False
+                elif r == 0:
+                    base_size, bold = SECTION_FONT, True
+                elif r == header_rows - 1 and c == 0:
+                    base_size, bold = TIME_FONT, False
+                else:
+                    base_size, bold = DAY_FONT, True
+                # Keep header height compact: allow gentle shrink if very long header wraps
+                size = base_size
+                para, req_h = _build_measured_paragraph(
+                    cell.lines, size, cw,
+                    session_cell=False, is_header=True, bold=bold, align=align,
+                    hpad=hpad, vpad=vpad, leading_factor=1.15,
+                )
+                if r == 0 and c > 0 and req_h > header_height + 16.0:
+                    while size > 7.5 and req_h > header_height + 14.0:
+                        size -= 0.5
+                        para, req_h = _build_measured_paragraph(
+                            cell.lines, size, cw,
+                            session_cell=False, is_header=True, bold=bold, align=align,
+                            hpad=hpad, vpad=vpad, leading_factor=1.12,
+                        )
+                rendered[(r, c)] = (para, req_h, hpad, vpad)
+                if cell.rowspan == 1:
+                    mins[r] = max(mins[r], req_h)
+            elif c == 0:
+                size = TIME_FONT
+                para, req_h = _build_measured_paragraph(
+                    cell.lines, size, cw,
+                    session_cell=False, is_header=False, bold=False, align=align,
+                    hpad=hpad, vpad=vpad, leading_factor=1.15,
+                )
+                while size > 6.5 and req_h > 28.0:
+                    size -= 0.5
+                    para, req_h = _build_measured_paragraph(
+                        cell.lines, size, cw,
+                        session_cell=False, is_header=False, bold=False, align=align,
+                        hpad=CROWDED_CELL_HPAD, vpad=CROWDED_CELL_VPAD, leading_factor=1.12,
+                    )
+                    hpad, vpad = CROWDED_CELL_HPAD, CROWDED_CELL_VPAD
+                rendered[(r, c)] = (para, req_h, hpad, vpad)
+                if cell.rowspan == 1:
+                    mins[r] = max(mins[r], req_h)
+            else:
+                # Lunch break or reserved label cell
+                size = min(page_size, 8.5) if r not in lunch_row_indices else min(page_size, 9.0)
+                para, req_h = _build_measured_paragraph(
+                    cell.lines, size, cw,
+                    session_cell=False, is_header=False, bold=False, align=align,
+                    hpad=hpad, vpad=vpad, leading_factor=1.15,
+                )
+                while size > 5.5 and req_h > max(mins[r], 18.0):
+                    size -= 0.5
+                    hpad, vpad = CROWDED_CELL_HPAD, CROWDED_CELL_VPAD
+                    para, req_h = _build_measured_paragraph(
+                        cell.lines, size, cw,
+                        session_cell=False, is_header=False, bold=False, align=align,
+                        hpad=hpad, vpad=vpad, leading_factor=1.12,
+                    )
+                rendered[(r, c)] = (para, req_h, hpad, vpad)
+                if cell.rowspan == 1:
+                    mins[r] = max(mins[r], req_h)
+        return rendered, mins
+
+    fixed_rendered, min_row_heights = _measure_header_and_fixed()
+    # Account for 'Time' vertical header span across rows 0..1
+    fixed_constraints: list[tuple[int, int, float]] = [
+        (cell.r, cell.r + cell.rowspan, fixed_rendered[(cell.r, cell.c)][1])
+        for cell in render_cells
+        if (cell.r, cell.c) in fixed_rendered and cell.rowspan > 1
+    ]
+
+    session_render_cells = [
+        cell for cell in render_cells if cell.c > 0 and cell.session_cell
+    ]
+
+    def _measure_sessions_uniform(size: float, leading_factor: float, hpad: float, vpad: float):
+        out: dict[tuple[int, int], tuple[Paragraph, float, float, float, float]] = {}
+        constraints = list(fixed_constraints)
+        for cell in session_render_cells:
+            cw = col_span_widths[(cell.r, cell.c)]
+            para, req_h = _build_measured_paragraph(
+                cell.lines, size, cw,
+                session_cell=True, is_header=False, bold=False, align=TA_LEFT,
+                hpad=hpad, vpad=vpad, leading_factor=leading_factor,
             )
-            wrapped = [
-                (w, True)
-                for line in [x for x in cell.lines if str(x).strip() != ""]
-                for w in _wrap_font(str(line), font_name, size, max(8.0, cell.width))
+            out[(cell.r, cell.c)] = (para, req_h, hpad, vpad, size)
+            constraints.append((cell.r, cell.r + cell.rowspan, req_h))
+        return out, constraints
+
+    # Pass 1: try uniform page_size (stepping down to 5.5 if helpful for harmony).
+    best_heights = list(row_heights)
+    chosen_sessions, span_constraints = _measure_sessions_uniform(
+        page_size, 1.15, DEFAULT_CELL_HPAD, DEFAULT_CELL_VPAD
+    )
+    best_heights, all_fit = _reclaim_slack_and_grow(
+        best_heights, min_row_heights, span_constraints, header_rows, max_table_height
+    )
+    if not all_fit:
+        trial = min(page_size, PAGE_FONT_MAX) - PAGE_FONT_STEP
+        while trial >= 5.5 - 1e-9:
+            hp = DEFAULT_CELL_HPAD if trial >= PAGE_FONT_MIN else CROWDED_CELL_HPAD
+            vp = DEFAULT_CELL_VPAD if trial >= PAGE_FONT_MIN else CROWDED_CELL_VPAD
+            lf = 1.15 if trial >= PAGE_FONT_MIN else 1.12
+            sess_try, cons_try = _measure_sessions_uniform(trial, lf, hp, vp)
+            h_try, ok_try = _reclaim_slack_and_grow(
+                row_heights, min_row_heights, cons_try, header_rows, max_table_height
+            )
+            if ok_try:
+                page_size = trial
+                chosen_sessions = sess_try
+                best_heights = h_try
+                all_fit = True
+                break
+            trial -= PAGE_FONT_STEP
+
+    # Pass 2: if still overflowing (typically 1-2 crowded single-period cells),
+    # adaptively shrink ONLY the offending cell(s) so normal cells stay legible
+    # and zero text ever crosses any border.
+    if not all_fit:
+        # Start from the best uniform baseline (page_size >= 6.0 if possible, else 5.5)
+        cell_specs: dict[tuple[int, int], tuple[float, float, float, float]] = {}
+        for cell in session_render_cells:
+            cell_specs[(cell.r, cell.c)] = (
+                page_size, 1.15, DEFAULT_CELL_HPAD, DEFAULT_CELL_VPAD
+            )
+        chosen_sessions = {}
+        for cell in session_render_cells:
+            sz, lf, hp, vp = cell_specs[(cell.r, cell.c)]
+            cw = col_span_widths[(cell.r, cell.c)]
+            para, req_h = _build_measured_paragraph(
+                cell.lines, sz, cw,
+                session_cell=True, is_header=False, bold=False, align=TA_LEFT,
+                hpad=hp, vpad=vp, leading_factor=lf,
+            )
+            chosen_sessions[(cell.r, cell.c)] = (para, req_h, hp, vp, sz)
+
+        def _rebuild_constraints() -> list[tuple[int, int, float]]:
+            return list(fixed_constraints) + [
+                (cell.r, cell.r + cell.rowspan, chosen_sessions[(cell.r, cell.c)][1])
+                for cell in session_render_cells
             ]
-            markup = "<br/>".join(escape(text) for text, _ in wrapped)
-            full[r][c] = Paragraph(markup, style_name)
-            continue
-        # session / time cells at the page-wide size
-        if c == 0 and not cell.is_header:
-            size = TIME_FONT
-            font_name = PDF_FONT
-        else:
-            size = page_size
-            font_name = PDF_FONT
-        style_name = ParagraphStyle(
-            "cell", fontName=font_name, fontSize=size, leading=size * 1.15,
-            textColor=colors.black, alignment=align, spaceBefore=0, spaceAfter=0,
+
+        best_heights, all_fit = _reclaim_slack_and_grow(
+            row_heights, min_row_heights, _rebuild_constraints(), header_rows, max_table_height
         )
-        wrapped = _wrapped_lines(
-            [str(x) for x in cell.lines], size, max(8.0, cell.width),
-            session_cell=cell.session_cell,
-        )
-        full[r][c] = Paragraph(_markup(wrapped), style_name)
-        if c > 0 and cell.session_cell and size <= PAGE_FONT_MIN and not _cell_fits(
-            cell.lines, PAGE_FONT_MIN, cell.width, cell.height,
-            session_cell=cell.session_cell, bold=False,
-        ):
-            if crowded is not None:
+
+        # Iteratively step down the cell with the worst overflow deficit.
+        for _ in range(len(session_render_cells) * 18 + 20):
+            if all_fit:
+                break
+            # Find cells whose required height exceeds allocated span height.
+            over_budget = sum(best_heights) > max_table_height + 0.1
+            deficits: list[tuple[float, int, _Cell]] = []
+            for cell in session_render_cells:
+                sz, lf, hp, vp = cell_specs[(cell.r, cell.c)]
+                if sz <= CROWDED_CELL_FONT_MIN + 1e-6:
+                    continue
+                alloc_h = sum(best_heights[cell.r : cell.r + cell.rowspan])
+                req_h = chosen_sessions[(cell.r, cell.c)][1]
+                # Score: deficit first, and when over page budget prioritize tall-per-row cells
+                per_row_need = req_h / max(1, cell.rowspan)
+                score = (req_h - alloc_h) if not over_budget else max(req_h - alloc_h, per_row_need - (alloc_h / max(1, cell.rowspan)) + per_row_need * 0.2)
+                deficits.append((score, -cell.rowspan, cell))
+            if not deficits:
+                break
+            deficits.sort(key=lambda item: (item[0], item[1]), reverse=True)
+            target = deficits[0][2]
+            sz, lf, hp, vp = cell_specs[(target.r, target.c)]
+            new_sz = max(CROWDED_CELL_FONT_MIN, round(sz - 0.3, 2))
+            new_lf = 1.12 if new_sz >= 5.2 else 1.09
+            new_hp = CROWDED_CELL_HPAD if new_sz < PAGE_FONT_MIN else hp
+            new_vp = CROWDED_CELL_VPAD if new_sz < PAGE_FONT_MIN else vp
+            cell_specs[(target.r, target.c)] = (new_sz, new_lf, new_hp, new_vp)
+            cw = col_span_widths[(target.r, target.c)]
+            para, req_h = _build_measured_paragraph(
+                target.lines, new_sz, cw,
+                session_cell=True, is_header=False, bold=False, align=TA_LEFT,
+                hpad=new_hp, vpad=new_vp, leading_factor=new_lf,
+            )
+            chosen_sessions[(target.r, target.c)] = (para, req_h, new_hp, new_vp, new_sz)
+            best_heights, all_fit = _reclaim_slack_and_grow(
+                row_heights, min_row_heights, _rebuild_constraints(), header_rows, max_table_height
+            )
+
+        # Pass 3: absolute last resort if lunch or time floor makes page 0.1-2pt too tall
+        # (never clips content; gently trims lunch row padding first, down to 16pt).
+        if not all_fit and sum(best_heights) > max_table_height + 0.1 and lunch_row_indices:
+            tight_mins = list(min_row_heights)
+            for lr in lunch_row_indices:
+                tight_mins[lr] = min(tight_mins[lr], 16.0)
+            best_heights, all_fit = _reclaim_slack_and_grow(
+                best_heights, tight_mins, _rebuild_constraints(), header_rows, max_table_height
+            )
+
+    row_heights = best_heights
+
+    # Populate Table cells & record per-cell padding overrides + crowded warnings.
+    for (r, c), (para, _req_h, hpad, vpad) in fixed_rendered.items():
+        full[r][c] = para
+        if hpad != DEFAULT_CELL_HPAD or vpad != DEFAULT_CELL_VPAD:
+            style.append(("LEFTPADDING", (c, r), (c, r), hpad))
+            style.append(("RIGHTPADDING", (c, r), (c, r), hpad))
+            style.append(("TOPPADDING", (c, r), (c, r), vpad))
+            style.append(("BOTTOMPADDING", (c, r), (c, r), vpad))
+
+    for cell in session_render_cells:
+        r, c = cell.r, cell.c
+        para, req_h, hpad, vpad, used_size = chosen_sessions[(r, c)]
+        full[r][c] = para
+        if hpad != DEFAULT_CELL_HPAD or vpad != DEFAULT_CELL_VPAD:
+            style.append(("LEFTPADDING", (c, r), (c, r), hpad))
+            style.append(("RIGHTPADDING", (c, r), (c, r), hpad))
+            style.append(("TOPPADDING", (c, r), (c, r), vpad))
+            style.append(("BOTTOMPADDING", (c, r), (c, r), vpad))
+        if crowded is not None:
+            alloc_h = sum(row_heights[r : r + cell.rowspan])
+            if used_size < PAGE_FONT_MIN - 1e-6 or req_h > alloc_h + 0.1:
                 crowded.append(_crowded_label(grid, r, c))
 
     return Table(
@@ -982,7 +1344,8 @@ def _grid_table_section(
         header_section=section_display(section),
         lines_fn=lambda d, s, p: section_cell_lines(d, s, p, section),
     )
-    return _page_blocks(data, _grid_table(data, grid), faculty_name=faculty_name)
+    reserve = _measure_title_reserve(data, faculty_name=faculty_name)
+    return _page_blocks(data, _grid_table(data, grid, title_reserve=reserve), faculty_name=faculty_name)
 
 
 def _grid_table_resource(
@@ -998,7 +1361,8 @@ def _grid_table_resource(
     grid = build_day_grid(
         data, code, placements, kind=kind, header_section=header, lines_fn=lines_fn,
     )
-    return _page_blocks(data, _grid_table(data, grid), faculty_name=faculty_name)
+    reserve = _measure_title_reserve(data, faculty_name=faculty_name)
+    return _page_blocks(data, _grid_table(data, grid, title_reserve=reserve), faculty_name=faculty_name)
 
 
 def _draw_footer(
@@ -1113,6 +1477,7 @@ def export_pdf(
             )
             page_specs.append(("Teachers", bookmark_label, f"tch_{idx}", list(blocks)))
     if options.rooms:
+        room_disp_map = build_room_display_map(data.rooms)
         used = sorted(
             {
                 normalize_key(placement.room_code)
@@ -1127,12 +1492,13 @@ def export_pdf(
                 for placement in placements
                 if normalize_key(placement.room_code) == room_key
             )
-            title = format_room_header(room)
+            disp_label = room_disp_map.get(room_key, room.display_name or room.code)
+            title = format_room_header(room, display_label=disp_label)
             blocks = _grid_table_resource(
                 data, kind="room", code=room.code, header=title,
                 placements=room_placements, faculty_name=faculty_name,
             )
-            page_specs.append(("Rooms", room.display_name or room.code, f"rm_{idx}", list(blocks)))
+            page_specs.append(("Rooms", disp_label, f"rm_{idx}", list(blocks)))
 
     if not page_specs:
         raise ValueError("No pages were selected for export.")
@@ -1409,6 +1775,7 @@ def _summary_sheets(
     wb: Workbook, data: ImportData, placements: tuple[Placement, ...], used: set[str]
 ) -> None:
     sessions = _sessions(data)
+    room_disp_map = build_room_display_map(data.rooms)
     ws = wb.create_sheet(_sheet_title("Teachers", used))
     headers = [
         "Teacher",
@@ -1428,6 +1795,7 @@ def _summary_sheets(
         section_label = ", ".join(session.section_codes)
         if session.scope == "group" and session.group:
             section_label += f" {session.group}"
+        r_label = room_disp_map.get(normalize_key(placement.room_code), placement.room_code)
         for teacher in booked_teachers(session):
             rows.append(
                 (
@@ -1438,7 +1806,7 @@ def _summary_sheets(
                     _course_name(data, session),
                     section_label,
                     _short_type(session),
-                    placement.room_code,
+                    r_label,
                 )
             )
     for row in sorted(rows):
@@ -1450,7 +1818,7 @@ def _summary_sheets(
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{ws.max_row}"
     ws.sheet_view.showGridLines = False
-    for col, width in enumerate([22, 11, 9, 9, 40, 20, 8, 12], start=1):
+    for col, width in enumerate([22, 11, 9, 9, 40, 20, 8, 22], start=1):
         ws.column_dimensions[get_column_letter(col)].width = width
 
     ws = wb.create_sheet(_sheet_title("Rooms", used))
@@ -1472,9 +1840,10 @@ def _summary_sheets(
         section_label = ", ".join(session.section_codes)
         if session.scope == "group" and session.group:
             section_label += f" {session.group}"
+        r_label = room_disp_map.get(normalize_key(placement.room_code), placement.room_code)
         rows.append(
             (
-                placement.room_code,
+                r_label,
                 day_name(placement.day),
                 format_minutes(placement.start),
                 format_minutes(placement.end),
@@ -1493,7 +1862,7 @@ def _summary_sheets(
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{ws.max_row}"
     ws.sheet_view.showGridLines = False
-    for col, width in enumerate([12, 11, 9, 9, 40, 20, 8, 30], start=1):
+    for col, width in enumerate([22, 11, 9, 9, 40, 20, 8, 30], start=1):
         ws.column_dimensions[get_column_letter(col)].width = width
 
 
