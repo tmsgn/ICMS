@@ -6,19 +6,22 @@ All fixtures are strictly synthetic (no real student/staff data).
 from __future__ import annotations
 
 from io import BytesIO
+import os
+from pathlib import Path
 import time
 
 from openpyxl import Workbook
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.core.db import Base, get_db
+from app.core.db import Base, build_engine, get_db
 from app.core.faculties import get_or_create_default_faculty
 from app.core.roles import ROLE_TIMETABLE_OFFICER
 from app.core.security import User, create_access_token, hash_password
-from app.main import app
+from app.main import app, create_app
+from tests.core.conftest import SyncASGIClient
 from app.modules.timetable.engine.ethiopian import (
     ethiopian_to_jdn,
     ethiopian_weekday,
@@ -754,3 +757,275 @@ def test_api_early_exam_before_period_allowed_marked_exception_and_exported(env)
     assert pub["exams"][0]["course_code"] == "CS301"
     assert pub["exams"][0]["is_early_exception"] is True
     assert pub["exams"][1]["is_early_exception"] is False
+
+
+def _verify_migration_0010_to_0011_preserves_published_mid(db_url: str, *, is_postgres: bool) -> None:
+    """Upgrade a DB at 0010 that already has published mid exams to 0011 and verify zero data loss."""
+    import json
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import text
+
+    backend_dir = Path(__file__).resolve().parents[2]
+    cfg = Config(str(backend_dir / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", db_url)
+
+    eng = build_engine(db_url)
+    prev_db_env = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = db_url
+    try:
+        if is_postgres:
+            with eng.begin() as conn:
+                conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public;"))
+
+        command.upgrade(cfg, "0010_class_engine_gaps")
+
+        snapshot = {
+            "settings": {
+                "title": "2019 Sem I — Mid Exam",
+                "exam_days": ["7/3/2019", "8/3/2019"],
+                "exam_duration_minutes": 90,
+                "min_rest_days": 0,
+                "min_rest_days_hard": False,
+                "seating_ratio": 1.0,
+                "use_ethiopian_clock": True,
+                "semester": "I",
+            },
+            "slots": [
+                {"code": "AM", "label": "Morning (2:30 EC)", "order": 0, "start_minute": 510, "duration_minutes": 90},
+                {"code": "EX4", "label": "Exception (4:00 EC)", "order": 1, "start_minute": 600, "duration_minutes": 90},
+                {"code": "PM", "label": "Afternoon (8:00 EC)", "order": 2, "start_minute": 840, "duration_minutes": 90},
+            ],
+            "rooms": [{"code": "H-1", "building": "Main", "capacity": 60}],
+            "sections": [
+                {"code": "CS-2A", "program": "CS", "year": 2, "enrollment": 40, "display_name": "CS Year 2 A", "department": "Computer Science"}
+            ],
+            "invigilators": [{"name": "Inv 1", "available_days": []}],
+            "exams": [
+                {
+                    "code": "EX-OLD-1",
+                    "course_code": "CS201",
+                    "course_name": "Data Structures",
+                    "section_codes": ["CS-2A"],
+                    "common_group": "",
+                    "invigilators": ["Inv 1"],
+                    "min_capacity": 40,
+                }
+            ],
+        }
+
+        with eng.begin() as conn:
+            fac_id = conn.execute(
+                text("SELECT id FROM faculties WHERE code = 'DEFAULT' LIMIT 1")
+            ).scalar()
+            if fac_id is None:
+                fac_id = conn.execute(
+                    text(
+                        "INSERT INTO faculties (code, name, created_at) "
+                        "VALUES ('DEFAULT', 'Faculty of Computing', CURRENT_TIMESTAMP) RETURNING id"
+                    )
+                ).scalar()
+
+            term_id = conn.execute(
+                text(
+                    "INSERT INTO tt_terms (name, academic_year, semester, working_days, default_settings, faculty_id, created_at, updated_at) "
+                    "VALUES (:name, :ay, :sem, :wd, :ds, :fid, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
+                ),
+                {
+                    "name": "2019 Sem I",
+                    "ay": "2019",
+                    "sem": "I",
+                    "wd": json.dumps([1, 2, 3, 4, 5]),
+                    "ds": json.dumps({"exam_days": ["7/3/2019", "8/3/2019"]}),
+                    "fid": fac_id,
+                },
+            ).scalar()
+
+            dept_id = conn.execute(
+                text(
+                    "INSERT INTO tt_departments (faculty_id, code, name) "
+                    "VALUES (:fid, 'CS', 'Computer Science') RETURNING id"
+                ),
+                {"fid": fac_id},
+            ).scalar()
+
+            sec_id = conn.execute(
+                text(
+                    "INSERT INTO tt_sections (term_id, department_id, code, program, year_of_study_label, year, enrollment, group1_enrollment, group2_enrollment, display_name) "
+                    "VALUES (:tid, :did, 'CS-2A', 'CS', 'Year 2', 2, 40, 20, 20, 'CS Year 2 A') RETURNING id"
+                ),
+                {"tid": term_id, "did": dept_id},
+            ).scalar()
+
+            room_id = conn.execute(
+                text(
+                    "INSERT INTO tt_rooms (term_id, code, building, capacity, room_type, is_lab, has_projector, features, display_name) "
+                    "VALUES (:tid, 'H-1', 'Main', 60, 'lecture_hall', :fls, :fls, :feat, 'Hall 1') RETURNING id"
+                ),
+                {"tid": term_id, "fls": False, "feat": json.dumps([])},
+            ).scalar()
+
+            slot_am_id = conn.execute(
+                text(
+                    "INSERT INTO tt_exam_slots (term_id, code, label, sort_order, start_minute, duration_minutes) "
+                    "VALUES (:tid, 'AM', 'Morning (2:30 EC)', 0, 510, 90) RETURNING id"
+                ),
+                {"tid": term_id},
+            ).scalar()
+            conn.execute(
+                text(
+                    "INSERT INTO tt_exam_slots (term_id, code, label, sort_order, start_minute, duration_minutes) "
+                    "VALUES (:tid, 'EX4', 'Exception (4:00 EC)', 1, 600, 90)"
+                ),
+                {"tid": term_id},
+            )
+            slot_pm_id = conn.execute(
+                text(
+                    "INSERT INTO tt_exam_slots (term_id, code, label, sort_order, start_minute, duration_minutes) "
+                    "VALUES (:tid, 'PM', 'Afternoon (8:00 EC)', 2, 840, 90) RETURNING id"
+                ),
+                {"tid": term_id},
+            ).scalar()
+
+            inv_id = conn.execute(
+                text(
+                    "INSERT INTO tt_exam_invigilators (term_id, name, available_days) "
+                    "VALUES (:tid, 'Inv 1', :days) RETURNING id"
+                ),
+                {"tid": term_id, "days": json.dumps([])},
+            ).scalar()
+
+            exam_id = conn.execute(
+                text(
+                    "INSERT INTO tt_exams (term_id, code, course_code, course_name, common_group, min_capacity) "
+                    "VALUES (:tid, 'EX-OLD-1', 'CS201', 'Data Structures', '', 40) RETURNING id"
+                ),
+                {"tid": term_id},
+            ).scalar()
+            conn.execute(
+                text("INSERT INTO tt_exam_sections (exam_id, section_id) VALUES (:eid, :sid)"),
+                {"eid": exam_id, "sid": sec_id},
+            )
+            conn.execute(
+                text("INSERT INTO tt_exam_invigilator_links (exam_id, invigilator_id) VALUES (:eid, :iid)"),
+                {"eid": exam_id, "iid": inv_id},
+            )
+
+            ver_id = conn.execute(
+                text(
+                    "INSERT INTO tt_versions "
+                    "(term_id, schedule_type, version_number, status, solver_status, settings_json, metrics_json, manually_edited, published_at, created_at, exam_snapshot_json) "
+                    "VALUES (:tid, 'exam', 1, 'published', 'OPTIMAL', :empty, :empty, :me, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, :snap) RETURNING id"
+                ),
+                {"tid": term_id, "empty": json.dumps({}), "me": False, "snap": json.dumps(snapshot)},
+            ).scalar()
+
+            conn.execute(
+                text(
+                    "INSERT INTO tt_exam_placements (version_id, exam_id, day_label, slot_id, room_id) "
+                    "VALUES (:vid, :eid, '7/3/2019', :sid, :rid)"
+                ),
+                {"vid": ver_id, "eid": exam_id, "sid": slot_pm_id, "rid": room_id},
+            )
+
+        # Upgrade 0010 -> 0011 (head)
+        command.upgrade(cfg, "head")
+
+        # Verify zero data loss & mid backfill
+        with eng.connect() as conn:
+            v_row = conn.execute(
+                text("SELECT status, exam_kind, exam_snapshot_json FROM tt_versions WHERE id = :vid"),
+                {"vid": ver_id},
+            ).fetchone()
+            assert v_row is not None
+            assert v_row[0] == "published"
+            assert v_row[1] == "mid"
+            assert v_row[2] is not None
+
+            slots_rows = conn.execute(
+                text("SELECT code, exam_kind, is_exception_only FROM tt_exam_slots WHERE term_id = :tid ORDER BY sort_order"),
+                {"tid": term_id},
+            ).fetchall()
+            assert len(slots_rows) == 3
+            assert all(r[1] == "mid" for r in slots_rows)
+            exc_map = {r[0]: bool(r[2]) for r in slots_rows}
+            assert exc_map == {"AM": False, "EX4": True, "PM": False}
+
+            inv_rows = conn.execute(
+                text("SELECT name, exam_kind FROM tt_exam_invigilators WHERE term_id = :tid"),
+                {"tid": term_id},
+            ).fetchall()
+            assert inv_rows == [("Inv 1", "mid")]
+
+            ex_rows = conn.execute(
+                text("SELECT code, exam_kind, rest_day_exception FROM tt_exams WHERE term_id = :tid"),
+                {"tid": term_id},
+            ).fetchall()
+            assert len(ex_rows) == 1
+            assert ex_rows[0][0] == "EX-OLD-1"
+            assert ex_rows[0][1] == "mid"
+            assert bool(ex_rows[0][2]) is False
+
+            pl_count = conn.execute(
+                text("SELECT COUNT(*) FROM tt_exam_placements WHERE version_id = :vid"),
+                {"vid": ver_id},
+            ).scalar()
+            assert pl_count == 1
+
+            # Verify a separate 'final' version can be published simultaneously in the same term!
+            fin_ver_id = conn.execute(
+                text(
+                    "INSERT INTO tt_versions "
+                    "(term_id, schedule_type, exam_kind, version_number, status, solver_status, settings_json, metrics_json, manually_edited, published_at, created_at) "
+                    "VALUES (:tid, 'exam', 'final', 1, 'published', 'OPTIMAL', :empty, :empty, :me, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
+                ),
+                {"tid": term_id, "empty": json.dumps({}), "me": False},
+            ).scalar()
+            assert fin_ver_id is not None
+
+        # Verify through the live FastAPI public endpoint that the upgraded mid exam still shows as 'mid'
+        Local = sessionmaker(bind=eng, autocommit=False, autoflush=False, expire_on_commit=False)
+        app = create_app()
+
+        def _override():
+            s: Session = Local()
+            try:
+                yield s
+            finally:
+                s.close()
+
+        app.dependency_overrides[get_db] = _override
+        client = SyncASGIClient(app)
+        pub_mid = client.get("/public/timetable/exams/departments/CS/sections/CS-2A?exam_kind=mid")
+        assert pub_mid.status_code == 200, pub_mid.text
+        body = pub_mid.json()
+        assert body["exam_kind"] == "mid"
+        assert "mid" in body["available_exam_kinds"]
+        assert len(body["exams"]) == 1
+        assert body["exams"][0]["course_code"] == "CS201"
+        assert body["exams"][0]["room"] == "H-1"
+        assert slot_am_id is not None
+    finally:
+        if prev_db_env is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = prev_db_env
+        if is_postgres:
+            with eng.begin() as conn:
+                conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public;"))
+        eng.dispose()
+
+
+def test_migration_0010_to_0011_preserves_published_mid_exams_sqlite(tmp_path: Path) -> None:
+    db_file = tmp_path / "mig_0010_0011.db"
+    _verify_migration_0010_to_0011_preserves_published_mid(
+        f"sqlite:///{db_file.as_posix()}", is_postgres=False
+    )
+
+
+def test_migration_0010_to_0011_preserves_published_mid_exams_postgres() -> None:
+    pg_url = os.environ.get("TEST_DATABASE_URL", "")
+    if not pg_url.startswith("postgresql"):
+        pytest.skip("Set TEST_DATABASE_URL to PostgreSQL 16 to verify PG16 0010->0011 upgrade.")
+    _verify_migration_0010_to_0011_preserves_published_mid(pg_url, is_postgres=True)

@@ -247,7 +247,13 @@ def export_exam_pdf(
     )
 
     def _p(text: str, bold: bool = False, center: bool = False) -> Paragraph:
-        safe = str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        safe = (
+            str(text)
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\n", "<br/>")
+        )
         if bold:
             return Paragraph(safe, head_style)
         return Paragraph(safe, cell_center if center else cell_style)
@@ -429,7 +435,7 @@ def export_exam_pdf(
                     ("BACKGROUND", (0, idx_m), (0, idx_m), colors.HexColor("#FEF3C7"))
                 )
             row_cells = [
-                _p(f"{p.day} (Early exam)" if is_early else p.day),
+                _p(f"{p.day}\n(Early exam)" if is_early else p.day),
                 _p(slot_labels.get(normalize_key(p.slot_code), p.slot_code)),
                 _p(f"{exam.course_code} — {exam.course_name}"),
                 _p(", ".join(exam.section_codes)),
@@ -440,9 +446,9 @@ def export_exam_pdf(
                 row_cells.append(_p(", ".join(exam.invigilators) or "—"))
             master_rows.append(row_cells)
         master_widths = (
-            [85, 115, 225, 105, 80, 75, 115]
+            [85, 105, 210, 82, 123, 75, 120]
             if show_master_invigilators
-            else [85, 115, 305, 140, 80, 75]
+            else [90, 110, 290, 92, 138, 80]
         )
         story.append(_make_table(master_rows, master_widths, extra_styles=master_extra_styles))
 
@@ -502,7 +508,7 @@ def export_exam_pdf(
                         ("BACKGROUND", (0, idx_s), (0, idx_s), colors.HexColor("#FEF3C7"))
                     )
                 row_cells = [
-                    _p(f"{p.day} (Early exam)" if is_early else p.day),
+                    _p(f"{p.day}\n(Early exam)" if is_early else p.day),
                     _p(slot_labels.get(normalize_key(p.slot_code), p.slot_code)),
                     _p(f"{exam.course_code} — {exam.course_name}"),
                     _p(p.room_code),
