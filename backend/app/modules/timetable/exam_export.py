@@ -248,6 +248,13 @@ def export_exam_pdf(
 
     if layout == "bdu":
         bdu_rows = _bdu_flat_rows(data, placements)
+        kind_heading = (
+            "Final Examination Schedule (Department / Year / Section)"
+            if data.settings.exam_kind == "final"
+            else "Mid-Examination Schedule (Department / Year / Section)"
+            if data.settings.exam_kind == "mid"
+            else "Examination Schedule (Department / Year / Section)"
+        )
         story.append(
             _BookmarkFlowable(
                 "exam_bdu_all",
@@ -259,7 +266,7 @@ def export_exam_pdf(
         if org_header:
             story.append(Paragraph(org_header, org_style))
         story.append(Paragraph(data.settings.title, title_style))
-        story.append(Paragraph("Examination Schedule (Department / Year / Section)", sub_style))
+        story.append(Paragraph(kind_heading, sub_style))
 
         # Group by department so each department starts with a bookmark and clear block spans
         depts_in_order: list[str] = []

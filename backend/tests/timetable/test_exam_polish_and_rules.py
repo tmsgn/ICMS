@@ -665,8 +665,24 @@ def test_exam_move_and_swap_api(env) -> None:
     assert after_map["EX-B"]["room_code"] == by_code["EX-A"]["room_code"]
 
     # Valid move_common_group=True flips EX-P1 & EX-P2 to the other slot on the same day
+    # (explicit allow_time_exception=True required because CS-2A is Year 2 whose usual time is 8:00/PM)
     p_day = after_map["EX-P1"]["day"]
     other_slot = "PM" if after_map["EX-P1"]["slot_code"] == "AM" else "AM"
+    mg_blocked = client.post(
+        f"/timetable/versions/{vid}/exams/move",
+        headers=hdr,
+        json={
+            "exam_code": "EX-P1",
+            "target_day": p_day,
+            "target_slot_code": other_slot,
+            "target_room_code": after_map["EX-P1"]["room_code"],
+            "move_common_group": True,
+        },
+    )
+    assert mg_blocked.status_code == 200, mg_blocked.text
+    assert mg_blocked.json()["ok"] is False
+    assert "year_usual_time" in mg_blocked.json()["violation_kinds"]
+
     mg = client.post(
         f"/timetable/versions/{vid}/exams/move",
         headers=hdr,
@@ -676,6 +692,7 @@ def test_exam_move_and_swap_api(env) -> None:
             "target_slot_code": other_slot,
             "target_room_code": after_map["EX-P1"]["room_code"],
             "move_common_group": True,
+            "allow_time_exception": True,
         },
     )
     assert mg.status_code == 200, mg.text

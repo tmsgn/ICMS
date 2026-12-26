@@ -279,7 +279,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
       if (url.includes("/timetable/terms/3/versions?schedule_type=exam")) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
-      if (url.endsWith("/timetable/terms/3/exams/setup") && (!init?.method || init.method === "GET")) {
+      if (url.includes("/timetable/terms/3/exams/setup") && (!init?.method || init.method === "GET")) {
         return new Response(
           JSON.stringify({
             term_id: 3,
@@ -292,7 +292,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
           { status: 200 }
         );
       }
-      if (url.endsWith("/timetable/terms/3/exams/setup") && init?.method === "POST") {
+      if (url.includes("/timetable/terms/3/exams/setup") && init?.method === "POST") {
         savedPayload = JSON.parse(String(init.body));
         return new Response(JSON.stringify({ term_id: 3, exams: 31, slots: 1 }), { status: 200 });
       }
@@ -345,7 +345,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     await user.click(screen.getByRole("button", { name: /Add to Draft/i }));
 
     await user.click(screen.getAllByRole("button", { name: /Save Changes/i })[0]);
-    expect(await screen.findByText(/Saved exam setup: 31 exam\(s\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Saved (?:mid |final )?exam setup: 31 exam\(s\)/i)).toBeInTheDocument();
     expect(savedPayload).not.toBeNull();
     const examsSaved = (savedPayload as unknown as { exams: Array<Record<string, unknown>> }).exams;
     expect(examsSaved[0].fixed_day).toBe("8/3/2019");
@@ -375,7 +375,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
       if (url.includes("/timetable/terms/4/versions?schedule_type=exam")) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
-      if (url.endsWith("/timetable/terms/4/exams/setup") && (!init?.method || init.method === "GET")) {
+      if (url.includes("/timetable/terms/4/exams/setup") && (!init?.method || init.method === "GET")) {
         return new Response(
           JSON.stringify({
             term_id: 4,
@@ -398,7 +398,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
           { status: 200 }
         );
       }
-      if (url.endsWith("/timetable/terms/4/exams/setup") && init?.method === "POST") {
+      if (url.includes("/timetable/terms/4/exams/setup") && init?.method === "POST") {
         return new Response(
           JSON.stringify({
             term_id: 4,
@@ -409,7 +409,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
           { status: 200 }
         );
       }
-      if (url.endsWith("/timetable/terms/4/exams/generate") && init?.method === "POST") {
+      if (url.includes("/timetable/terms/4/exams/generate") && init?.method === "POST") {
         generateCalls += 1;
         await new Promise((r) => setTimeout(r, 80));
         return new Response(JSON.stringify({ job_id: 501, status: "queued", seed: 1 }), { status: 202 });
@@ -451,11 +451,12 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     // Invigilators collapsed by default
     expect(screen.getByTestId("toggle-invigilators-btn")).toHaveAttribute("aria-expanded", "false");
 
-    // Apply Mid-Exam Preset (90 min: 2:30, 4:00, 8:00) -> 3 slots, then Final-Exam Preset -> 2 slots, then back to Mid
+    // Apply Mid-Exam Preset (90 min: 2:30, 4:00 exception, 8:00), then Final-Exam Preset (180 min: 2:30, 4:00 exception, 8:00), then back to Mid
     await user.click(screen.getByRole("button", { name: /Mid-Exam Preset/i }));
     expect(screen.getByDisplayValue("4:00")).toBeInTheDocument();
+    expect(screen.getAllByDisplayValue("90").length).toBeGreaterThanOrEqual(1);
     await user.click(screen.getByRole("button", { name: /Final-Exam Preset/i }));
-    expect(screen.queryByDisplayValue("4:00")).not.toBeInTheDocument();
+    expect(screen.getAllByDisplayValue("180").length).toBeGreaterThanOrEqual(1);
     await user.click(screen.getByRole("button", { name: /Mid-Exam Preset/i }));
 
     // Add a new exam hall
@@ -493,16 +494,16 @@ describe("W5: Public Timetable & Exam Schedule", () => {
       if (url.includes("/timetable/terms/5/versions?schedule_type=exam")) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
-      if (url.endsWith("/timetable/terms/5/exams/import/batches")) {
+      if (url.includes("/timetable/terms/5/exams/import/batches")) {
         return new Response(JSON.stringify([]), { status: 200 });
       }
-      if (url.endsWith("/timetable/terms/5/exams/setup") && (!init?.method || init.method === "GET")) {
+      if (url.includes("/timetable/terms/5/exams/setup") && (!init?.method || init.method === "GET")) {
         return new Response(
           JSON.stringify({ term_id: 5, has_setup: false, exam_days: [], slots: [], invigilators: [], exams: [] }),
           { status: 200 }
         );
       }
-      if (url.endsWith("/timetable/terms/5/exams/import/preview") && init?.method === "POST") {
+      if (url.includes("/timetable/terms/5/exams/import/preview") && init?.method === "POST") {
         expect(init.body).toBeInstanceOf(FormData);
         return new Response(
           JSON.stringify({
@@ -518,7 +519,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
           { status: 200 }
         );
       }
-      if (url.endsWith("/timetable/terms/5/exams/import/88/confirm") && init?.method === "POST") {
+      if (url.includes("/timetable/terms/5/exams/import/88/confirm") && init?.method === "POST") {
         return new Response(
           JSON.stringify({
             batch_id: 88,
@@ -530,7 +531,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
           { status: 200 }
         );
       }
-      if (url.endsWith("/timetable/terms/5/exams/from-offerings/preview") && init?.method === "POST") {
+      if (url.includes("/timetable/terms/5/exams/from-offerings/preview") && init?.method === "POST") {
         return new Response(
           JSON.stringify({
             term_id: 5,
@@ -577,7 +578,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
           { status: 200 }
         );
       }
-      if (url.endsWith("/timetable/terms/5/exams/from-offerings/confirm") && init?.method === "POST") {
+      if (url.includes("/timetable/terms/5/exams/from-offerings/confirm") && init?.method === "POST") {
         confirmOfferingsBody = JSON.parse(String(init.body));
         return new Response(
           JSON.stringify({ term_id: 5, counts: { exams: 2, common_groups: 1 }, warnings: [] }),
@@ -643,7 +644,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     await user.click(screen.getByRole("button", { name: /Upload & Preview/i }));
     expect(await screen.findByTestId("exam-workbook-preview")).toHaveTextContent(/Batch #88/i);
     await user.click(screen.getByRole("button", { name: /Confirm Import/i }));
-    expect(await screen.findByText(/Imported exam workbook: 4 exam\(s\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Imported (?:mid |final )?exam workbook: 4 exam\(s\)/i)).toBeInTheDocument();
 
     // 2. Derive from Offerings -> same_title badge + Uncheck Seminars & Projects + excluded_codes
     await user.click(screen.getByRole("tab", { name: /Derive from Offerings/i }));
@@ -653,7 +654,7 @@ describe("W5: Public Timetable & Exam Schedule", () => {
     expect(preview).toHaveTextContent(/Seminar \/ Project/i);
     await user.click(screen.getByRole("button", { name: /Uncheck Seminars & Projects/i }));
     await user.click(screen.getByRole("button", { name: /Confirm & Save 2 Exam\(s\)/i }));
-    expect(await screen.findByText(/Saved 2 exam\(s\) derived from class offerings/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Saved 2 (?:mid |final )?exam\(s\) derived from class offerings/i)).toBeInTheDocument();
     expect(confirmOfferingsBody).toMatchObject({ excluded_codes: ["EX-CS-4A-SEM"] });
 
     // 3. Validate Existing BDU Sheet

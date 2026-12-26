@@ -429,12 +429,17 @@ class TTVersion(Base):
     __tablename__ = "tt_versions"
     __table_args__ = (
         UniqueConstraint(
-            "term_id", "schedule_type", "version_number", name="uq_tt_versions_term_type_num"
+            "term_id",
+            "schedule_type",
+            "exam_kind",
+            "version_number",
+            name="uq_tt_versions_term_type_kind_num",
         ),
         Index(
             "uq_tt_versions_single_published",
             "term_id",
             "schedule_type",
+            "exam_kind",
             unique=True,
             postgresql_where=text("status = 'published'"),
             sqlite_where=text("status = 'published'"),
@@ -447,6 +452,9 @@ class TTVersion(Base):
     )
     schedule_type: Mapped[str] = mapped_column(
         String(16), nullable=False, default="class", index=True
+    )
+    exam_kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="", index=True
     )
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft", index=True)
@@ -495,6 +503,7 @@ class TTGenerationJob(Base):
         Integer, ForeignKey("tt_terms.id", ondelete="CASCADE"), nullable=False, index=True
     )
     schedule_type: Mapped[str] = mapped_column(String(16), nullable=False, default="class")
+    exam_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", index=True)
     time_limit_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=120)
     seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -592,17 +601,25 @@ class TTManualEdit(Base):
 
 class TTExamSlot(Base):
     __tablename__ = "tt_exam_slots"
-    __table_args__ = (UniqueConstraint("term_id", "code", name="uq_tt_exam_slots_term_code"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "term_id", "exam_kind", "code", name="uq_tt_exam_slots_term_kind_code"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     term_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("tt_terms.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    exam_kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="mid", index=True
     )
     code: Mapped[str] = mapped_column(String(64), nullable=False)
     label: Mapped[str] = mapped_column(String(150), nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     start_minute: Mapped[int | None] = mapped_column(Integer, nullable=True)
     duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_exception_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     term: Mapped[TTTerm] = relationship(back_populates="exam_slots")
 
@@ -610,12 +627,17 @@ class TTExamSlot(Base):
 class TTExamInvigilator(Base):
     __tablename__ = "tt_exam_invigilators"
     __table_args__ = (
-        UniqueConstraint("term_id", "name", name="uq_tt_exam_invigilators_term_name"),
+        UniqueConstraint(
+            "term_id", "exam_kind", "name", name="uq_tt_exam_invigilators_term_kind_name"
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     term_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("tt_terms.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    exam_kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="mid", index=True
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     available_days: Mapped[list[str]] = mapped_column(JSONBVariant, nullable=False, default=list)
@@ -632,11 +654,16 @@ class TTExamInvigilator(Base):
 
 class TTExam(Base):
     __tablename__ = "tt_exams"
-    __table_args__ = (UniqueConstraint("term_id", "code", name="uq_tt_exams_term_code"),)
+    __table_args__ = (
+        UniqueConstraint("term_id", "exam_kind", "code", name="uq_tt_exams_term_kind_code"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     term_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("tt_terms.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    exam_kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="mid", index=True
     )
     code: Mapped[str] = mapped_column(String(64), nullable=False)
     course_code: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -648,6 +675,8 @@ class TTExam(Base):
     )
     fixed_day: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
     fixed_slot_code: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    rest_day_exception: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    rest_day_exception_reason: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     import_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     term: Mapped[TTTerm] = relationship(back_populates="exams")

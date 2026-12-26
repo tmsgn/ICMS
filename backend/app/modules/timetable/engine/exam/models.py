@@ -1,13 +1,34 @@
-"""Pure-Python exam scheduling dataclasses (no DB, no web, no openpyxl/reportlab)."""
+"""Pure-Python exam scheduling dataclasses and BDU policy helpers (no DB, no web, no openpyxl/reportlab)."""
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 import math
+import re
+from typing import Any
 
-from ..ethiopian import ethiopian_to_jdn, try_parse_ethiopian_date
+from ..ethiopian import (
+    ethiopian_to_jdn,
+    format_ethiopian_clock,
+    parse_ethiopian_clock,
+    parse_western_clock,
+    try_parse_ethiopian_date,
+)
 from ..keys import normalize_key
 from ..models import Issue
+
+ExamKind = str  # "mid" | "final"
+
+DEFAULT_BDU_YEAR_USUAL_SLOTS: tuple[tuple[str, str], ...] = (
+    ("2", "8:00"),
+    ("3+", "2:30"),
+)
+
+# Ethiopian 4:00 (10:00 AM Western = 600 min) is reserved for officer exceptions only.
+EXCEPTION_ONLY_START_MINUTE = 600
+
+_YEAR_PLUS_RE = re.compile(r"^\s*(\d+)\s*\+\s*$")
 
 
 @dataclass(frozen=True)
@@ -17,13 +38,14 @@ class ExamSettings:
     solver_time_limit_seconds: int = 60
     random_seed: int | None = None
     exam_duration_minutes: int = 90
-    w_exam_room_stability: int = 30
-    w_exam_slot_balance: int = 5
+    w_exam_room_stability: int = 100
     min_rest_days: int = 0
     min_rest_days_hard: bool = False
     seating_ratio: float = 1.0
     use_ethiopian_clock: bool = True
     semester: str = ""
+    exam_kind: str = "mid"
+    year_usual_slots: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -34,6 +56,7 @@ class ExamSlot:
     row: int
     start_minute: int | None = None
     duration_minutes: int | None = None
+    is_exception_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,6 +76,7 @@ class ExamSection:
     display_name: str
     row: int
     department: str = ""
+    home_room: str = ""
 
 
 @dataclass(frozen=True)
@@ -75,6 +99,8 @@ class ExamItem:
     allowed_slot_codes: tuple[str, ...] = ()
     fixed_day: str = ""
     fixed_slot_code: str = ""
+    rest_day_exception: bool = False
+    rest_day_exception_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -133,6 +159,324 @@ class ExamSolveResult:
     cancelled: bool = False
 
 
+def normalize_exam_kind(raw: str | None) -> str:
+    val = (raw or "mid").strip().casefold()
+    if val in {"final", "finals", "final_exam"}:
+        return "final"
+    return "mid"
+
+
+def normalize_year_usual_slots(
+    raw: dict[str, Any] | tuple[tuple[str, str], ...] | list[tuple[str, str]] | None,
+) -> tuple[tuple[str, str], ...]:
+    """Normalize a year -> usual-time/slot mapping into a canonical sorted tuple of pairs."""
+    if not raw:
+        return ()
+    items = raw.items() if isinstance(raw, dict) else raw
+    cleaned: dict[str, str] = {}
+    for k, v in items:
+        ks = str(k).strip()
+        vs = str(v or "").strip()
+        if ks and vs:
+            cleaned[ks] = vs
+    return tuple(sorted(cleaned.items(), key=lambda kv: kv[0]))
+
+
+def year_usual_slots_dict(
+    pairs: tuple[tuple[str, str], ...],
+) -> dict[str, str]:
+    return {k: v for k, v in pairs}
+
+
+def usual_time_for_year(
+    year: int | None,
+    year_usual_slots: tuple[tuple[str, str], ...],
+) -> str | None:
+    """Resolve the configured usual time/slot for an academic ``year``.
+
+    Checks exact year match first (e.g. ``'2'``), then the highest matching
+    ``'N+'`` rule with ``year >= N`` (e.g. ``'3+'`` for years 3, 4, 5).
+    """
+    if year is None or not year_usual_slots:
+        return None
+    mapping = {str(k).strip(): str(v).strip() for k, v in year_usual_slots if str(v).strip()}
+    exact = mapping.get(str(int(year)))
+    if exact:
+        return exact
+    best_threshold: int | None = None
+    best_val: str | None = None
+    for k, v in mapping.items():
+        m = _YEAR_PLUS_RE.match(k)
+        if m:
+            thresh = int(m.group(1))
+            if int(year) >= thresh and (best_threshold is None or thresh > best_threshold):
+                best_threshold = thresh
+                best_val = v
+    return best_val
+
+
+def parse_clock_spec(spec: str, *, use_ethiopian_clock: bool = True) -> int | None:
+    """Parse a clock time string such as ``'2:30'`` or ``'8:00'`` to minutes since midnight."""
+    raw = (spec or "").strip()
+    if not raw or ":" not in raw:
+        return None
+    try:
+        return parse_ethiopian_clock(raw) if use_ethiopian_clock else parse_western_clock(raw)
+    except ValueError:
+        return None
+
+
+def slot_display_clock(slot: ExamSlot, *, use_ethiopian_clock: bool = True) -> str:
+    if slot.start_minute is not None:
+        if use_ethiopian_clock:
+            return format_ethiopian_clock(slot.start_minute)
+        h, m = divmod(slot.start_minute, 60)
+        return f"{h:02d}:{m:02d}"
+    return slot.label or slot.code
+
+
+def slot_matches_spec(
+    slot: ExamSlot,
+    spec: str,
+    *,
+    use_ethiopian_clock: bool = True,
+) -> bool:
+    """Return True if ``slot`` matches ``spec`` by slot code OR by start clock time."""
+    clean = (spec or "").strip()
+    if not clean:
+        return False
+    if normalize_key(slot.code) == normalize_key(clean):
+        return True
+    target_min = parse_clock_spec(clean, use_ethiopian_clock=use_ethiopian_clock)
+    if target_min is not None and slot.start_minute is not None:
+        return int(slot.start_minute) == target_min
+    return False
+
+
+def slot_is_exception_only(slot: ExamSlot) -> bool:
+    """Return True when a slot is marked exception-only (e.g. Ethiopian 4:00)."""
+    return bool(slot.is_exception_only)
+
+
+def exam_section_years(exam: ExamItem, data: ExamImportData) -> list[int]:
+    """Return sorted distinct academic years of sections taking ``exam``."""
+    years: set[int] = set()
+    for sc in exam.section_codes:
+        sec = data.sections.get(normalize_key(sc))
+        if sec is not None and sec.year > 0:
+            years.add(int(sec.year))
+    return sorted(years)
+
+
+def resolve_exam_slot_policy(
+    exam: ExamItem,
+    data: ExamImportData,
+) -> dict[str, Any]:
+    """Determine legal slot indices and BDU usual-time metadata for one exam.
+
+    Precedence:
+      1. Explicit officer overrides (``fixed_slot_code`` and/or ``allowed_slot_codes``)
+         take precedence and MAY select exception-only slots (e.g. ``4:00``).
+      2. Otherwise, exception-only slots are excluded and ``settings.year_usual_slots``
+         restricts the exam to its year's usual time when matching slots exist.
+    """
+    slots = data.slots
+    use_eth = bool(data.settings.use_ethiopian_clock)
+    years = exam_section_years(exam, data)
+    usual_specs: list[str] = []
+    for yr in years:
+        spec = usual_time_for_year(yr, data.settings.year_usual_slots)
+        if spec and spec not in usual_specs:
+            usual_specs.append(spec)
+
+    explicit_allowed = tuple(c.strip() for c in exam.allowed_slot_codes if c.strip())
+    fixed_slot = (exam.fixed_slot_code or "").strip()
+    has_explicit_override = bool(explicit_allowed or fixed_slot)
+
+    # Check whether the configured year_usual_slots actually correspond to timed/coded slots
+    # on this term (avoids breaking legacy synthetic untimed tests when year_usual_slots is set).
+    matched_usual_indices: list[int] = []
+    if len(usual_specs) == 1:
+        matched_usual_indices = [
+            idx
+            for idx, s in enumerate(slots)
+            if slot_matches_spec(s, usual_specs[0], use_ethiopian_clock=use_eth)
+        ]
+
+    if has_explicit_override:
+        if explicit_allowed:
+            allowed_indices = [
+                idx
+                for idx, s in enumerate(slots)
+                if any(slot_matches_spec(s, a, use_ethiopian_clock=use_eth) for a in explicit_allowed)
+            ]
+        else:
+            allowed_indices = list(range(len(slots)))
+        if fixed_slot:
+            fixed_indices = [
+                idx
+                for idx, s in enumerate(slots)
+                if slot_matches_spec(s, fixed_slot, use_ethiopian_clock=use_eth)
+            ]
+            allowed_indices = [idx for idx in allowed_indices if idx in fixed_indices]
+        return {
+            "years": years,
+            "usual_specs": usual_specs,
+            "has_explicit_override": True,
+            "has_year_conflict": False,
+            "missing_usual_slot": False,
+            "usual_slot_enforced": False,
+            "legal_slot_indices": allowed_indices,
+        }
+
+    # No explicit officer override: exclude exception-only slots (e.g. 4:00)
+    non_exception_indices = [idx for idx, s in enumerate(slots) if not slot_is_exception_only(s)]
+
+    if len(usual_specs) > 1:
+        return {
+            "years": years,
+            "usual_specs": usual_specs,
+            "has_explicit_override": False,
+            "has_year_conflict": True,
+            "missing_usual_slot": False,
+            "usual_slot_enforced": False,
+            "legal_slot_indices": [],
+        }
+
+    if len(usual_specs) == 1:
+        # Enforce usual time strictly when matching slot exists; if term has timed slots and
+        # none match the configured usual time, report missing_usual_slot so we never silently relax.
+        if matched_usual_indices:
+            return {
+                "years": years,
+                "usual_specs": usual_specs,
+                "has_explicit_override": False,
+                "has_year_conflict": False,
+                "missing_usual_slot": False,
+                "usual_slot_enforced": True,
+                "legal_slot_indices": matched_usual_indices,
+            }
+        has_timed_slots = any(s.start_minute is not None for s in slots)
+        if has_timed_slots:
+            return {
+                "years": years,
+                "usual_specs": usual_specs,
+                "has_explicit_override": False,
+                "has_year_conflict": False,
+                "missing_usual_slot": True,
+                "usual_slot_enforced": False,
+                "legal_slot_indices": [],
+            }
+
+    return {
+        "years": years,
+        "usual_specs": usual_specs,
+        "has_explicit_override": False,
+        "has_year_conflict": False,
+        "missing_usual_slot": False,
+        "usual_slot_enforced": False,
+        "legal_slot_indices": non_exception_indices,
+    }
+
+
+def find_cross_year_common_groups(data: ExamImportData) -> list[dict[str, Any]]:
+    """Detect common exam groups (and multi-section exams) spanning more than one academic year.
+
+    Marks ``needs_officer_choice=True`` when member years have conflicting usual times
+    (e.g. Year 2 at 8:00 vs Year 3 at 2:30) and the officer has not yet chosen a common
+    slot via ``allowed_slot_codes`` or ``fixed_slot_code``.
+    """
+    use_eth = bool(data.settings.use_ethiopian_clock)
+    groups: dict[str, list[ExamItem]] = defaultdict(list)
+    group_display: dict[str, str] = {}
+
+    for ex in data.exams:
+        cg = ex.common_group.strip()
+        if cg:
+            k = normalize_key(cg)
+            groups[k].append(ex)
+            group_display.setdefault(k, cg)
+        elif len(ex.section_codes) > 1:
+            yrs = exam_section_years(ex, data)
+            if len(yrs) > 1:
+                k = f"__single__:{normalize_key(ex.code)}"
+                groups[k].append(ex)
+                group_display[k] = ex.course_code or ex.code
+
+    results: list[dict[str, Any]] = []
+    for g_key in sorted(groups):
+        members = groups[g_key]
+        sections_by_year: dict[int, list[str]] = defaultdict(list)
+        for ex in members:
+            for sc in ex.section_codes:
+                sec = data.sections.get(normalize_key(sc))
+                yr = int(sec.year) if (sec is not None and sec.year > 0) else 0
+                if yr > 0 and sc not in sections_by_year[yr]:
+                    sections_by_year[yr].append(sc)
+        years = sorted(sections_by_year)
+        if len(years) <= 1:
+            continue
+
+        usual_by_year: dict[str, str | None] = {}
+        distinct_usual: list[str] = []
+        for yr in years:
+            u = usual_time_for_year(yr, data.settings.year_usual_slots)
+            usual_by_year[str(yr)] = u
+            if u and u not in distinct_usual:
+                distinct_usual.append(u)
+
+        has_time_conflict = len(distinct_usual) > 1
+
+        # Determine if officer already chose a shared explicit slot for all members
+        member_explicit_sets: list[set[str]] = []
+        all_have_explicit = True
+        for ex in members:
+            explicit_codes: list[str] = []
+            if ex.fixed_slot_code.strip():
+                explicit_codes = [ex.fixed_slot_code.strip()]
+            elif ex.allowed_slot_codes:
+                explicit_codes = [c.strip() for c in ex.allowed_slot_codes if c.strip()]
+            if not explicit_codes:
+                all_have_explicit = False
+                break
+            matched_codes = {
+                s.code
+                for s in data.slots
+                if any(slot_matches_spec(s, c, use_ethiopian_clock=use_eth) for c in explicit_codes)
+            }
+            if not matched_codes:
+                matched_codes = set(explicit_codes)
+            member_explicit_sets.append(matched_codes)
+
+        chosen_slot_codes: list[str] = []
+        if all_have_explicit and member_explicit_sets:
+            common_chosen = set.intersection(*member_explicit_sets)
+            if common_chosen:
+                slot_order = {s.code: s.order for s in data.slots}
+                chosen_slot_codes = sorted(common_chosen, key=lambda c: (slot_order.get(c, 999), c))
+
+        course_codes = sorted({ex.course_code for ex in members if ex.course_code})
+        course_names = sorted({ex.course_name for ex in members if ex.course_name})
+        results.append(
+            {
+                "common_group": group_display[g_key],
+                "is_common_group": not g_key.startswith("__single__:"),
+                "exam_codes": [ex.code for ex in members],
+                "course_codes": course_codes,
+                "course_names": course_names,
+                "years": years,
+                "sections_by_year": {str(yr): sorted(secs) for yr, secs in sorted(sections_by_year.items())},
+                "usual_times_by_year": usual_by_year,
+                "distinct_usual_times": distinct_usual,
+                "has_time_conflict": has_time_conflict,
+                "chosen_slot_codes": chosen_slot_codes,
+                "chosen_slot_code": chosen_slot_codes[0] if len(chosen_slot_codes) == 1 else None,
+                "needs_officer_choice": has_time_conflict and len(chosen_slot_codes) == 0,
+            }
+        )
+    return results
+
+
 def effective_exam_capacity(exam: ExamItem, data: ExamImportData) -> int:
     """Return required seat capacity for ``exam``.
 
@@ -180,12 +524,28 @@ def exam_day_positions(exam_days: tuple[str, ...]) -> list[int]:
     return list(range(len(exam_days)))
 
 
+def max_spaced_exams_in_days(exam_days: tuple[str, ...], min_rest_days: int) -> int:
+    """Compute exact maximum number of exams one section can sit in ``exam_days`` with ``min_rest_days``."""
+    if not exam_days:
+        return 0
+    min_gap = max(1, int(min_rest_days) + 1)
+    positions = sorted(set(exam_day_positions(exam_days)))
+    count = 0
+    last_pos: int | None = None
+    for pos in positions:
+        if last_pos is None or (pos - last_pos) >= min_gap:
+            count += 1
+            last_pos = pos
+    return count
+
+
 def exam_summary(data: ExamImportData) -> dict[str, object]:
     common_groups = {
         normalize_key(e.common_group) for e in data.exams if e.common_group.strip()
     }
     return {
         "title": data.settings.title,
+        "exam_kind": data.settings.exam_kind,
         "exam_days": list(data.settings.exam_days),
         "slots": len(data.slots),
         "rooms": len(data.rooms),

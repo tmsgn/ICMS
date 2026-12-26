@@ -274,6 +274,38 @@ export function ExamEditModal({
               </div>
             </div>
 
+            <div className="inset-band">
+              <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+                <strong style={{ fontSize: "0.875rem" }}>
+                  Officer Rest-Day Exception (Finals)
+                </strong>
+              </div>
+              <label className="check-chip" style={{ marginBottom: form.rest_day_exception ? 10 : 0 }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.rest_day_exception)}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, rest_day_exception: e.target.checked }))
+                  }
+                />
+                <span>Allow this exam without a free rest day before/after (shown before publishing)</span>
+              </label>
+              {form.rest_day_exception && (
+                <div className="field">
+                  <label htmlFor="modal-ex-rest-reason">Exception Reason (optional)</label>
+                  <input
+                    id="modal-ex-rest-reason"
+                    className="input"
+                    value={form.rest_day_exception_reason}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, rest_day_exception_reason: e.target.value }))
+                    }
+                    placeholder="e.g. Approved by faculty dean for tight exam window"
+                  />
+                </div>
+              )}
+            </div>
+
             <ExamInvigilatorPicker
               availableNames={invigilatorNames}
               selected={form.invigilators}

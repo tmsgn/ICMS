@@ -15,17 +15,21 @@ import {
   api,
   ApiError,
   BduExamSheetValidationResponse,
+  ExamKind,
   ExamWorkbookPreviewResponse,
 } from "../../api/client";
 import { formatLocalDateTime } from "../../utils/datetime";
 import { triggerBlobDownload } from "../../utils/download";
 import { FileDropzone } from "../ui";
 import { DeriveOfferingsPanel } from "./DeriveOfferingsPanel";
+import type { ExamSlotDraft } from "./types";
 
 export type ImportSubTab = "workbook" | "offerings" | "validate";
 
 interface ExamImportValidateTabProps {
   termId: number;
+  examKind?: ExamKind;
+  availableSlots?: ExamSlotDraft[];
   subTab: ImportSubTab;
   onSubTabChange: (tab: ImportSubTab) => void;
   onBanner: (banner: { kind: "success" | "error"; text: string } | null) => void;
@@ -43,6 +47,8 @@ const DURATION_OPTIONS = [
 
 export function ExamImportValidateTab({
   termId,
+  examKind = "mid",
+  availableSlots = [],
   subTab,
   onSubTabChange,
   onBanner,
@@ -56,7 +62,10 @@ export function ExamImportValidateTab({
 
   const [bduFile, setBduFile] = useState<File | null>(null);
   const [saveBduDraft, setSaveBduDraft] = useState(false);
+  const [validateKind, setValidateKind] = useState<ExamKind>(examKind);
   const [validateDuration, setValidateDuration] = useState("");
+  const [periodStart, setPeriodStart] = useState("");
+  const [periodEnd, setPeriodEnd] = useState("");
   const [bduResult, setBduResult] = useState<BduExamSheetValidationResponse | null>(null);
 
   const examBatchesQuery = useQuery({
@@ -67,7 +76,7 @@ export function ExamImportValidateTab({
   });
 
   const previewExamWorkbookMutation = useMutation({
-    mutationFn: (file: File) => api.previewExamWorkbook(termId, file),
+    mutationFn: (file: File) => api.previewExamWorkbook(termId, file, examKind),
     onSuccess: (res) => {
       setExamPreview(res);
       onPreviewErrorCountChange?.(res.ok ? 0 : res.counts.errors);
@@ -86,7 +95,7 @@ export function ExamImportValidateTab({
   });
 
   const confirmExamWorkbookMutation = useMutation({
-    mutationFn: (batchId: number) => api.confirmExamWorkbook(termId, batchId, false),
+    mutationFn: (batchId: number) => api.confirmExamWorkbook(termId, batchId, false, examKind),
     onSuccess: (res) => {
       setExamPreview(null);
       setExamFile(null);
@@ -94,7 +103,7 @@ export function ExamImportValidateTab({
       onWarnings(res.warnings ?? []);
       onBanner({
         kind: "success",
-        text: `Imported exam workbook: ${res.counts.exams ?? 0} exam(s), ${res.counts.slots ?? 0} slot(s), ${res.counts.days ?? 0} day(s).`,
+        text: `Imported ${examKind === "final" ? "final" : "mid"} exam workbook: ${res.counts.exams ?? 0} exam(s), ${res.counts.slots ?? 0} slot(s), ${res.counts.days ?? 0} day(s).`,
       });
       queryClient.invalidateQueries({ queryKey: ["timetable", "exams", "setup", termId] });
       queryClient.invalidateQueries({
@@ -126,11 +135,26 @@ export function ExamImportValidateTab({
       file,
       saveDraft,
       durationMinutes,
+      kind,
+      pStart,
+      pEnd,
     }: {
       file: File;
       saveDraft: boolean;
       durationMinutes?: number;
-    }) => api.validateBduExamSheet(termId, file, saveDraft, durationMinutes),
+      kind: ExamKind;
+      pStart?: string;
+      pEnd?: string;
+    }) =>
+      api.validateBduExamSheet(
+        termId,
+        file,
+        saveDraft,
+        durationMinutes,
+        kind,
+        pStart,
+        pEnd
+      ),
     onSuccess: (res) => {
       setBduResult(res);
       onBanner(
@@ -181,7 +205,7 @@ export function ExamImportValidateTab({
             Import &amp; Validate
           </h2>
           <p className="card-desc">
-            Import a 4-sheet exam workbook, derive an exam list from class offerings, or audit an existing BDU mid-exam Excel sheet for clashes and date typos
+            Import a 4-sheet exam workbook, derive an exam list from class offerings, or audit an existing BDU mid or final exam Excel sheet for clashes, missing rest days, unusual times, and date errors
           </p>
         </div>
 
@@ -423,7 +447,13 @@ export function ExamImportValidateTab({
 
       {subTab === "offerings" && (
         <div id="subpanel-offerings" role="tabpanel" aria-labelledby="subtab-offerings">
-          <DeriveOfferingsPanel termId={termId} onBanner={onBanner} onWarnings={onWarnings} />
+          <DeriveOfferingsPanel
+            termId={termId}
+            examKind={examKind}
+            availableSlots={availableSlots}
+            onBanner={onBanner}
+            onWarnings={onWarnings}
+          />
         </div>
       )}
 
@@ -437,9 +467,10 @@ export function ExamImportValidateTab({
           data-testid="exam-validate-sheet-panel"
         >
           <p style={{ margin: 0, fontSize: "0.9375rem", color: "var(--text-secondary)", lineHeight: 1.5 }}>
-            Upload an existing BDU flat mid-exam schedule (.xlsx with merged Department, Year, Sem.,
-            and Sec cells) to find room double-bookings, overlapping start times, swapped Excel
-            dates, and date typos without modifying term data.
+            Upload an existing BDU flat mid or final exam schedule (.xlsx with merged Department,
+            Year, Sem., and Sec cells) to check room clashes, overlapping times, missing rest days
+            (finals), unusual times per year, and dates outside the exam period without modifying
+            term data.
           </p>
 
           <FileDropzone
@@ -449,8 +480,21 @@ export function ExamImportValidateTab({
             onFileChange={(f) => setBduFile(f)}
           />
 
-          <div className="row" style={{ gap: 16, alignItems: "flex-end", flexWrap: "wrap" }}>
-            <div className="field" style={{ minWidth: 210 }}>
+          <div className="form-grid" style={{ alignItems: "end" }}>
+            <div className="field">
+              <label htmlFor="bdu-validate-kind">Schedule Type</label>
+              <select
+                id="bdu-validate-kind"
+                className="select"
+                value={validateKind}
+                onChange={(e) => setValidateKind(e.target.value as ExamKind)}
+              >
+                <option value="mid">Mid-Exam (90 min default)</option>
+                <option value="final">Final Exam (180 min + 1 free day + year usual time)</option>
+              </select>
+            </div>
+
+            <div className="field">
               <label htmlFor="bdu-validate-duration">Exam Duration for Overlap Check</label>
               <select
                 id="bdu-validate-duration"
@@ -466,15 +510,37 @@ export function ExamImportValidateTab({
               </select>
             </div>
 
-            <label className="check-chip" style={{ alignSelf: "flex-end", minHeight: 40 }}>
+            <div className="field">
+              <label htmlFor="bdu-period-start">Exam Period Start (EC, optional)</label>
               <input
-                type="checkbox"
-                checked={saveBduDraft}
-                onChange={(e) => setSaveBduDraft(e.target.checked)}
+                id="bdu-period-start"
+                className="input mono"
+                placeholder="e.g. 4/5/2019"
+                value={periodStart}
+                onChange={(e) => setPeriodStart(e.target.value)}
               />
-              <span>Also save as an unverified draft exam version (read-only snapshot)</span>
-            </label>
+            </div>
+
+            <div className="field">
+              <label htmlFor="bdu-period-end">Exam Period End (EC, optional)</label>
+              <input
+                id="bdu-period-end"
+                className="input mono"
+                placeholder="e.g. 17/5/2019"
+                value={periodEnd}
+                onChange={(e) => setPeriodEnd(e.target.value)}
+              />
+            </div>
           </div>
+
+          <label className="check-chip" style={{ alignSelf: "flex-start", minHeight: 40 }}>
+            <input
+              type="checkbox"
+              checked={saveBduDraft}
+              onChange={(e) => setSaveBduDraft(e.target.checked)}
+            />
+            <span>Also save as an unverified draft exam version (read-only snapshot)</span>
+          </label>
 
           <div className="row">
             <button
@@ -487,6 +553,9 @@ export function ExamImportValidateTab({
                     file: bduFile,
                     saveDraft: saveBduDraft,
                     durationMinutes: validateDuration ? Number(validateDuration) : undefined,
+                    kind: validateKind,
+                    pStart: periodStart.trim() || undefined,
+                    pEnd: periodEnd.trim() || undefined,
                   });
                 }
               }}

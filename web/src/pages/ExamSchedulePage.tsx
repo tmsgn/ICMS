@@ -28,6 +28,7 @@ import {
   api,
   ApiError,
   ExamExcelLayout,
+  ExamKind,
   ExamPdfLayout,
 } from "../api/client";
 import { ExportExamModal } from "../components/ExportExamModal";
@@ -38,6 +39,7 @@ import { ExamImportValidateTab, ImportSubTab } from "../components/exam/ExamImpo
 import {
   draftToPayload,
   EMPTY_DRAFT,
+  emptyDraftForKind,
   ExamItemDraft,
   ExamSetupDraft,
   FINAL_EXAM_PRESET_SLOTS,
@@ -70,6 +72,17 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab");
+  const requestedKind = searchParams.get("kind");
+  const initialKind: ExamKind = requestedKind === "final" ? "final" : "mid";
+
+  const [examKind, setExamKind] = useState<ExamKind>(initialKind);
+  const [cgSlotDraft, setCgSlotDraft] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (requestedKind === "final" || requestedKind === "mid") {
+      setExamKind(requestedKind);
+    }
+  }, [requestedKind]);
 
   const resolveInitialTabs = (param: string | null): { main: PageTab; sub: ImportSubTab } => {
     if (param === "validate" || param === "offerings" || param === "workbook") {
@@ -158,8 +171,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   }, [termsQuery.data, selectedTermId]);
 
   const setupQuery = useQuery({
-    queryKey: ["timetable", "exams", "setup", selectedTermId],
-    queryFn: () => api.getExamSetup(selectedTermId!),
+    queryKey: ["timetable", "exams", "setup", selectedTermId, examKind],
+    queryFn: () => api.getExamSetup(selectedTermId!, examKind),
     enabled: Boolean(selectedTermId),
     retry: false,
   });
@@ -167,17 +180,26 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   useEffect(() => {
     const saved = setupQuery.data;
     if (!saved) return;
-    const next = saved.has_setup ? setupResponseToDraft(saved) : EMPTY_DRAFT;
+    const next = saved.has_setup
+      ? setupResponseToDraft(saved, examKind)
+      : emptyDraftForKind(examKind);
     setDraft(next);
     setAdvancedJson(JSON.stringify(draftToPayload(next), null, 2));
     setIsDirty(false);
     setValidationIssues([]);
     setSetupWarnings([]);
-  }, [setupQuery.data]);
+    const nextChoices: Record<string, string> = {};
+    for (const cg of saved.cross_year_common_groups ?? []) {
+      if (cg.chosen_slot_code) {
+        nextChoices[cg.common_group] = cg.chosen_slot_code;
+      }
+    }
+    setCgSlotDraft(nextChoices);
+  }, [setupQuery.data, examKind]);
 
   const versionsQuery = useQuery({
-    queryKey: ["timetable", "versions", selectedTermId, "exam"],
-    queryFn: () => api.listVersions(selectedTermId!, "exam"),
+    queryKey: ["timetable", "versions", selectedTermId, "exam", examKind],
+    queryFn: () => api.listVersions(selectedTermId!, "exam", examKind),
     enabled: Boolean(selectedTermId),
   });
 
@@ -203,14 +225,14 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
 
   const setupMutation = useMutation({
     mutationFn: (payload: ReturnType<typeof draftToPayload>) =>
-      api.setupExams(selectedTermId!, payload),
+      api.setupExams(selectedTermId!, payload, examKind),
     onSuccess: (res) => {
       setValidationIssues([]);
       setIsDirty(false);
       setSetupWarnings(res.warnings ?? []);
       setBanner({
         kind: "success",
-        text: `Saved exam setup: ${res.exams} exam(s) across ${res.slots} daily slot(s).`,
+        text: `Saved ${examKind === "final" ? "final" : "mid"} exam setup: ${res.exams} exam(s) across ${res.slots} daily slot(s).`,
       });
       queryClient.invalidateQueries({
         queryKey: ["timetable", "exams", "setup", selectedTermId],
@@ -229,8 +251,32 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
     },
   });
 
+  const commonGroupTimeMutation = useMutation({
+    mutationFn: ({ common_group, slot_code }: { common_group: string; slot_code: string }) =>
+      api.setCommonGroupExamTime(selectedTermId!, {
+        common_group,
+        slot_code,
+        exam_kind: examKind,
+      }),
+    onSuccess: (res) => {
+      setBanner({
+        kind: "success",
+        text: `Assigned slot ${res.slot_code} to common exam ${res.common_group} (${res.updated_exams} exam(s)).`,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["timetable", "exams", "setup", selectedTermId],
+      });
+    },
+    onError: (err) => {
+      setBanner({
+        kind: "error",
+        text: err instanceof ApiError ? err.message : "Could not update common exam time.",
+      });
+    },
+  });
+
   const generateMutation = useMutation({
-    mutationFn: () => api.startExamGeneration(selectedTermId!, Number(timeLimit) || 60),
+    mutationFn: () => api.startExamGeneration(selectedTermId!, Number(timeLimit) || 60, examKind),
     onSuccess: (res) => {
       setBanner(null);
       setActiveJobId(res.job_id);
@@ -317,7 +363,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
             : `_${excelLayout}`;
       triggerBlobDownload(
         blob,
-        `exam_timetable_v${versionNumber}${suffix}.${format === "pdf" ? "pdf" : "xlsx"}`
+        `${examKind === "final" ? "final" : "mid"}_exam_timetable_v${versionNumber}${suffix}.${format === "pdf" ? "pdf" : "xlsx"}`
       );
       if (format === "pdf" && selectedTermId) {
         recordPdfExported(selectedTermId, "exam", versionId);
@@ -442,6 +488,24 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
     (safeInvigPage + 1) * INVIGILATORS_PAGE_SIZE
   );
 
+  const handleSelectExamKind = (nextKind: ExamKind) => {
+    if (nextKind === examKind) return;
+    setExamKind(nextKind);
+    setActiveJobId(null);
+    setBanner(null);
+    setIsDirty(false);
+    setValidationIssues([]);
+    setExamPage(0);
+    setInvigPage(0);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextKind === "mid") {
+      nextParams.delete("kind");
+    } else {
+      nextParams.set("kind", nextKind);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
   const openAddExamModal = () => {
     const nextNum = draft.exams.length + 1;
     setEditingExamModal({
@@ -458,6 +522,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         allowed_slots: [],
         fixed_day: "",
         fixed_slot_code: "",
+        rest_day_exception: false,
+        rest_day_exception_reason: "",
       },
     });
   };
@@ -487,24 +553,33 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
   const applyMidExamPreset = () => {
     updateDraft((d) => ({
       ...d,
+      exam_duration_minutes: 90,
+      min_rest_days: 0,
+      min_rest_days_hard: false,
       slots: MID_EXAM_PRESET_SLOTS.map((s) => ({ ...s })),
     }));
     setBanner({
       kind: "success",
-      text: "Applied Mid-Exam preset (90 min: 2:30, 4:00, 8:00 EC). Click Save Changes to persist.",
+      text: "Applied Mid-Exam preset (90 min: 2:30, 4:00 exception, 8:00 EC). Click Save Changes to persist.",
     });
   };
 
   const applyFinalExamPreset = () => {
     updateDraft((d) => ({
       ...d,
+      exam_duration_minutes: 180,
+      min_rest_days: 1,
+      min_rest_days_hard: true,
       slots: FINAL_EXAM_PRESET_SLOTS.map((s) => ({ ...s })),
     }));
     setBanner({
       kind: "success",
-      text: "Applied Final-Exam preset (180 min: 2:30, 8:00 EC). Click Save Changes to persist.",
+      text: "Applied Final-Exam preset (180 min: 2:30, 4:00 exception, 8:00 EC; hard >= 1 free day). Click Save Changes to persist.",
     });
   };
+
+  const crossYearGroups = setupQuery.data?.cross_year_common_groups ?? [];
+  const unresolvedCrossYearGroups = crossYearGroups.filter((g) => g.needs_officer_choice);
 
   return (
     <div>
@@ -517,31 +592,54 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
         </div>
 
         {terms.length > 0 && (
-          <div className="field" style={{ minWidth: 220 }}>
-            <label htmlFor="exam-term">Academic Term</label>
-            <select
-              id="exam-term"
-              className="select"
-              value={selectedTermId ?? ""}
-              onChange={(e) => {
-                const id = Number(e.target.value);
-                setSelectedTermId(id);
-                setSavedTermId(id);
-                setActiveJobId(null);
-                setIsDirty(false);
-                setValidationIssues([]);
-                setExamPreviewErrorCount(0);
-                setExamPage(0);
-                setInvigPage(0);
-              }}
-            >
-              {terms.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                  {t.faculty_name || t.faculty_code ? ` — ${t.faculty_name || t.faculty_code}` : ""}
-                </option>
-              ))}
-            </select>
+          <div className="row" style={{ gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
+            <div className="tabs" role="tablist" aria-label="Exam schedule period" data-testid="exam-kind-switcher">
+              <button
+                type="button"
+                role="tab"
+                className="tab-btn"
+                aria-selected={examKind === "mid"}
+                onClick={() => handleSelectExamKind("mid")}
+              >
+                Mid-Exam
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className="tab-btn"
+                aria-selected={examKind === "final"}
+                onClick={() => handleSelectExamKind("final")}
+              >
+                Final Exam
+              </button>
+            </div>
+
+            <div className="field" style={{ minWidth: 220 }}>
+              <label htmlFor="exam-term">Academic Term</label>
+              <select
+                id="exam-term"
+                className="select"
+                value={selectedTermId ?? ""}
+                onChange={(e) => {
+                  const id = Number(e.target.value);
+                  setSelectedTermId(id);
+                  setSavedTermId(id);
+                  setActiveJobId(null);
+                  setIsDirty(false);
+                  setValidationIssues([]);
+                  setExamPreviewErrorCount(0);
+                  setExamPage(0);
+                  setInvigPage(0);
+                }}
+              >
+                {terms.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                    {t.faculty_name || t.faculty_code ? ` — ${t.faculty_name || t.faculty_code}` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         )}
       </div>
@@ -700,6 +798,12 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
             >
               <div className="summary-ribbon" style={{ marginBottom: 0 }} aria-label="Exam setup summary">
                 <div className="summary-ribbon-item">
+                  <span className="summary-ribbon-label">Schedule</span>
+                  <span className="summary-ribbon-value">
+                    {examKind === "final" ? "Final" : "Mid"} ({draft.exam_duration_minutes}m)
+                  </span>
+                </div>
+                <div className="summary-ribbon-item">
                   <span className="summary-ribbon-label">Days</span>
                   <span className="summary-ribbon-value">{validDays.length}</span>
                 </div>
@@ -711,11 +815,103 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                   <span className="summary-ribbon-label">Exams</span>
                   <span className="summary-ribbon-value">{draft.exams.length}</span>
                 </div>
-                <div className="summary-ribbon-item">
-                  <span className="summary-ribbon-label">Invigilators (optional)</span>
-                  <span className="summary-ribbon-value">{invigilatorNames.length}</span>
-                </div>
               </div>
+
+              {crossYearGroups.length > 0 && (
+                <section
+                  className="card"
+                  style={{ marginBottom: 0, minWidth: 0 }}
+                  aria-labelledby="cross-year-heading"
+                  data-testid="cross-year-common-panel"
+                >
+                  <div className="card-header" style={{ marginBottom: 10 }}>
+                    <div>
+                      <h2 id="cross-year-heading" className="card-title">
+                        Cross-Year Common Exams ({crossYearGroups.length})
+                      </h2>
+                      <p className="card-desc">
+                        Common exams spanning years with different usual times need an officer-chosen time before generating.
+                      </p>
+                    </div>
+                    {unresolvedCrossYearGroups.length > 0 ? (
+                      <span className="badge badge-warning">
+                        {unresolvedCrossYearGroups.length} time choice required
+                      </span>
+                    ) : (
+                      <span className="badge badge-success">All times set</span>
+                    )}
+                  </div>
+                  <div className="stack" style={{ gap: 10 }}>
+                    {[...crossYearGroups]
+                      .sort((a, b) => Number(b.needs_officer_choice) - Number(a.needs_officer_choice))
+                      .map((g) => {
+                      const selectedCode = cgSlotDraft[g.common_group] ?? g.chosen_slot_code ?? "";
+                      return (
+                        <div
+                          key={g.common_group}
+                          className="inset-band row"
+                          style={{ justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                              <strong>{g.course_names.join(" / ")}</strong>
+                              <span className="badge badge-neutral mono">{g.common_group}</span>
+                              {g.needs_officer_choice && (
+                                <span className="badge badge-warning">Choose time</span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: "0.875rem", color: "var(--text-secondary)", marginTop: 4 }}>
+                              {g.years
+                                .map(
+                                  (yr) =>
+                                    `Year ${yr} (usual ${g.usual_times_by_year[String(yr)] ?? "any"}): ${(g.sections_by_year[String(yr)] ?? []).join(", ")}`
+                                )
+                                .join(" · ")}
+                            </div>
+                          </div>
+                          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                            <select
+                              aria-label={`Choose time for ${g.common_group}`}
+                              className="select"
+                              style={{ minWidth: 210 }}
+                              value={selectedCode}
+                              onChange={(e) =>
+                                setCgSlotDraft((prev) => ({
+                                  ...prev,
+                                  [g.common_group]: e.target.value,
+                                }))
+                              }
+                            >
+                              <option value="">Select exam time…</option>
+                              {draft.slots
+                                .filter((s) => s.code.trim())
+                                .map((s) => (
+                                  <option key={s.code} value={s.code.trim()}>
+                                    {s.code.trim()} — {s.label || s.start_time}
+                                    {s.is_exception_only ? " (Exception)" : ""}
+                                  </option>
+                                ))}
+                            </select>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              disabled={!selectedCode || commonGroupTimeMutation.isPending}
+                              onClick={() =>
+                                commonGroupTimeMutation.mutate({
+                                  common_group: g.common_group,
+                                  slot_code: selectedCode,
+                                })
+                              }
+                            >
+                              Apply Time
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
 
               <section
                 className="card"
@@ -1411,7 +1607,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                 {/* Quick Shift Presets */}
                 <div
                   className="inset-band row"
-                  style={{ gap: 10, marginBottom: 18 }}
+                  style={{ gap: 10, marginBottom: 18, flexWrap: "wrap" }}
                 >
                   <span style={{ fontSize: "0.875rem", fontWeight: 600, color: "var(--text-secondary)" }}>
                     Quick Shift Presets:
@@ -1420,8 +1616,105 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                     Mid-Exam Preset (90 min: 2:30, 4:00, 8:00)
                   </button>
                   <button type="button" className="btn btn-sm" onClick={applyFinalExamPreset}>
-                    Final-Exam Preset (180 min: 2:30, 8:00)
+                    Final-Exam Preset (180 min: 2:30, 4:00, 8:00)
                   </button>
+                </div>
+
+                {/* BDU Exam Rules: Duration, Rest Days, Usual Time per Year */}
+                <div className="form-grid" style={{ marginBottom: 18 }} data-testid="exam-policy-fields">
+                  <div className="field">
+                    <label htmlFor="exam-duration-input">Exam Duration (minutes)</label>
+                    <input
+                      id="exam-duration-input"
+                      type="number"
+                      min={30}
+                      max={360}
+                      className="input mono"
+                      value={draft.exam_duration_minutes}
+                      onChange={(e) =>
+                        updateDraft((d) => ({
+                          ...d,
+                          exam_duration_minutes: Math.max(30, Number(e.target.value) || 90),
+                        }))
+                      }
+                    />
+                    <span className="field-hint">
+                      Mid-exam default 90 min; Final exam default 180 min.
+                    </span>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="exam-min-rest-input">Free Rest Days Between Exams</label>
+                    <div className="row" style={{ gap: 8 }}>
+                      <input
+                        id="exam-min-rest-input"
+                        type="number"
+                        min={0}
+                        max={7}
+                        className="input mono"
+                        style={{ maxWidth: 96 }}
+                        value={draft.min_rest_days}
+                        onChange={(e) =>
+                          updateDraft((d) => ({
+                            ...d,
+                            min_rest_days: Math.max(0, Number(e.target.value) || 0),
+                          }))
+                        }
+                      />
+                      <label className="check-chip" style={{ minHeight: 40 }}>
+                        <input
+                          type="checkbox"
+                          checked={draft.min_rest_days_hard}
+                          onChange={(e) =>
+                            updateDraft((d) => ({
+                              ...d,
+                              min_rest_days_hard: e.target.checked,
+                            }))
+                          }
+                        />
+                        <span>Hard rule (finals)</span>
+                      </label>
+                    </div>
+                    <span className="field-hint">
+                      Finals require at least 1 free day; only officer exceptions can override.
+                    </span>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="usual-time-y2">Usual Time — 2nd Year (EC)</label>
+                    <input
+                      id="usual-time-y2"
+                      className="input mono"
+                      placeholder="8:00"
+                      value={draft.year_usual_slots["2"] ?? "8:00"}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        updateDraft((d) => ({
+                          ...d,
+                          year_usual_slots: { ...d.year_usual_slots, "2": val },
+                        }));
+                      }}
+                    />
+                    <span className="field-hint">Default 8:00 EC (afternoon). 4:00 is exception-only.</span>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="usual-time-y3plus">Usual Time — 3rd Year &amp; Above (EC)</label>
+                    <input
+                      id="usual-time-y3plus"
+                      className="input mono"
+                      placeholder="2:30"
+                      value={draft.year_usual_slots["3+"] ?? "2:30"}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        updateDraft((d) => ({
+                          ...d,
+                          year_usual_slots: { ...d.year_usual_slots, "3+": val },
+                        }));
+                      }}
+                    />
+                    <span className="field-hint">Default 2:30 EC (morning). Editable per faculty and term.</span>
+                  </div>
                 </div>
 
                 {/* Exam Days */}
@@ -1502,7 +1795,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                               label: "",
                               sort_order: d.slots.length + 1,
                               start_time: "",
-                              duration_minutes: "90",
+                              duration_minutes: String(d.exam_duration_minutes || 90),
+                              is_exception_only: false,
                             },
                           ],
                         }))
@@ -1521,6 +1815,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                           <th>Label</th>
                           <th style={{ width: 110 }}>Start (EC)</th>
                           <th style={{ width: 110 }}>Duration (min)</th>
+                          <th style={{ width: 120 }}>Exception Only</th>
                           <th style={{ width: 80 }}>Order</th>
                           <th style={{ width: 52 }}>
                             <span className="sr-only">Remove slot</span>
@@ -1595,6 +1890,25 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                                   }));
                                 }}
                               />
+                            </td>
+                            <td>
+                              <label className="check-chip" style={{ justifyContent: "center" }}>
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Slot ${idx + 1} exception only`}
+                                  checked={Boolean(slot.is_exception_only)}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    updateDraft((d) => ({
+                                      ...d,
+                                      slots: d.slots.map((s, i) =>
+                                        i === idx ? { ...s, is_exception_only: checked } : s
+                                      ),
+                                    }));
+                                  }}
+                                />
+                                <span>4:00 / Exc</span>
+                              </label>
                             </td>
                             <td>
                               <input
@@ -1863,6 +2177,8 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
             >
               <ExamImportValidateTab
                 termId={selectedTermId}
+                examKind={examKind}
+                availableSlots={draft.slots}
                 subTab={importSubTab}
                 onSubTabChange={handleSelectImportSubTab}
                 onBanner={setBanner}

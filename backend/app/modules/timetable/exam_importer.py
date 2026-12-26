@@ -21,6 +21,8 @@ from .display import rule_label
 from .engine.ethiopian import (
     ETHIOPIAN_MONTHS_EN,
     EthiopianDate,
+    ethiopian_days_between,
+    ethiopian_to_jdn,
     ethiopian_weekday,
     format_ethiopian_clock,
     format_ethiopian_short,
@@ -30,6 +32,8 @@ from .engine.ethiopian import (
     try_parse_ethiopian_date,
 )
 from .engine.exam import (
+    DEFAULT_BDU_YEAR_USUAL_SLOTS,
+    EXCEPTION_ONLY_START_MINUTE,
     ExamImportData,
     ExamInvigilator,
     ExamItem,
@@ -38,6 +42,10 @@ from .engine.exam import (
     ExamSection,
     ExamSettings,
     ExamSlot,
+    normalize_exam_kind,
+    normalize_year_usual_slots,
+    parse_clock_spec,
+    usual_time_for_year,
     validate_exams,
 )
 from .engine.keys import normalize_key
@@ -716,33 +724,46 @@ def upsert_exam_workbook_into_term(
     term: TTTerm,
     parsed: ParsedExamWorkbook,
     *,
+    exam_kind: str = "mid",
     import_batch_id: int | None = None,
     allow_delete: bool = False,
 ) -> dict[str, Any]:
-    """Upsert parsed exam workbook into ``term`` (updates & adds; deletes only when ``allow_delete=True``)."""
-    cfg = dict(term.default_settings or {})
-    cfg.update(parsed.settings_updates)
-    cfg["exam_days"] = list(parsed.exam_days)
-    term.default_settings = cfg
+    """Upsert parsed exam workbook into ``term`` for ``exam_kind`` ('mid' or 'final')."""
+    from .repository import update_exam_kind_config
+
+    kind = normalize_exam_kind(exam_kind)
+    updates = dict(parsed.settings_updates)
+    updates["exam_days"] = list(parsed.exam_days)
+    update_exam_kind_config(term, kind, updates)
 
     warnings: list[str] = []
     existing_slots = {
         normalize_key(s.code): s
-        for s in db.scalars(select(TTExamSlot).where(TTExamSlot.term_id == term.id))
+        for s in db.scalars(
+            select(TTExamSlot).where(TTExamSlot.term_id == term.id, TTExamSlot.exam_kind == kind)
+        )
     }
     seen_slots: set[str] = set()
     for sl in parsed.slots:
         k = normalize_key(sl["code"])
         seen_slots.add(k)
+        is_exc = bool(
+            sl.get(
+                "is_exception_only",
+                sl.get("start_minute") == EXCEPTION_ONLY_START_MINUTE,
+            )
+        )
         obj = existing_slots.get(k)
         if obj is None:
             obj = TTExamSlot(
                 term_id=term.id,
+                exam_kind=kind,
                 code=sl["code"],
                 label=sl["label"],
                 sort_order=sl["sort_order"],
                 start_minute=sl["start_minute"],
                 duration_minutes=sl["duration_minutes"],
+                is_exception_only=is_exc,
             )
             db.add(obj)
             existing_slots[k] = obj
@@ -751,10 +772,16 @@ def upsert_exam_workbook_into_term(
             obj.sort_order = sl["sort_order"]
             obj.start_minute = sl["start_minute"]
             obj.duration_minutes = sl["duration_minutes"]
+            obj.is_exception_only = is_exc
 
     existing_invigs = {
         normalize_key(i.name): i
-        for i in db.scalars(select(TTExamInvigilator).where(TTExamInvigilator.term_id == term.id))
+        for i in db.scalars(
+            select(TTExamInvigilator).where(
+                TTExamInvigilator.term_id == term.id,
+                TTExamInvigilator.exam_kind == kind,
+            )
+        )
     }
     seen_invigs: set[str] = set()
     for inv in parsed.invigilators:
@@ -765,6 +792,7 @@ def upsert_exam_workbook_into_term(
         if obj is None:
             obj = TTExamInvigilator(
                 term_id=term.id,
+                exam_kind=kind,
                 name=inv["name"],
                 available_days=list(inv.get("available_days") or []),
                 campus_lecturer_id=campus_lec.id,
@@ -784,7 +812,7 @@ def upsert_exam_workbook_into_term(
         for e in db.scalars(
             select(TTExam)
             .options(selectinload(TTExam.sections), selectinload(TTExam.invigilators))
-            .where(TTExam.term_id == term.id)
+            .where(TTExam.term_id == term.id, TTExam.exam_kind == kind)
         )
     }
     seen_exams: set[str] = set()
@@ -796,10 +824,13 @@ def upsert_exam_workbook_into_term(
         allowed = item.get("allowed_slots") or None
         fixed_day = (item.get("fixed_day") or "").strip() or None
         fixed_slot_code = (item.get("fixed_slot_code") or "").strip() or None
+        rest_exc = bool(item.get("rest_day_exception", False))
+        rest_reason = str(item.get("rest_day_exception_reason") or "").strip()
         obj = existing_exams.get(k)
         if obj is None:
             obj = TTExam(
                 term_id=term.id,
+                exam_kind=kind,
                 code=item["code"],
                 course_code=item["course_code"],
                 course_name=item["course_name"],
@@ -808,6 +839,8 @@ def upsert_exam_workbook_into_term(
                 allowed_slot_codes=allowed,
                 fixed_day=fixed_day,
                 fixed_slot_code=fixed_slot_code,
+                rest_day_exception=rest_exc,
+                rest_day_exception_reason=rest_reason,
                 import_batch_id=import_batch_id,
             )
             obj.sections = sec_objs
@@ -821,6 +854,8 @@ def upsert_exam_workbook_into_term(
             obj.allowed_slot_codes = allowed
             obj.fixed_day = fixed_day
             obj.fixed_slot_code = fixed_slot_code
+            obj.rest_day_exception = rest_exc
+            obj.rest_day_exception_reason = rest_reason
             obj.import_batch_id = import_batch_id
             obj.sections = sec_objs
             obj.invigilators = inv_objs
@@ -832,14 +867,14 @@ def upsert_exam_workbook_into_term(
             db.scalars(
                 select(TTExamPlacement.exam_id)
                 .join(TTVersion, TTExamPlacement.version_id == TTVersion.id)
-                .where(TTVersion.term_id == term.id)
+                .where(TTVersion.term_id == term.id, TTVersion.exam_kind == kind)
             )
         )
         ref_slot_ids = set(
             db.scalars(
                 select(TTExamPlacement.slot_id)
                 .join(TTVersion, TTExamPlacement.version_id == TTVersion.id)
-                .where(TTVersion.term_id == term.id)
+                .where(TTVersion.term_id == term.id, TTVersion.exam_kind == kind)
             )
         )
         for k, ex_obj in list(existing_exams.items()):
@@ -1043,14 +1078,26 @@ def _title_slug(norm_title: str, *, max_len: int = 20) -> str:
     return _fit_tokens(abbrev_tokens, max_len)
 
 
-def derive_exams_from_offerings(db: Session, term: TTTerm) -> dict[str, Any]:
+def derive_exams_from_offerings(
+    db: Session, term: TTTerm, *, exam_kind: str = "mid"
+) -> dict[str, Any]:
     """Derive one exam per (section, course) with a lecture offering, detecting common courses.
 
     Groups exams sharing the same ``course_code`` across 2+ sections
     (``grouping_reason = "same_code"``) and cross-department courses sharing
     identical normalized ``course_title`` across 2+ sections
     (``grouping_reason = "same_title"``) cleanly via union-find.
+    Also detects cross-year common groups whose years have conflicting usual times.
     """
+    from .repository import get_exam_kind_config
+
+    kind = normalize_exam_kind(exam_kind)
+    kind_cfg = get_exam_kind_config(term, kind)
+    year_usual_slots = normalize_year_usual_slots(
+        kind_cfg.get("year_usual_slots")
+        if kind_cfg.get("year_usual_slots") is not None
+        else DEFAULT_BDU_YEAR_USUAL_SLOTS
+    )
     offerings = list(
         db.scalars(
             select(TTOffering)
@@ -1062,7 +1109,7 @@ def derive_exams_from_offerings(db: Session, term: TTTerm) -> dict[str, Any]:
             .order_by(TTOffering.id)
         )
     )
-    seating_ratio = float((term.default_settings or {}).get("seating_ratio", 1.0))
+    seating_ratio = float(kind_cfg.get("seating_ratio", 1.0))
 
     # Collect unique (section_code, course_code) pairs from lecture / lec_tut offerings
     pairs: dict[tuple[str, str], tuple[TTSection, str, str]] = {}
@@ -1176,13 +1223,58 @@ def derive_exams_from_offerings(db: Session, term: TTTerm) -> dict[str, Any]:
             }
         )
 
+    # Detect cross-year common exam groups so the officer can pick their time right away
+    cg_buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for it in items:
+        if it["common_group"]:
+            cg_buckets[normalize_key(it["common_group"])].append(it)
+    cross_year_common_groups: list[dict[str, Any]] = []
+    for gk in sorted(cg_buckets):
+        members = cg_buckets[gk]
+        secs_by_year: dict[int, list[str]] = defaultdict(list)
+        for m in members:
+            yr = int(m["year"] or 0)
+            if yr > 0:
+                for sc in m["section_codes"]:
+                    if sc not in secs_by_year[yr]:
+                        secs_by_year[yr].append(sc)
+        years = sorted(secs_by_year)
+        if len(years) <= 1:
+            continue
+        usual_by_year: dict[str, str | None] = {}
+        distinct_usual: list[str] = []
+        for yr in years:
+            u = usual_time_for_year(yr, year_usual_slots)
+            usual_by_year[str(yr)] = u
+            if u and u not in distinct_usual:
+                distinct_usual.append(u)
+        has_conflict = len(distinct_usual) > 1
+        cross_year_common_groups.append(
+            {
+                "common_group": members[0]["common_group"],
+                "exam_codes": [m["code"] for m in members],
+                "course_codes": sorted({m["course_code"] for m in members}),
+                "course_names": sorted({m["course_name"] for m in members}),
+                "years": years,
+                "sections_by_year": {str(yr): sorted(secs) for yr, secs in sorted(secs_by_year.items())},
+                "usual_times_by_year": usual_by_year,
+                "distinct_usual_times": distinct_usual,
+                "has_time_conflict": has_conflict,
+                "chosen_slot_codes": [],
+                "chosen_slot_code": None,
+                "needs_officer_choice": has_conflict,
+            }
+        )
+
     return {
         "term_id": term.id,
+        "exam_kind": kind,
         "counts": {
             "exams": len(items),
             "sections": len({it["section_codes"][0] for it in items}),
             "common_groups": len(common_groups_used),
         },
+        "cross_year_common_groups": cross_year_common_groups,
         "exams": items,
     }
 
@@ -1288,18 +1380,59 @@ def analyze_bdu_flat_exam_sheet(
     *,
     term_sections: list[TTSection],
     term_rooms: list[TTRoom],
-    default_duration: int = 90,
+    default_duration: int | None = None,
     use_ethiopian_clock: bool = True,
     expected_year: int | None = None,
+    exam_kind: str = "mid",
+    year_usual_slots: tuple[tuple[str, str], ...] = DEFAULT_BDU_YEAR_USUAL_SLOTS,
+    period_start: str | None = None,
+    period_end: str | None = None,
 ) -> dict[str, Any]:
-    """Parse a BDU flat mid-exam schedule sheet, detect quirks/typos/swapped dates, and validate clashes."""
+    """Parse a BDU flat mid/final exam schedule sheet and validate clashes, rest days, times, and dates."""
+    kind = normalize_exam_kind(exam_kind)
+    effective_duration = (
+        int(default_duration)
+        if default_duration is not None
+        else (180 if kind == "final" else 90)
+    )
     issues: list[dict[str, Any]] = []
+
+    period_start_ed: EthiopianDate | None = None
+    period_end_ed: EthiopianDate | None = None
+    if period_start and period_start.strip():
+        try:
+            period_start_ed = parse_ethiopian_date(period_start.strip())
+        except ValueError as exc:
+            issues.append(
+                {
+                    "severity": "error",
+                    "row": 0,
+                    "column": "Date",
+                    "kind": "invalid_period_bound",
+                    "rule_label": "Invalid exam period start",
+                    "message": f"Exam period start '{period_start}': {exc}",
+                }
+            )
+    if period_end and period_end.strip():
+        try:
+            period_end_ed = parse_ethiopian_date(period_end.strip())
+        except ValueError as exc:
+            issues.append(
+                {
+                    "severity": "error",
+                    "row": 0,
+                    "column": "Date",
+                    "kind": "invalid_period_bound",
+                    "rule_label": "Invalid exam period end",
+                    "message": f"Exam period end '{period_end}': {exc}",
+                }
+            )
 
     def add_issue(
         severity: str,
         row: int,
         column: str,
-        kind: str,
+        kind_code: str,
         message: str,
         *,
         rows: list[int] | None = None,
@@ -1309,11 +1442,11 @@ def analyze_bdu_flat_exam_sheet(
             "severity": severity,
             "row": row,
             "column": column,
-            "kind": kind,
+            "kind": kind_code,
             "rule_label": (
-                rule_label(kind)
-                if kind in _KNOWN_RULE_LABELS
-                else kind.replace("_", " ").capitalize()
+                rule_label(kind_code)
+                if kind_code in _KNOWN_RULE_LABELS
+                else kind_code.replace("_", " ").capitalize()
             ),
             "message": message,
         }
@@ -1329,9 +1462,10 @@ def analyze_bdu_flat_exam_sheet(
         add_issue("error", 0, "", "workbook_error", f"Could not open Excel file: {exc}")
         return {
             "ok": False,
+            "exam_kind": kind,
             "rows_parsed": 0,
             "schedule_year": expected_year,
-            "exam_duration_minutes": default_duration,
+            "exam_duration_minutes": effective_duration,
             "issues": issues,
             "violations": [],
             "unchecked_rows": [],
@@ -1372,9 +1506,10 @@ def analyze_bdu_flat_exam_sheet(
             )
             return {
                 "ok": False,
+                "exam_kind": kind,
                 "rows_parsed": 0,
                 "schedule_year": expected_year,
-                "exam_duration_minutes": default_duration,
+                "exam_duration_minutes": effective_duration,
                 "issues": issues,
                 "violations": [],
                 "unchecked_rows": [],
@@ -1618,24 +1753,115 @@ def analyze_bdu_flat_exam_sheet(
                         "Sunday exams are not allowed (Saturday is allowed).",
                     )
 
-        # Off-month date warning against dominant exam month (e.g. 10/7/2019 among Hidar/month 3)
+        # Dates outside the exam period (explicit bounds when provided, else dominant month / window)
         dominant_month = valid_months.most_common(1)[0][0] if valid_months else None
-        if dominant_month is not None and valid_months[dominant_month] >= 3:
-            dom_name = ETHIOPIAN_MONTHS_EN[dominant_month - 1]
+        if period_start_ed is not None or period_end_ed is not None:
+            bounds_lbl = (
+                f"{format_ethiopian_short(period_start_ed) if period_start_ed else '…'} to "
+                f"{format_ethiopian_short(period_end_ed) if period_end_ed else '…'}"
+            )
             for item in parsed_rows:
                 if not item["date_valid"] or item["eth_date"] is None:
                     continue
                 ed = item["eth_date"]
+                if (period_start_ed is not None and ethiopian_days_between(period_start_ed, ed) < 0) or (
+                    period_end_ed is not None and ethiopian_days_between(ed, period_end_ed) < 0
+                ):
+                    add_issue(
+                        "error",
+                        item["row"],
+                        "Date",
+                        "date_outside_exam_period",
+                        f"Row {item['row']} ({item['human_section']}, {item['course_code']}): "
+                        f"Date '{item['day_label']}' is outside the exam period ({bounds_lbl}).",
+                    )
+        elif dominant_month is not None and valid_months[dominant_month] >= 3:
+            dom_name = ETHIOPIAN_MONTHS_EN[dominant_month - 1]
+            in_dom_jdns = sorted(
+                ethiopian_to_jdn(item["eth_date"])
+                for item in parsed_rows
+                if item["date_valid"]
+                and item["eth_date"] is not None
+                and item["eth_date"].month == dominant_month
+            )
+            dom_min_jdn = in_dom_jdns[0] if in_dom_jdns else None
+            dom_max_jdn = in_dom_jdns[-1] if in_dom_jdns else None
+            for item in parsed_rows:
+                if not item["date_valid"] or item["eth_date"] is None:
+                    continue
+                ed = item["eth_date"]
+                jdn = ethiopian_to_jdn(ed)
                 if ed.month != dominant_month:
                     row_m_name = ETHIOPIAN_MONTHS_EN[ed.month - 1]
+                    if kind == "final":
+                        add_issue(
+                            "error",
+                            item["row"],
+                            "Date",
+                            "date_outside_exam_period",
+                            f"Row {item['row']} ({item['human_section']}, {item['course_code']}): "
+                            f"Date '{item['day_label']}' ({row_m_name}, month {ed.month}) is outside "
+                            f"the main exam period ({dom_name}, month {dominant_month}).",
+                        )
+                    else:
+                        add_issue(
+                            "warning",
+                            item["row"],
+                            "Date",
+                            "off_month_date",
+                            f"Row {item['row']}: Unusual month — date '{item['day_label']}' is in "
+                            f"{row_m_name} (month {ed.month}), while most of the sheet is in "
+                            f"{dom_name} (month {dominant_month}).",
+                        )
+                elif (
+                    kind == "final"
+                    and dom_min_jdn is not None
+                    and dom_max_jdn is not None
+                    and (dom_max_jdn - dom_min_jdn) > 25
+                ):
+                    med_jdn = in_dom_jdns[len(in_dom_jdns) // 2]
+                    if abs(jdn - med_jdn) > 21:
+                        add_issue(
+                            "error",
+                            item["row"],
+                            "Date",
+                            "date_outside_exam_period",
+                            f"Row {item['row']} ({item['human_section']}, {item['course_code']}): "
+                            f"Date '{item['day_label']}' is more than 3 weeks away from the main exam window.",
+                        )
+
+        # Unusual exam time per year (Year 2 = 8:00, Year 3+ = 2:30, 4:00 exception-only)
+        if kind == "final" and year_usual_slots:
+            for item in parsed_rows:
+                if item["start_minute"] is None:
+                    continue
+                yr = item["year"]
+                t_disp = item["time_display"]
+                is_exc_4 = int(item["start_minute"]) == EXCEPTION_ONLY_START_MINUTE
+                usual_spec = usual_time_for_year(yr, year_usual_slots) if yr is not None else None
+                usual_min = (
+                    parse_clock_spec(usual_spec, use_ethiopian_clock=use_ethiopian_clock)
+                    if usual_spec
+                    else None
+                )
+                if is_exc_4:
+                    usual_note = f" (usual for {_ordinal(yr)} year is {usual_spec})" if (yr and usual_spec) else ""
                     add_issue(
                         "warning",
                         item["row"],
-                        "Date",
-                        "off_month_date",
-                        f"Row {item['row']}: Unusual month — date '{item['day_label']}' is in "
-                        f"{row_m_name} (month {ed.month}), while most of the sheet is in "
-                        f"{dom_name} (month {dominant_month}).",
+                        "Time",
+                        "unusual_time",
+                        f"Row {item['row']} ({item['human_section']}, {item['course_code']}): "
+                        f"Time {t_disp} is an exception-only slot{usual_note}.",
+                    )
+                elif usual_min is not None and int(item["start_minute"]) != usual_min:
+                    add_issue(
+                        "warning",
+                        item["row"],
+                        "Time",
+                        "unusual_time",
+                        f"Row {item['row']} ({item['human_section']}, {item['course_code']}): "
+                        f"Unusual time {t_disp} for {_ordinal(yr)} year (usual time is {usual_spec}).",
                     )
 
         # Collapse repeated Excel-datetime formatting warnings into ONE summary line
@@ -1705,7 +1931,7 @@ def analyze_bdu_flat_exam_sheet(
                     order=item["start_minute"] or 0,
                     row=item["row"],
                     start_minute=item["start_minute"],
-                    duration_minutes=default_duration,
+                    duration_minutes=effective_duration,
                 )
                 slot_time_by_key[sk_slot] = item["time_display"]
             rk = normalize_key(item["room_code"])
@@ -1762,10 +1988,18 @@ def analyze_bdu_flat_exam_sheet(
         slots_sorted = tuple(sorted(slots_by_code.values(), key=lambda s: (s.order, s.code)))
         exam_data = ExamImportData(
             settings=ExamSettings(
-                title="Imported BDU Exam Schedule",
+                title=(
+                    "Imported BDU Final Exam Schedule"
+                    if kind == "final"
+                    else "Imported BDU Mid-Exam Schedule"
+                ),
+                exam_kind=kind,
                 exam_days=tuple(days_ordered),
-                exam_duration_minutes=default_duration,
+                exam_duration_minutes=effective_duration,
+                min_rest_days=1 if kind == "final" else 0,
+                min_rest_days_hard=(kind == "final"),
                 use_ethiopian_clock=use_ethiopian_clock,
+                year_usual_slots=(),  # time checks already reported cleanly in issues[] above
             ),
             slots=slots_sorted,
             rooms=rooms_in_mem,
@@ -1796,6 +2030,13 @@ def analyze_bdu_flat_exam_sheet(
                 return (
                     f"{r0['sec_display']} has {len(refs)} exams on {r0['day_label']} "
                     f"({names}); at most one exam per section per day is allowed."
+                )
+            if v_kind == "min_rest_days" and len(refs) >= 2:
+                a, b = refs[0], refs[1]
+                return (
+                    f"{a['sec_display']} has no free rest day between "
+                    f"{_human_exam_ref(a)} ({a['day_label']}) and "
+                    f"{_human_exam_ref(b)} ({b['day_label']}); finals require at least 1 free day."
                 )
             if v_kind == "sunday_exam" and refs:
                 r0 = refs[0]
@@ -1844,9 +2085,10 @@ def analyze_bdu_flat_exam_sheet(
 
         return {
             "ok": len(enriched_violations) == 0 and not any(i["severity"] == "error" for i in issues),
+            "exam_kind": kind,
             "rows_parsed": len(parsed_rows),
             "schedule_year": schedule_year,
-            "exam_duration_minutes": default_duration,
+            "exam_duration_minutes": effective_duration,
             "issues": issues,
             "violations": enriched_violations,
             "unchecked_rows": unchecked_rows,
@@ -1872,6 +2114,10 @@ _KNOWN_RULE_LABELS = frozenset(
         "slot",
         "allowed_slot",
         "fixed_slot",
+        "exception_slot_unapproved",
+        "year_usual_time",
+        "unusual_time",
+        "date_outside_exam_period",
         "sunday_exam",
         "room",
         "room_capacity",

@@ -102,6 +102,9 @@ export function ExamMoveModal({
   const [targetSlot, setTargetSlot] = useState<string>(exam.slot_code || examSlots[0]?.code || "");
   const [targetRoom, setTargetRoom] = useState<string>(exam.room_code || "");
   const [moveCommonGroup, setMoveCommonGroup] = useState<boolean>(hasCommonGroup);
+  const [allowRestDayException, setAllowRestDayException] = useState<boolean>(false);
+  const [allowTimeException, setAllowTimeException] = useState<boolean>(false);
+  const [exceptionReason, setExceptionReason] = useState<string>("");
 
   const [swapSearch, setSwapSearch] = useState<string>("");
   const [swapTargetCode, setSwapTargetCode] = useState<string>("");
@@ -224,6 +227,9 @@ export function ExamMoveModal({
         target_slot_code: targetSlot,
         target_room_code: targetRoom,
         ...(hasCommonGroup ? { move_common_group: moveCommonGroup } : {}),
+        ...(allowRestDayException ? { allow_rest_day_exception: true } : {}),
+        ...(allowTimeException ? { allow_time_exception: true } : {}),
+        ...(exceptionReason.trim() ? { exception_reason: exceptionReason.trim() } : {}),
       }),
     onSuccess: handleAdjustResponse,
     onError: (err) => setErrorState(extractApiError(err)),
@@ -234,6 +240,9 @@ export function ExamMoveModal({
       swapExamPlacements(versionId, {
         exam_code_a: exam.exam_code,
         exam_code_b: swapTargetCode,
+        ...(allowRestDayException ? { allow_rest_day_exception: true } : {}),
+        ...(allowTimeException ? { allow_time_exception: true } : {}),
+        ...(exceptionReason.trim() ? { exception_reason: exceptionReason.trim() } : {}),
       }),
     onSuccess: handleAdjustResponse,
     onError: (err) => setErrorState(extractApiError(err)),
@@ -406,6 +415,54 @@ export function ExamMoveModal({
                 </div>
               </div>
             )}
+
+            {errorState &&
+              errorState.violations.some((v) =>
+                ["min_rest_days", "year_usual_time", "exception_slot_unapproved"].includes(v.kind)
+              ) && (
+                <div className="inset-band stack" style={{ gap: 8 }} data-testid="exam-move-exception-box">
+                  <strong style={{ fontSize: "0.875rem" }}>
+                    Officer Exception Override (shown clearly before publishing)
+                  </strong>
+                  {errorState.violations.some((v) => v.kind === "min_rest_days") && (
+                    <label className="check-chip">
+                      <input
+                        type="checkbox"
+                        checked={allowRestDayException}
+                        disabled={busy}
+                        onChange={(e) => setAllowRestDayException(e.target.checked)}
+                      />
+                      <span>Approve rest-day exception for this exam</span>
+                    </label>
+                  )}
+                  {errorState.violations.some((v) =>
+                    ["year_usual_time", "exception_slot_unapproved"].includes(v.kind)
+                  ) && (
+                    <label className="check-chip">
+                      <input
+                        type="checkbox"
+                        checked={allowTimeException}
+                        disabled={busy}
+                        onChange={(e) => setAllowTimeException(e.target.checked)}
+                      />
+                      <span>Approve unusual exam time / 4:00 exception</span>
+                    </label>
+                  )}
+                  {(allowRestDayException || allowTimeException) && (
+                    <div className="field">
+                      <label htmlFor="exam-move-exc-reason">Reason (optional)</label>
+                      <input
+                        id="exam-move-exc-reason"
+                        className="input"
+                        value={exceptionReason}
+                        disabled={busy}
+                        onChange={(e) => setExceptionReason(e.target.value)}
+                        placeholder="e.g. Approved by department head"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
 
             {mode === "move" ? (
               <div

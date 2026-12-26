@@ -64,6 +64,7 @@ def _latest_published_version(
     term_id: int | None,
     *,
     schedule_type: str = "class",
+    exam_kind: str | None = None,
     faculty_id: int | None = None,
 ) -> TTVersion | None:
     stmt = (
@@ -74,26 +75,47 @@ def _latest_published_version(
     )
     if term_id is not None:
         stmt = stmt.where(TTVersion.term_id == term_id)
+    if exam_kind is not None and schedule_type == "exam":
+        stmt = stmt.where(TTVersion.exam_kind == exam_kind)
     if faculty_id is not None:
         stmt = stmt.where(TTTerm.faculty_id == faculty_id)
     return db.scalar(stmt)
 
 
-def _list_public_faculties(db: Session, *, schedule_type: str) -> list[dict[str, Any]]:
-    published_versions = list(
-        db.scalars(
-            select(TTVersion)
-            .options(selectinload(TTVersion.term).selectinload(TTTerm.faculty))
-            .where(TTVersion.schedule_type == schedule_type, TTVersion.status == "published")
-            .order_by(TTVersion.published_at.desc(), TTVersion.id.desc())
-        )
+def _published_exam_kinds_for_faculty(db: Session, faculty_id: int | None) -> list[str]:
+    stmt = (
+        select(TTVersion.exam_kind)
+        .join(TTTerm, TTVersion.term_id == TTTerm.id)
+        .where(TTVersion.schedule_type == "exam", TTVersion.status == "published")
     )
-    # Pick the latest published version per faculty.
+    if faculty_id is not None:
+        stmt = stmt.where(TTTerm.faculty_id == faculty_id)
+    kinds = {str(k or "mid") for k in db.scalars(stmt) if k}
+    ordered = [k for k in ("mid", "final") if k in kinds]
+    return ordered or sorted(kinds)
+
+
+def _list_public_faculties(
+    db: Session, *, schedule_type: str, exam_kind: str | None = None
+) -> list[dict[str, Any]]:
+    stmt = (
+        select(TTVersion)
+        .options(selectinload(TTVersion.term).selectinload(TTTerm.faculty))
+        .where(TTVersion.schedule_type == schedule_type, TTVersion.status == "published")
+        .order_by(TTVersion.published_at.desc(), TTVersion.id.desc())
+    )
+    if exam_kind is not None and schedule_type == "exam":
+        stmt = stmt.where(TTVersion.exam_kind == exam_kind)
+    published_versions = list(db.scalars(stmt))
+    # Pick the latest published version per faculty, tracking all published exam kinds.
     by_faculty: dict[int, tuple[Faculty, TTVersion]] = {}
+    kinds_by_faculty: dict[int, set[str]] = {}
     for ver in published_versions:
         term = ver.term
         if term is None or term.faculty is None or not term.faculty.is_active:
             continue
+        if schedule_type == "exam":
+            kinds_by_faculty.setdefault(term.faculty_id, set()).add(ver.exam_kind or "mid")
         if term.faculty_id not in by_faculty:
             by_faculty[term.faculty_id] = (term.faculty, ver)
 
@@ -127,14 +149,16 @@ def _list_public_faculties(db: Session, *, schedule_type: str) -> list[dict[str,
                     .distinct()
                 )
             )
-        out.append(
-            {
-                "code": faculty.code,
-                "name": faculty.name,
-                "short_name": faculty.short_name,
-                "departments_count": len(dept_ids),
-            }
-        )
+        entry: dict[str, Any] = {
+            "code": faculty.code,
+            "name": faculty.name,
+            "short_name": faculty.short_name,
+            "departments_count": len(dept_ids),
+        }
+        if schedule_type == "exam":
+            f_kinds = kinds_by_faculty.get(faculty.id, set())
+            entry["available_exam_kinds"] = [k for k in ("mid", "final") if k in f_kinds]
+        out.append(entry)
     return sorted(out, key=lambda item: item["name"])
 
 
@@ -157,9 +181,18 @@ def list_public_faculties(db: Session = Depends(get_db)) -> list[dict[str, Any]]
 
 
 @public_router.get("/exams/faculties")
-def list_public_exam_faculties(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def list_public_exam_faculties(
+    exam_kind: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
     """List active faculties that have at least one published exam schedule."""
-    return _list_public_faculties(db, schedule_type="exam")
+    norm_kind = exam_kind.strip().casefold() if exam_kind and exam_kind.strip() else None
+    if norm_kind is not None and norm_kind not in {"mid", "final"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="exam_kind must be 'mid' or 'final'.",
+        )
+    return _list_public_faculties(db, schedule_type="exam", exam_kind=norm_kind)
 
 
 @public_router.get("/departments")
@@ -338,14 +371,22 @@ def get_public_section_timetable(
 def list_public_exam_departments(
     term_id: int | None = Query(default=None),
     faculty_code: str | None = Query(default=None),
+    exam_kind: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """List departments & sections that have exams in a published exam schedule (no auth)."""
+    norm_kind = exam_kind.strip().casefold() if exam_kind and exam_kind.strip() else None
+    if norm_kind is not None and norm_kind not in {"mid", "final"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="exam_kind must be 'mid' or 'final'.",
+        )
     faculty_filter = _resolve_faculty_filter(db, faculty_code)
     version = _latest_published_version(
         db,
         term_id,
         schedule_type="exam",
+        exam_kind=norm_kind,
         faculty_id=faculty_filter.id if faculty_filter is not None else None,
     )
     if version is None:
@@ -358,6 +399,9 @@ def list_public_exam_departments(
         select(TTTerm).options(selectinload(TTTerm.faculty)).where(TTTerm.id == version.term_id)
     )
     faculty_info = _faculty_payload(term.faculty if term else None)
+    available_kinds = _published_exam_kinds_for_faculty(
+        db, term.faculty_id if term else None
+    )
 
     exam_data = load_exam_version_data(db, version)
     placements = load_exam_version_placements(db, version.id)
@@ -391,6 +435,8 @@ def list_public_exam_departments(
                 "code": dept.code,
                 "name": dept.name,
                 "faculty": faculty_info,
+                "exam_kind": version.exam_kind or "mid",
+                "available_exam_kinds": available_kinds,
                 "sections": [],
             },
         )
@@ -411,14 +457,22 @@ def get_public_section_exams(
     section_code: str,
     term_id: int | None = Query(default=None),
     faculty_code: str | None = Query(default=None),
+    exam_kind: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Return the published read-only exam list for one section (strictly NO invigilators/teachers/internal fields)."""
+    norm_kind = exam_kind.strip().casefold() if exam_kind and exam_kind.strip() else None
+    if norm_kind is not None and norm_kind not in {"mid", "final"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="exam_kind must be 'mid' or 'final'.",
+        )
     faculty_filter = _resolve_faculty_filter(db, faculty_code)
     version = _latest_published_version(
         db,
         term_id,
         schedule_type="exam",
+        exam_kind=norm_kind,
         faculty_id=faculty_filter.id if faculty_filter is not None else None,
     )
     if version is None:
@@ -429,6 +483,9 @@ def get_public_section_exams(
 
     term = db.scalar(
         select(TTTerm).options(selectinload(TTTerm.faculty)).where(TTTerm.id == version.term_id)
+    )
+    available_kinds = _published_exam_kinds_for_faculty(
+        db, term.faculty_id if term else None
     )
     dept_stmt = select(TTDepartment).where(TTDepartment.code == department_code.strip().upper())
     if term is not None:
@@ -502,6 +559,8 @@ def get_public_section_exams(
         "term_name": term.name if term else "",
         "academic_year": term.academic_year if term else "",
         "semester": term.semester if term else "",
+        "exam_kind": version.exam_kind or "mid",
+        "available_exam_kinds": available_kinds,
         "faculty": _faculty_payload(term.faculty if term else None),
         "department": {"code": dept.code, "name": dept.name},
         "section": {

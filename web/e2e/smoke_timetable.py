@@ -168,6 +168,14 @@ def main() -> None:
                 page.get_by_text("derived from class offerings").wait_for(timeout=15_000)
 
                 page.get_by_role("tab", name="Schedule & Versions").click()
+                # Computing has cross-year Discrete Mathematics (Years 2 & 3); officer chooses 4:00 EC (EX4)
+                cg_panel = page.get_by_test_id("cross-year-common-panel")
+                cg_panel.wait_for(timeout=10_000)
+                dm_select = cg_panel.get_by_label("Choose time for CMN-DISC-MATH")
+                dm_select.select_option("EX4")
+                dm_select.locator("xpath=..").get_by_role("button", name="Apply Time").click()
+                cg_panel.get_by_text("All times set").wait_for(timeout=10_000)
+
                 page.get_by_label("Time Limit (seconds)").fill("20")
                 page.get_by_role("button", name="Generate Exam Schedule").click()
                 page.get_by_test_id("exam-job-panel").get_by_text("done", exact=True).wait_for(timeout=60_000)

@@ -1,8 +1,9 @@
 """Pure manual adjustment helpers for exam schedules (move, swap).
 
-Every adjustment re-runs the independent exam validator and returns both the new
-placements and the full ValidationReport with rule kind names. Nothing is
-mutated in place and no violation is ever hidden.
+Every adjustment re-runs the independent exam validator and returns the new
+placements, any updated officer-approved exceptions in ``data``, and the full
+ValidationReport with rule kind names. Nothing is mutated in place and no
+violation is ever hidden.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ class ExamAdjustResult:
 
     placements: tuple[ExamPlacement, ...]
     report: ValidationReport
+    updated_data: ExamImportData | None = None
 
     @property
     def ok(self) -> bool:
@@ -70,12 +72,18 @@ def move_exam(
     target_room_code: str,
     *,
     move_common_group: bool = False,
+    allow_rest_day_exception: bool = False,
+    allow_time_exception: bool = False,
+    exception_reason: str = "",
 ) -> ExamAdjustResult:
     """Move one exam (and optionally its common-course partners) and re-validate.
 
-    When ``move_common_group=True`` and the exam has a ``common_group``, all other
-    exams sharing that normalized group move to ``(target_day, target_slot_code)``
-    while keeping their own rooms unchanged.
+    Officer-only exceptions:
+      - ``allow_rest_day_exception=True`` records ``rest_day_exception=True`` on
+        the moved exam(s) so the officer can explicitly override a final rest-day
+        gap (still surfaces before publishing).
+      - ``allow_time_exception=True`` explicitly approves placing the moved
+        exam(s) into ``target_slot_code`` (e.g. ``4:00`` or non-usual year time).
     """
     exams_by_key = {normalize_key(e.code): e for e in data.exams}
     target_key = normalize_key(exam_code)
@@ -85,13 +93,18 @@ def move_exam(
 
     idx = _find_exam_placement_index(placements, exam_code)
     updated = list(placements)
+    clean_day = target_day.strip()
+    clean_slot = target_slot_code.strip()
+    clean_room = target_room_code.strip()
+
     updated[idx] = replace(
         updated[idx],
-        day=target_day.strip(),
-        slot_code=target_slot_code.strip(),
-        room_code=target_room_code.strip(),
+        day=clean_day,
+        slot_code=clean_slot,
+        room_code=clean_room,
     )
 
+    affected_keys: set[str] = {target_key}
     if move_common_group and exam.common_group and exam.common_group.strip():
         cg_key = normalize_key(exam.common_group)
         for i, p in enumerate(updated):
@@ -101,13 +114,48 @@ def move_exam(
             if other is not None and other.common_group and normalize_key(other.common_group) == cg_key:
                 updated[i] = replace(
                     p,
-                    day=target_day.strip(),
-                    slot_code=target_slot_code.strip(),
+                    day=clean_day,
+                    slot_code=clean_slot,
                 )
+                affected_keys.add(normalize_key(other.code))
 
-    new_placements = _sort_exam_placements(data, updated)
-    report = validate_exams(data, new_placements)
-    return ExamAdjustResult(placements=new_placements, report=report)
+    effective_data = data
+    if allow_rest_day_exception or allow_time_exception:
+        reason_clean = exception_reason.strip()
+        new_exams = []
+        for ex_item in data.exams:
+            if normalize_key(ex_item.code) in affected_keys:
+                next_allowed = ex_item.allowed_slot_codes
+                if allow_time_exception and clean_slot:
+                    existing = list(ex_item.allowed_slot_codes)
+                    if not any(normalize_key(c) == normalize_key(clean_slot) for c in existing):
+                        existing.append(clean_slot)
+                    next_allowed = tuple(existing)
+                new_exams.append(
+                    replace(
+                        ex_item,
+                        allowed_slot_codes=next_allowed,
+                        rest_day_exception=(
+                            True if allow_rest_day_exception else ex_item.rest_day_exception
+                        ),
+                        rest_day_exception_reason=(
+                            reason_clean or ex_item.rest_day_exception_reason or "Approved by officer during manual move"
+                            if allow_rest_day_exception
+                            else ex_item.rest_day_exception_reason
+                        ),
+                    )
+                )
+            else:
+                new_exams.append(ex_item)
+        effective_data = replace(data, exams=tuple(new_exams))
+
+    new_placements = _sort_exam_placements(effective_data, updated)
+    report = validate_exams(effective_data, new_placements)
+    return ExamAdjustResult(
+        placements=new_placements,
+        report=report,
+        updated_data=effective_data if effective_data is not data else None,
+    )
 
 
 def swap_exams(
@@ -115,12 +163,18 @@ def swap_exams(
     placements: tuple[ExamPlacement, ...],
     exam_code_a: str,
     exam_code_b: str,
+    *,
+    allow_rest_day_exception: bool = False,
+    allow_time_exception: bool = False,
+    exception_reason: str = "",
 ) -> ExamAdjustResult:
     """Swap ``(day, slot_code, room_code)`` between two placed exams and re-validate."""
     exams_by_key = {normalize_key(e.code): e for e in data.exams}
-    if normalize_key(exam_code_a) not in exams_by_key:
+    ka = normalize_key(exam_code_a)
+    kb = normalize_key(exam_code_b)
+    if ka not in exams_by_key:
         raise ValueError(f"Unknown exam '{exam_code_a}'.")
-    if normalize_key(exam_code_b) not in exams_by_key:
+    if kb not in exams_by_key:
         raise ValueError(f"Unknown exam '{exam_code_b}'.")
 
     idx_a = _find_exam_placement_index(placements, exam_code_a)
@@ -144,6 +198,43 @@ def swap_exams(
         room_code=pa.room_code,
     )
 
-    new_placements = _sort_exam_placements(data, updated)
-    report = validate_exams(data, new_placements)
-    return ExamAdjustResult(placements=new_placements, report=report)
+    effective_data = data
+    if allow_rest_day_exception or allow_time_exception:
+        reason_clean = exception_reason.strip()
+        target_slot_by_key = {ka: pb.slot_code, kb: pa.slot_code}
+        new_exams = []
+        for ex_item in data.exams:
+            ek = normalize_key(ex_item.code)
+            if ek in target_slot_by_key:
+                next_allowed = ex_item.allowed_slot_codes
+                t_slot = target_slot_by_key[ek]
+                if allow_time_exception and t_slot:
+                    existing = list(ex_item.allowed_slot_codes)
+                    if not any(normalize_key(c) == normalize_key(t_slot) for c in existing):
+                        existing.append(t_slot)
+                    next_allowed = tuple(existing)
+                new_exams.append(
+                    replace(
+                        ex_item,
+                        allowed_slot_codes=next_allowed,
+                        rest_day_exception=(
+                            True if allow_rest_day_exception else ex_item.rest_day_exception
+                        ),
+                        rest_day_exception_reason=(
+                            reason_clean or ex_item.rest_day_exception_reason or "Approved by officer during manual swap"
+                            if allow_rest_day_exception
+                            else ex_item.rest_day_exception_reason
+                        ),
+                    )
+                )
+            else:
+                new_exams.append(ex_item)
+        effective_data = replace(data, exams=tuple(new_exams))
+
+    new_placements = _sort_exam_placements(effective_data, updated)
+    report = validate_exams(effective_data, new_placements)
+    return ExamAdjustResult(
+        placements=new_placements,
+        report=report,
+        updated_data=effective_data if effective_data is not data else None,
+    )

@@ -870,7 +870,7 @@ export function VersionViewerPage() {
               : `_${examExcelLayout}`;
         triggerBlobDownload(
           blob,
-          `exam_timetable_v${version.version_number}${suffix}.${format === "pdf" ? "pdf" : "xlsx"}`
+          `${version.exam_kind === "final" ? "final" : "mid"}_exam_timetable_v${version.version_number}${suffix}.${format === "pdf" ? "pdf" : "xlsx"}`
         );
         setExamExportFormat(null);
       } else {
@@ -981,7 +981,9 @@ export function VersionViewerPage() {
             </Link>
           </div>
           <h1 className="page-title" style={{ marginBottom: 4 }}>
-            {isExam ? "Exam" : "Class"} Timetable — Version v{version.version_number}
+            {isExam
+              ? `${version.exam_kind === "final" ? "Final" : "Mid-"} Exam Schedule — Version v${version.version_number}`
+              : `Class Timetable — Version v${version.version_number}`}
           </h1>
           <div className="row" style={{ fontSize: "0.875rem", color: "var(--text-secondary)", gap: 10 }}>
             <span
@@ -992,6 +994,14 @@ export function VersionViewerPage() {
               {version.status === "published" && <span className="status-dot" />}
               {version.status}
             </span>
+            {isExam && version.exam_duration_minutes && (
+              <span className="badge badge-neutral mono">{version.exam_duration_minutes} min</span>
+            )}
+            {isExam && version.min_rest_days_hard && (version.min_rest_days ?? 0) > 0 && (
+              <span className="badge badge-neutral">
+                ≥ {version.min_rest_days} free day{version.min_rest_days === 1 ? "" : "s"}
+              </span>
+            )}
             {(() => {
               const q = formatSolverQuality(version.solver_status);
               return (
@@ -1126,7 +1136,9 @@ export function VersionViewerPage() {
             <div className="action-hint">
               {isPublished
                 ? "Published — live on the public student page and locked against edits."
-                : "Publishing makes this version live for students and locks it against edits."}
+                : isExam && (version.exceptions?.total_count ?? 0) > 0
+                  ? `Review ${version.exceptions!.total_count} officer exception(s) below before publishing.`
+                  : "Publishing makes this version live for students and locks it against edits."}
             </div>
           )}
         </div>
@@ -2006,12 +2018,176 @@ export function VersionViewerPage() {
           </div>
         </>
       ) : (
-        /* Exam Schedule Grid / Table */
-        <section
-          className="card"
-          aria-labelledby="exam-grid-heading"
-          data-guide-target="exam-viewer-grid"
-        >
+        /* Exam Schedule Grid / Table + Officer Exceptions & Room Stability Summaries */
+        <>
+          {version.exceptions && version.exceptions.total_count > 0 && (
+            <section
+              className="card"
+              aria-labelledby="exam-exceptions-heading"
+              data-testid="exam-exceptions-panel"
+            >
+              <div className="card-header" style={{ marginBottom: 10 }}>
+                <div>
+                  <h2 id="exam-exceptions-heading" className="card-title">
+                    Officer Exceptions ({version.exceptions.total_count}) — Review Before Publishing
+                  </h2>
+                  <p className="card-desc">
+                    Explicit officer-approved rest-day and unusual-time exceptions included in this schedule
+                  </p>
+                </div>
+                <span className="badge badge-warning">
+                  {version.exceptions.total_count} exception{version.exceptions.total_count === 1 ? "" : "s"}
+                </span>
+              </div>
+
+              {version.exceptions.rest_day_exceptions.length > 0 && (
+                <div style={{ marginBottom: version.exceptions.unusual_time_exceptions.length > 0 ? 14 : 0 }}>
+                  <h3 style={{ margin: "0 0 8px", fontSize: "0.9375rem", fontWeight: 600 }}>
+                    Rest-Day Exceptions ({version.exceptions.rest_day_exceptions.length})
+                  </h3>
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Section</th>
+                          <th>First Exam</th>
+                          <th>Next Exam</th>
+                          <th>Free Days</th>
+                          <th>Officer Reason</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {version.exceptions.rest_day_exceptions.map((item, idx) => (
+                          <tr key={`re-${idx}`}>
+                            <td className="mono">{item.section_code}</td>
+                            <td>
+                              {item.first_course} <span className="mono">({item.first_day})</span>
+                            </td>
+                            <td>
+                              {item.second_course} <span className="mono">({item.second_day})</span>
+                            </td>
+                            <td>
+                              <span className="badge badge-warning">
+                                {item.free_days} (required {item.required_free_days})
+                              </span>
+                            </td>
+                            <td>{item.reason}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {version.exceptions.unusual_time_exceptions.length > 0 && (
+                <div>
+                  <h3 style={{ margin: "0 0 8px", fontSize: "0.9375rem", fontWeight: 600 }}>
+                    Unusual Time / 4:00 Exceptions ({version.exceptions.unusual_time_exceptions.length})
+                  </h3>
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Course</th>
+                          <th>Section(s)</th>
+                          <th>Date &amp; Time</th>
+                          <th>Detail</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {version.exceptions.unusual_time_exceptions.map((item, idx) => (
+                          <tr key={`ut-${idx}`}>
+                            <td>
+                              <strong className="mono">{item.course_code}</strong> — {item.course_name}
+                            </td>
+                            <td className="mono">{item.section_codes.join(", ")}</td>
+                            <td className="mono">
+                              {item.day} · {item.time}
+                            </td>
+                            <td>{item.reason}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {version.room_summary && version.room_summary.sections_total > 0 && (
+            <section
+              className="card"
+              aria-labelledby="exam-rooms-stability-heading"
+              data-testid="exam-room-stability-panel"
+            >
+              <div className="card-header" style={{ marginBottom: version.room_summary.sections_moved > 0 ? 10 : 0 }}>
+                <div>
+                  <h2 id="exam-rooms-stability-heading" className="card-title">
+                    Room Stability Per Section
+                  </h2>
+                  <p className="card-desc">
+                    {version.room_summary.sections_moved === 0
+                      ? `All ${version.room_summary.sections_single_room} section(s) keep one single room across all their exams.`
+                      : `${version.room_summary.sections_single_room} of ${version.room_summary.sections_total} section(s) keep one room; ${version.room_summary.sections_moved} section(s) move rooms for specific exams below.`}
+                  </p>
+                </div>
+                <span
+                  className={`badge ${
+                    version.room_summary.sections_moved === 0 ? "badge-success" : "badge-warning"
+                  }`}
+                >
+                  {version.room_summary.sections_moved === 0
+                    ? `All ${version.room_summary.sections_single_room} keep 1 room`
+                    : `${version.room_summary.sections_moved} section(s) moved`}
+                </span>
+              </div>
+
+              {version.room_summary.sections_moved > 0 && (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Section</th>
+                        <th>Usual Room</th>
+                        <th>Moved Exam</th>
+                        <th>Date &amp; Time</th>
+                        <th>Assigned Room</th>
+                        <th>Why It Moved</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {version.room_summary.section_rooms
+                        .filter((s) => s.moved_exams.length > 0)
+                        .flatMap((s) =>
+                          s.moved_exams.map((m, idx) => (
+                            <tr key={`${s.section_code}-${m.exam_code}-${idx}`}>
+                              <td className="mono">{s.section_code}</td>
+                              <td className="mono">{m.primary_room}</td>
+                              <td>
+                                <strong className="mono">{m.course_code}</strong> — {m.course_name}
+                              </td>
+                              <td className="mono">
+                                {m.day} · {m.time}
+                              </td>
+                              <td className="mono">{m.room_code}</td>
+                              <td>{m.reason}</td>
+                            </tr>
+                          ))
+                        )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          <section
+            className="card"
+            aria-labelledby="exam-grid-heading"
+            data-guide-target="exam-viewer-grid"
+          >
           <div className="card-header" style={{ flexWrap: "wrap", gap: 12, marginBottom: 12 }}>
             <h2 id="exam-grid-heading" className="card-title">
               Exam Schedule Grid ({examPlacements.length} exams placed)
@@ -2375,6 +2551,7 @@ export function VersionViewerPage() {
             </div>
           )}
         </section>
+        </>
       )}
 
       {/* Accessible Keyboard "Move to..." Picker Modal */}

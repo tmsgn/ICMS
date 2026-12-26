@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarOff, ChevronDown, ChevronUp, Printer } from "lucide-react";
-import { api, ApiError } from "../api/client";
+import { api, ApiError, type ExamKind } from "../api/client";
 import { PublicLayout } from "../components/PublicLayout";
 import { EmptyState, useDocumentTitle } from "../components/ui";
 import { formatLocalDate } from "../utils/datetime";
@@ -14,6 +14,10 @@ export function PublicExamPage() {
   const [selectedFacultyCode, setSelectedFacultyCode] = useState<string>(
     () => searchParams.get("faculty") ?? ""
   );
+  const [selectedExamKind, setSelectedExamKind] = useState<ExamKind | undefined>(() => {
+    const raw = searchParams.get("kind");
+    return raw === "mid" || raw === "final" ? raw : undefined;
+  });
   const [selectedDeptCode, setSelectedDeptCode] = useState<string>(
     () => searchParams.get("dept") ?? ""
   );
@@ -35,6 +39,17 @@ export function PublicExamPage() {
       ? selectedFacultyCode
       : faculties[0].code
     : undefined;
+  const activeFacultyObj = faculties.find((f) => f.code === effectiveFacultyCode) ?? null;
+  const availableExamKinds: ExamKind[] =
+    activeFacultyObj?.available_exam_kinds && activeFacultyObj.available_exam_kinds.length > 0
+      ? activeFacultyObj.available_exam_kinds
+      : [];
+  const effectiveExamKind: ExamKind | undefined =
+    availableExamKinds.length > 0
+      ? selectedExamKind && availableExamKinds.includes(selectedExamKind)
+        ? selectedExamKind
+        : availableExamKinds[0]
+      : selectedExamKind;
 
   useEffect(() => {
     if (faculties.length === 0) return;
@@ -52,8 +67,14 @@ export function PublicExamPage() {
     (facultiesQuery.isSuccess && (!hasFaculties || Boolean(effectiveFacultyCode)));
 
   const deptsQuery = useQuery({
-    queryKey: ["public", "exams", "departments", effectiveFacultyCode ?? null],
-    queryFn: () => api.listPublicExamDepartments(effectiveFacultyCode),
+    queryKey: [
+      "public",
+      "exams",
+      "departments",
+      effectiveFacultyCode ?? null,
+      effectiveExamKind ?? null,
+    ],
+    queryFn: () => api.listPublicExamDepartments(effectiveFacultyCode, undefined, effectiveExamKind),
     enabled: deptsEnabled,
     retry: false,
   });
@@ -87,11 +108,14 @@ export function PublicExamPage() {
   useEffect(() => {
     if (!activeDept || !activeSection) return;
     const currentFaculty = searchParams.get("faculty") ?? "";
+    const currentKind = searchParams.get("kind") ?? "";
     const currentDept = searchParams.get("dept") ?? "";
     const currentSection = searchParams.get("section") ?? "";
     const nextFaculty = effectiveFacultyCode ?? "";
+    const nextKind = effectiveExamKind ?? "";
     if (
       currentFaculty === nextFaculty &&
+      currentKind === nextKind &&
       currentDept === activeDept.code &&
       currentSection === activeSection.code
     ) {
@@ -99,10 +123,11 @@ export function PublicExamPage() {
     }
     const next = new URLSearchParams();
     if (nextFaculty) next.set("faculty", nextFaculty);
+    if (nextKind) next.set("kind", nextKind);
     next.set("dept", activeDept.code);
     next.set("section", activeSection.code);
     setSearchParams(next, { replace: true });
-  }, [effectiveFacultyCode, activeDept, activeSection, searchParams, setSearchParams]);
+  }, [effectiveFacultyCode, effectiveExamKind, activeDept, activeSection, searchParams, setSearchParams]);
 
   const examsQuery = useQuery({
     queryKey: [
@@ -110,11 +135,18 @@ export function PublicExamPage() {
       "exams",
       "section",
       effectiveFacultyCode ?? null,
+      effectiveExamKind ?? null,
       selectedDeptCode,
       selectedSectionCode,
     ],
     queryFn: () =>
-      api.getPublicSectionExams(selectedDeptCode, selectedSectionCode, effectiveFacultyCode),
+      api.getPublicSectionExams(
+        selectedDeptCode,
+        selectedSectionCode,
+        effectiveFacultyCode,
+        undefined,
+        effectiveExamKind
+      ),
     enabled: Boolean(selectedDeptCode && selectedSectionCode),
     retry: false,
   });
@@ -223,6 +255,28 @@ export function PublicExamPage() {
             )}
 
             <div className="public-picker-fields">
+              {availableExamKinds.length > 1 && (
+                <div className="field">
+                  <label htmlFor="public-exam-kind">Exam Period</label>
+                  <select
+                    id="public-exam-kind"
+                    className="select"
+                    value={effectiveExamKind ?? availableExamKinds[0]}
+                    onChange={(e) => {
+                      setSelectedExamKind(e.target.value as ExamKind);
+                      setSelectedDeptCode("");
+                      setSelectedSectionCode("");
+                    }}
+                  >
+                    {availableExamKinds.map((k) => (
+                      <option key={k} value={k}>
+                        {k === "final" ? "Final Exam" : "Mid-Exam"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {hasFaculties && (
                 <div className="field">
                   <label htmlFor="public-exam-faculty">Faculty</label>
@@ -354,10 +408,17 @@ export function PublicExamPage() {
                     )}
                   </p>
                 </div>
-                <span className="badge badge-success no-print">
-                  <span className="status-dot" aria-hidden="true" />
-                  Published
-                </span>
+                <div className="row no-print" style={{ gap: 8 }}>
+                  {examsQuery.data.exam_kind && (
+                    <span className="badge badge-primary">
+                      {examsQuery.data.exam_kind === "final" ? "Final Exam" : "Mid-Exam"}
+                    </span>
+                  )}
+                  <span className="badge badge-success">
+                    <span className="status-dot" aria-hidden="true" />
+                    Published
+                  </span>
+                </div>
               </div>
 
               {examRows.length === 0 ? (

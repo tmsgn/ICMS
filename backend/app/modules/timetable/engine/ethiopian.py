@@ -52,7 +52,10 @@ WEEKDAY_NAMES_EN: tuple[str, ...] = (
 _ETH_EPOCH_OFFSET = 1723856
 _GREG_ORDINAL_JDN_OFFSET = 1721425
 
-_ETH_DATE_RE = re.compile(r"^\s*(\d{1,2})\s*[/\-]\s*(\d{1,2})\s*[/\-]\s*(\d+)\s*$")
+_ETH_DATE_RE = re.compile(
+    r"^\s*(\d{1,2})\s*[/\-]\s*(\d{1,2})\s*[/\-]\s*(\d+)\s*(?:E\.?\s*C\.?)?\s*$",
+    re.IGNORECASE,
+)
 _ISO_DATE_RE = re.compile(r"^\s*(\d{4})-(\d{1,2})-(\d{1,2})\s*$")
 _CLOCK_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})(?::00)?\s*(?:EC|ec)?\s*$")
 

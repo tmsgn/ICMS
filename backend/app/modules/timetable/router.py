@@ -66,7 +66,19 @@ from .engine.ethiopian import (
     parse_western_clock,
     try_parse_ethiopian_date,
 )
-from .engine.exam import move_exam, solve_exams, swap_exams, validate_exams
+from .engine.exam import (
+    DEFAULT_BDU_YEAR_USUAL_SLOTS,
+    EXCEPTION_ONLY_START_MINUTE,
+    analyze_exam_schedule,
+    find_cross_year_common_groups,
+    move_exam,
+    normalize_exam_kind,
+    normalize_year_usual_slots,
+    solve_exams,
+    swap_exams,
+    validate_exams,
+    year_usual_slots_dict,
+)
 from .engine.feasibility import compute_feasible_moves, resolve_pair_window
 from .engine.keys import normalize_key
 from .engine.models import Placement
@@ -126,6 +138,7 @@ from .models import (
 from .repository import (
     CrossFacultyConflictError,
     bump_version_revision,
+    get_exam_kind_config,
     get_next_redo_row,
     get_next_undo_row,
     load_exam_version_data,
@@ -144,6 +157,7 @@ from .repository import (
     serialize_exam_import_data,
     serialize_version_history,
     unpublish_version,
+    update_exam_kind_config,
     version_last_modified_token,
 )
 from .template import template_bytes
@@ -254,13 +268,14 @@ DEFAULT_TERM_SETTINGS: dict[str, Any] = {
     "allow_cross_band_sessions": False,
     "one_lab_per_half_day": True,
     "random_seed": None,
-    # Exam scheduling settings (Stage E2)
+    # Exam scheduling settings
     "exam_duration_minutes": 90,
-    "w_exam_room_stability": 30,
+    "w_exam_room_stability": 100,
     "min_rest_days": 0,
     "min_rest_days_hard": False,
     "seating_ratio": 1.0,
     "use_ethiopian_clock": True,
+    "year_usual_slots": {"2": "8:00", "3+": "2:30"},
 }
 
 
@@ -297,6 +312,7 @@ class CreateTermRequest(BaseModel):
 class GenerateRequest(BaseModel):
     time_limit_seconds: int | None = None
     random_seed: int | None = None
+    exam_kind: Literal["mid", "final"] | None = None
 
 
 class LecturerResolutionItem(BaseModel):
@@ -344,11 +360,14 @@ class TermSettingsPayload(BaseModel):
     one_lab_per_half_day: bool = True
     random_seed: int | None = Field(default=None, ge=0, le=2_147_483_646)
     exam_duration_minutes: int = Field(default=90, ge=30, le=360)
-    w_exam_room_stability: int = Field(default=30, ge=0, le=1000)
+    w_exam_room_stability: int = Field(default=100, ge=0, le=1000)
     min_rest_days: int = Field(default=0, ge=0, le=7)
     min_rest_days_hard: bool = False
     seating_ratio: float = Field(default=1.0, ge=0.25, le=2.0)
     use_ethiopian_clock: bool = True
+    year_usual_slots: dict[str, str] = Field(
+        default_factory=lambda: {"2": "8:00", "3+": "2:30"}
+    )
 
 
 class TermSettingsUpdateRequest(BaseModel):
@@ -372,6 +391,7 @@ class TermSettingsUpdateRequest(BaseModel):
     min_rest_days_hard: bool | None = None
     seating_ratio: float | None = Field(default=None, ge=0.25, le=2.0)
     use_ethiopian_clock: bool | None = None
+    year_usual_slots: dict[str, str] | None = None
 
 
 class TermSettingsResponse(BaseModel):
@@ -410,6 +430,7 @@ class ExamSlotIn(BaseModel):
     start_time: str | None = None
     start_minute: int | None = Field(default=None, ge=0, le=1439)
     duration_minutes: int | None = Field(default=None, ge=15, le=480)
+    is_exception_only: bool | None = None
 
 
 class ExamInvigilatorIn(BaseModel):
@@ -428,21 +449,36 @@ class ExamItemIn(BaseModel):
     allowed_slots: list[str] = Field(default_factory=list)
     fixed_day: str | None = None
     fixed_slot_code: str | None = None
+    rest_day_exception: bool = False
+    rest_day_exception_reason: str = ""
 
 
 class ExamSetupRequest(BaseModel):
+    exam_kind: Literal["mid", "final"] | None = None
     exam_days: list[str] = Field(default_factory=lambda: ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"])
+    exam_duration_minutes: int | None = Field(default=None, ge=30, le=360)
+    min_rest_days: int | None = Field(default=None, ge=0, le=7)
+    min_rest_days_hard: bool | None = None
+    year_usual_slots: dict[str, str] | None = None
     slots: list[ExamSlotIn]
     invigilators: list[ExamInvigilatorIn] = Field(default_factory=list)
     exams: list[ExamItemIn]
 
 
+class CommonGroupTimeRequest(BaseModel):
+    common_group: str = Field(min_length=1, max_length=64)
+    slot_code: str = Field(min_length=1, max_length=64)
+    exam_kind: Literal["mid", "final"] | None = None
+
+
 class FromOfferingsConfirmRequest(BaseModel):
+    exam_kind: Literal["mid", "final"] | None = None
     excluded_codes: list[str] = Field(default_factory=list)
     common_group_overrides: dict[str, str] = Field(default_factory=dict)
     allowed_slots_overrides: dict[str, list[str]] = Field(default_factory=dict)
     fixed_day_overrides: dict[str, str | None] = Field(default_factory=dict)
     fixed_slot_overrides: dict[str, str | None] = Field(default_factory=dict)
+    common_group_slot_choices: dict[str, str] = Field(default_factory=dict)
 
 
 class ExamMoveRequest(BaseModel):
@@ -451,11 +487,17 @@ class ExamMoveRequest(BaseModel):
     target_slot_code: str
     target_room_code: str
     move_common_group: bool = False
+    allow_rest_day_exception: bool = False
+    allow_time_exception: bool = False
+    exception_reason: str = ""
 
 
 class ExamSwapRequest(BaseModel):
     exam_code_a: str
     exam_code_b: str
+    allow_rest_day_exception: bool = False
+    allow_time_exception: bool = False
+    exception_reason: str = ""
 
 
 class TermRoomUpsertRequest(BaseModel):
@@ -1219,11 +1261,13 @@ def _run_exam_solve_job(
     session_factory: sessionmaker,
     job_id: int,
     term_id: int,
+    exam_kind: str,
     time_limit_seconds: int,
     seed: int,
     actor_id: int,
     cancel_event: threading.Event,
 ) -> None:
+    kind = normalize_exam_kind(exam_kind)
     try:
         with session_factory() as db:
             job = db.get(TTGenerationJob, job_id)
@@ -1237,7 +1281,7 @@ def _run_exam_solve_job(
             job.status = "running"
             job.started_at = _utcnow()
             db.commit()
-            data = load_term_exam_data(db, term_id)
+            data = load_term_exam_data(db, term_id, exam_kind=kind)
 
         result = solve_exams(
             data,
@@ -1264,7 +1308,11 @@ def _run_exam_solve_job(
             if result.status not in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"} or not result.placements:
                 job.status = "failed"
                 job.diagnostics = list(result.diagnostics)
-                job.error_message = result.diagnostics[0] if result.diagnostics else f"Solver returned {result.status}."
+                if not data.exams and not job.diagnostics:
+                    job.diagnostics = [
+                        f"No {kind} exams are configured for this term. Derive or add exams before generating."
+                    ]
+                job.error_message = job.diagnostics[0] if job.diagnostics else f"Solver returned {result.status}."
                 job.finished_at = _utcnow()
                 db.commit()
                 return
@@ -1274,6 +1322,7 @@ def _run_exam_solve_job(
                 term_id,
                 result,
                 report,
+                exam_kind=kind,
                 settings_snapshot=job.settings_snapshot,
                 exam_snapshot=serialize_exam_import_data(data),
                 created_by=actor_id,
@@ -1453,6 +1502,7 @@ def get_job_status(
         "job_id": job.id,
         "term_id": job.term_id,
         "schedule_type": job.schedule_type,
+        "exam_kind": job.exam_kind or ("mid" if job.schedule_type == "exam" else None),
         "status": job.status,
         "seed": job.seed,
         "version_id": job.version_id,
@@ -1492,17 +1542,17 @@ def cancel_job(
 def list_versions(
     term_id: int,
     schedule_type: str = Query(default="class"),
+    exam_kind: Literal["mid", "final"] | None = Query(default=None),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     _get_term_for_user(db, term_id, user)
-    versions = list(
-        db.scalars(
-            select(TTVersion)
-            .where(TTVersion.term_id == term_id, TTVersion.schedule_type == schedule_type)
-            .order_by(TTVersion.version_number)
-        )
+    stmt = select(TTVersion).where(
+        TTVersion.term_id == term_id, TTVersion.schedule_type == schedule_type
     )
+    if schedule_type == "exam" and exam_kind is not None:
+        stmt = stmt.where(TTVersion.exam_kind == normalize_exam_kind(exam_kind))
+    versions = list(db.scalars(stmt.order_by(TTVersion.exam_kind, TTVersion.version_number)))
     version_ids = [v.id for v in versions]
     violation_counts: dict[int, int] = {}
     if version_ids:
@@ -1517,6 +1567,7 @@ def list_versions(
             "id": v.id,
             "term_id": v.term_id,
             "schedule_type": v.schedule_type,
+            "exam_kind": (v.exam_kind or "mid") if v.schedule_type == "exam" else None,
             "version_number": v.version_number,
             "status": v.status,
             "seed": v.seed,
@@ -1546,6 +1597,8 @@ def get_version(
     )
     exam_days_out: list[str] | None = None
     exam_slots_out: list[dict[str, Any]] | None = None
+    exam_analytics: dict[str, Any] | None = None
+    exam_meta: dict[str, Any] | None = None
     if version.schedule_type == "exam":
         data = load_exam_version_data(db, version)
         exam_data = data
@@ -1573,6 +1626,8 @@ def get_version(
                     "section_codes": list(ex.section_codes) if ex else [],
                     "common_group": ex.common_group if ex else "",
                     "invigilators": list(ex.invigilators) if ex else [],
+                    "rest_day_exception": bool(ex.rest_day_exception) if ex else False,
+                    "rest_day_exception_reason": ex.rest_day_exception_reason if ex else "",
                     "day": p.day,
                     "slot_code": p.slot_code,
                     "slot_label": sl.label if sl else p.slot_code,
@@ -1581,9 +1636,22 @@ def get_version(
             )
         exam_days_out = list(exam_data.settings.exam_days)
         exam_slots_out = [
-            {"code": s.code, "label": s.label, "order": s.order}
+            {
+                "code": s.code,
+                "label": s.label,
+                "order": s.order,
+                "is_exception_only": bool(s.is_exception_only),
+            }
             for s in sorted(exam_data.slots, key=lambda s: (s.order, s.code))
         ]
+        exam_analytics = analyze_exam_schedule(exam_data, tuple(raw_exam_placements))
+        exam_meta = {
+            "exam_kind": version.exam_kind or exam_data.settings.exam_kind or "mid",
+            "exam_duration_minutes": exam_data.settings.exam_duration_minutes,
+            "min_rest_days": exam_data.settings.min_rest_days,
+            "min_rest_days_hard": exam_data.settings.min_rest_days_hard,
+            "year_usual_slots": year_usual_slots_dict(exam_data.settings.year_usual_slots),
+        }
     else:
         data = load_term_import_data(db, version.term_id)
         placements = [
@@ -1595,6 +1663,7 @@ def get_version(
         "id": version.id,
         "term_id": version.term_id,
         "schedule_type": version.schedule_type,
+        "exam_kind": (version.exam_kind or "mid") if version.schedule_type == "exam" else None,
         "version_number": version.version_number,
         "status": version.status,
         "seed": version.seed,
@@ -1619,6 +1688,10 @@ def get_version(
     if exam_days_out is not None:
         resp["exam_days"] = exam_days_out
         resp["exam_slots"] = exam_slots_out
+    if exam_meta is not None:
+        resp.update(exam_meta)
+    if exam_analytics is not None:
+        resp.update(exam_analytics)
     return resp
 
 
@@ -2801,11 +2874,13 @@ def list_term_exam_import_batches(
 async def preview_exam_workbook(
     term_id: int,
     file: UploadFile = File(...),
+    exam_kind: Literal["mid", "final"] = Query(default="mid"),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Upload and preview a 4-sheet Exam Excel workbook before committing."""
     term = _get_term_for_user(db, term_id, user)
+    kind = normalize_exam_kind(exam_kind)
     raw = await file.read()
     filename = file.filename or ""
     try:
@@ -2827,11 +2902,12 @@ async def preview_exam_workbook(
         )
     )
     term_rooms = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term_id)))
+    kind_cfg = get_exam_kind_config(term, kind)
     parsed = read_exam_workbook(
         raw,
         term_sections=term_sections,
         term_rooms=term_rooms,
-        term_settings=term.default_settings or {},
+        term_settings=kind_cfg,
     )
     errors = [issue.as_dict() for issue in parsed.errors]
     warnings = [issue.as_dict() for issue in parsed.warnings]
@@ -2841,8 +2917,13 @@ async def preview_exam_workbook(
         filename=filename,
         uploaded_by=user.id,
         status="preview",
-        counts={**parsed.counts, "term_id": term_id},
-        preview_payload={"term_id": term_id, "ok": parsed.ok, "workbook_hex": raw.hex()},
+        counts={**parsed.counts, "term_id": term_id, "exam_kind": kind},
+        preview_payload={
+            "term_id": term_id,
+            "exam_kind": kind,
+            "ok": parsed.ok,
+            "workbook_hex": raw.hex(),
+        },
         expires_at=_utcnow() + timedelta(minutes=core_settings.IMPORT_PREVIEW_TTL_MINUTES),
     )
     db.add(batch)
@@ -2851,6 +2932,7 @@ async def preview_exam_workbook(
     return {
         "batch_id": batch.id,
         "term_id": term_id,
+        "exam_kind": kind,
         "status": batch.status,
         "ok": parsed.ok,
         "counts": parsed.counts,
@@ -2867,6 +2949,7 @@ def confirm_exam_workbook(
     term_id: int,
     batch_id: int,
     allow_delete: bool = Query(default=False),
+    exam_kind: Literal["mid", "final"] | None = Query(default=None),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -2893,6 +2976,7 @@ def confirm_exam_workbook(
 
     from sqlalchemy.orm import selectinload
 
+    kind = normalize_exam_kind(exam_kind or payload.get("exam_kind") or "mid")
     raw = bytes.fromhex(payload["workbook_hex"])
     term_sections = list(
         db.scalars(
@@ -2906,7 +2990,7 @@ def confirm_exam_workbook(
         raw,
         term_sections=term_sections,
         term_rooms=term_rooms,
-        term_settings=term.default_settings or {},
+        term_settings=get_exam_kind_config(term, kind),
     )
     if not parsed.ok:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Exam workbook is invalid.")
@@ -2915,6 +2999,7 @@ def confirm_exam_workbook(
         db,
         term,
         parsed,
+        exam_kind=kind,
         import_batch_id=batch.id,
         allow_delete=allow_delete,
     )
@@ -2930,12 +3015,18 @@ def confirm_exam_workbook(
         action="exam_import_commit",
         entity_type="timetable_exam_workbook",
         entity_id=batch.id,
-        details={"term_id": term_id, "filename": batch.filename, "counts": merged_counts},
+        details={
+            "term_id": term_id,
+            "exam_kind": kind,
+            "filename": batch.filename,
+            "counts": merged_counts,
+        },
     )
     db.commit()
     return {
         "batch_id": batch.id,
         "term_id": term_id,
+        "exam_kind": kind,
         "status": batch.status,
         "counts": merged_counts,
         "warnings": warnings,
@@ -2984,12 +3075,13 @@ def cancel_exam_workbook(
 @router.post("/terms/{term_id}/exams/from-offerings/preview")
 def preview_exams_from_offerings(
     term_id: int,
+    exam_kind: Literal["mid", "final"] = Query(default="mid"),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Preview an exam list derived from the term's class lecture offerings (does not save)."""
     term = _get_term_for_user(db, term_id, user)
-    return derive_exams_from_offerings(db, term)
+    return derive_exams_from_offerings(db, term, exam_kind=exam_kind)
 
 
 @router.post("/terms/{term_id}/exams/from-offerings/confirm")
@@ -2997,58 +3089,123 @@ def confirm_exams_from_offerings(
     term_id: int,
     payload: FromOfferingsConfirmRequest | None = None,
     allow_delete: bool = Query(default=False),
+    exam_kind: Literal["mid", "final"] = Query(default="mid"),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Commit the exam list derived from class lecture offerings into the term."""
     term = _get_term_for_user(db, term_id, user)
-    derived = derive_exams_from_offerings(db, term)
+    kind = normalize_exam_kind((payload.exam_kind if payload and payload.exam_kind else None) or exam_kind)
+    derived = derive_exams_from_offerings(db, term, exam_kind=kind)
     if not derived["exams"]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No class lecture offerings found on this term to derive exams from.",
         )
 
-    cfg = term.default_settings or {}
-    existing_days = list(cfg.get("exam_days") or [])
+    kind_cfg = get_exam_kind_config(term, kind)
+    existing_days = list(kind_cfg.get("exam_days") or [])
     if not existing_days:
-        existing_days = ["7/3/2019", "8/3/2019", "9/3/2019", "10/3/2019", "11/3/2019", "14/3/2019", "15/3/2019"]
+        if kind == "final":
+            # 12 non-Sunday Ethiopian days in Tir 2019 (04/05..17/05 skipping Sundays 09/05 & 16/05)
+            existing_days = [
+                "4/5/2019",
+                "5/5/2019",
+                "6/5/2019",
+                "7/5/2019",
+                "8/5/2019",
+                "10/5/2019",
+                "11/5/2019",
+                "12/5/2019",
+                "13/5/2019",
+                "14/5/2019",
+                "15/5/2019",
+                "17/5/2019",
+            ]
+        else:
+            # 7 non-Sunday Ethiopian days in Hidar 2019 (skipping Sunday 13/3/2019)
+            existing_days = [
+                "7/3/2019",
+                "8/3/2019",
+                "9/3/2019",
+                "10/3/2019",
+                "11/3/2019",
+                "14/3/2019",
+                "15/3/2019",
+            ]
     existing_slots = list(
         db.scalars(
             select(TTExamSlot)
-            .where(TTExamSlot.term_id == term_id)
+            .where(TTExamSlot.term_id == term_id, TTExamSlot.exam_kind == kind)
             .order_by(TTExamSlot.sort_order, TTExamSlot.id)
         )
     )
-    slots_payload = (
-        [
+    if existing_slots:
+        slots_payload = [
             {
                 "code": s.code,
                 "label": s.label,
                 "sort_order": s.sort_order,
                 "start_minute": s.start_minute,
                 "duration_minutes": s.duration_minutes,
+                "is_exception_only": bool(s.is_exception_only),
             }
             for s in existing_slots
         ]
-        if existing_slots
-        else [
+    elif kind == "final":
+        slots_payload = [
+            {
+                "code": "AM",
+                "label": "Morning (2:30-5:30 EC)",
+                "sort_order": 0,
+                "start_minute": 510,
+                "duration_minutes": 180,
+                "is_exception_only": False,
+            },
+            {
+                "code": "EX4",
+                "label": "Late Morning Exception (4:00-7:00 EC)",
+                "sort_order": 1,
+                "start_minute": 600,
+                "duration_minutes": 180,
+                "is_exception_only": True,
+            },
+            {
+                "code": "PM",
+                "label": "Afternoon (8:00-11:00 EC)",
+                "sort_order": 2,
+                "start_minute": 840,
+                "duration_minutes": 180,
+                "is_exception_only": False,
+            },
+        ]
+    else:
+        slots_payload = [
             {
                 "code": "AM",
                 "label": "Morning (2:30-4:00 EC)",
                 "sort_order": 0,
                 "start_minute": 510,
                 "duration_minutes": 90,
+                "is_exception_only": False,
+            },
+            {
+                "code": "EX4",
+                "label": "Late Morning Exception (4:00-5:30 EC)",
+                "sort_order": 1,
+                "start_minute": 600,
+                "duration_minutes": 90,
+                "is_exception_only": True,
             },
             {
                 "code": "PM",
                 "label": "Afternoon (8:00-9:30 EC)",
-                "sort_order": 1,
+                "sort_order": 2,
                 "start_minute": 840,
                 "duration_minutes": 90,
+                "is_exception_only": False,
             },
         ]
-    )
 
     req = payload or FromOfferingsConfirmRequest()
     excluded_keys = {normalize_key(c) for c in req.excluded_codes if c.strip()}
@@ -3056,6 +3213,11 @@ def confirm_exams_from_offerings(
     allowed_ov = {
         normalize_key(k): [s.strip() for s in v if s.strip()]
         for k, v in req.allowed_slots_overrides.items()
+    }
+    cg_slot_choices = {
+        normalize_key(k): v.strip()
+        for k, v in req.common_group_slot_choices.items()
+        if k.strip() and v.strip()
     }
     fd_ov = {
         normalize_key(k): ((v or "").strip() or None)
@@ -3077,6 +3239,15 @@ def confirm_exams_from_offerings(
         updated = dict(item)
         if ek in cg_ov:
             updated["common_group"] = cg_ov[ek]
+        cg_key = normalize_key(str(updated.get("common_group") or ""))
+        if cg_key and cg_key in cg_slot_choices:
+            chosen_slot = cg_slot_choices[cg_key]
+            if normalize_key(chosen_slot) not in valid_slot_keys:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Unknown chosen slot '{chosen_slot}' for common group '{updated['common_group']}'.",
+                )
+            updated["allowed_slots"] = [chosen_slot]
         if ek in allowed_ov:
             for sc in allowed_ov[ek]:
                 if normalize_key(sc) not in valid_slot_keys:
@@ -3120,14 +3291,20 @@ def confirm_exams_from_offerings(
         ok=True,
         errors=[],
         warnings=[],
-        settings_updates={},
+        settings_updates={
+            "exam_duration_minutes": int(kind_cfg.get("exam_duration_minutes", 180 if kind == "final" else 90)),
+            "min_rest_days": int(kind_cfg.get("min_rest_days", 1 if kind == "final" else 0)),
+            "min_rest_days_hard": bool(kind_cfg.get("min_rest_days_hard", kind == "final")),
+        },
         exam_days=existing_days,
         slots=slots_payload,
         invigilators=[],
         exams=final_exams,
         counts=counts,
     )
-    applied = upsert_exam_workbook_into_term(db, term, parsed, allow_delete=allow_delete)
+    applied = upsert_exam_workbook_into_term(
+        db, term, parsed, exam_kind=kind, allow_delete=allow_delete
+    )
     warnings = list(applied.pop("warnings", []))
     log_audit(
         db,
@@ -3136,6 +3313,7 @@ def confirm_exams_from_offerings(
         entity_type="timetable_term",
         entity_id=term_id,
         details={
+            "exam_kind": kind,
             "counts": applied,
             "common_groups": counts["common_groups"],
             "excluded": len(derived["exams"]) - len(final_exams),
@@ -3144,6 +3322,7 @@ def confirm_exams_from_offerings(
     db.commit()
     return {
         "term_id": term_id,
+        "exam_kind": kind,
         "counts": {**applied, "common_groups": counts["common_groups"]},
         "warnings": warnings,
     }
@@ -3155,11 +3334,15 @@ async def validate_bdu_exam_sheet(
     file: UploadFile = File(...),
     save_as_draft: bool = Query(default=False),
     duration_minutes: int | None = Query(default=None, ge=15, le=480),
+    exam_kind: Literal["mid", "final"] = Query(default="mid"),
+    period_start: str | None = Query(default=None),
+    period_end: str | None = Query(default=None),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Validate a BDU flat mid-exam Excel sheet (read-only by default; optionally saves as a draft version)."""
+    """Validate a BDU flat mid/final exam Excel sheet (read-only by default; optionally saves as a draft version)."""
     term = _get_term_for_user(db, term_id, user)
+    kind = normalize_exam_kind(exam_kind)
     raw = await file.read()
     filename = file.filename or ""
     try:
@@ -3179,21 +3362,30 @@ async def validate_bdu_exam_sheet(
         )
     )
     term_rooms = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term_id)))
-    cfg = term.default_settings or {}
+    kind_cfg = get_exam_kind_config(term, kind)
     year_match = re.search(r"\b(19\d{2}|20\d{2})\b", term.academic_year or "")
     expected_year = int(year_match.group(1)) if year_match else None
     effective_duration = (
         duration_minutes
         if duration_minutes is not None
-        else int(cfg.get("exam_duration_minutes", 90))
+        else int(kind_cfg.get("exam_duration_minutes", 180 if kind == "final" else 90))
+    )
+    year_usual_slots = normalize_year_usual_slots(
+        kind_cfg.get("year_usual_slots")
+        if kind_cfg.get("year_usual_slots") is not None
+        else DEFAULT_BDU_YEAR_USUAL_SLOTS
     )
     result = analyze_bdu_flat_exam_sheet(
         raw,
         term_sections=term_sections,
         term_rooms=term_rooms,
         default_duration=effective_duration,
-        use_ethiopian_clock=bool(cfg.get("use_ethiopian_clock", True)),
+        use_ethiopian_clock=bool(kind_cfg.get("use_ethiopian_clock", True)),
         expected_year=expected_year,
+        exam_kind=kind,
+        year_usual_slots=year_usual_slots,
+        period_start=period_start,
+        period_end=period_end,
     )
 
     draft_version_id: int | None = None
@@ -3204,7 +3396,8 @@ async def validate_bdu_exam_sheet(
             result["exam_data"],
             result["placements"],
             result["violations"],
-            settings_snapshot=cfg,
+            exam_kind=kind,
+            settings_snapshot=kind_cfg,
             created_by=user.id,
         )
         draft_version_id = ver.id
@@ -3216,6 +3409,7 @@ async def validate_bdu_exam_sheet(
             entity_id=ver.id,
             details={
                 "term_id": term_id,
+                "exam_kind": kind,
                 "filename": filename,
                 "rows_parsed": result["rows_parsed"],
                 "violations": len(result["violations"]),
@@ -3226,6 +3420,7 @@ async def validate_bdu_exam_sheet(
 
     return {
         "term_id": term_id,
+        "exam_kind": kind,
         "filename": filename,
         "ok": result["ok"],
         "rows_parsed": result["rows_parsed"],
@@ -3255,25 +3450,26 @@ async def validate_bdu_exam_sheet(
 @router.get("/terms/{term_id}/exams/setup")
 def get_term_exams_setup(
     term_id: int,
+    exam_kind: Literal["mid", "final"] = Query(default="mid"),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Return the saved exam setup (days, slots, invigilators, exams) for a term."""
+    """Return the saved exam setup (days, slots, invigilators, exams, policy) for ``exam_kind``."""
     term = _get_term_for_user(db, term_id, user)
-
-    cfg = term.default_settings or {}
-    saved_days = cfg.get("exam_days")
+    kind = normalize_exam_kind(exam_kind)
+    kind_cfg = get_exam_kind_config(term, kind)
+    saved_days = kind_cfg.get("exam_days")
     slots = list(
         db.scalars(
             select(TTExamSlot)
-            .where(TTExamSlot.term_id == term_id)
+            .where(TTExamSlot.term_id == term_id, TTExamSlot.exam_kind == kind)
             .order_by(TTExamSlot.sort_order, TTExamSlot.id)
         )
     )
     invigs = list(
         db.scalars(
             select(TTExamInvigilator)
-            .where(TTExamInvigilator.term_id == term_id)
+            .where(TTExamInvigilator.term_id == term_id, TTExamInvigilator.exam_kind == kind)
             .order_by(TTExamInvigilator.name)
         )
     )
@@ -3283,15 +3479,30 @@ def get_term_exams_setup(
         db.scalars(
             select(TTExam)
             .options(selectinload(TTExam.sections), selectinload(TTExam.invigilators))
-            .where(TTExam.term_id == term_id)
+            .where(TTExam.term_id == term_id, TTExam.exam_kind == kind)
             .order_by(TTExam.id)
         )
     )
     has_setup = bool(saved_days is not None or slots or invigs or exams)
+    exam_data_for_check = load_term_exam_data(db, term_id, exam_kind=kind, include_external=False)
+    cross_year_groups = find_cross_year_common_groups(exam_data_for_check)
+
     return {
         "term_id": term_id,
+        "exam_kind": kind,
         "has_setup": has_setup,
         "exam_days": list(saved_days) if saved_days is not None else [],
+        "exam_duration_minutes": int(kind_cfg.get("exam_duration_minutes", 180 if kind == "final" else 90)),
+        "min_rest_days": int(kind_cfg.get("min_rest_days", 1 if kind == "final" else 0)),
+        "min_rest_days_hard": bool(kind_cfg.get("min_rest_days_hard", kind == "final")),
+        "year_usual_slots": year_usual_slots_dict(
+            normalize_year_usual_slots(
+                kind_cfg.get("year_usual_slots")
+                if kind_cfg.get("year_usual_slots") is not None
+                else DEFAULT_BDU_YEAR_USUAL_SLOTS
+            )
+        ),
+        "cross_year_common_groups": cross_year_groups,
         "slots": [
             {
                 "code": s.code,
@@ -3302,6 +3513,7 @@ def get_term_exams_setup(
                 if s.start_minute is not None
                 else None,
                 "duration_minutes": s.duration_minutes,
+                "is_exception_only": bool(s.is_exception_only),
             }
             for s in slots
         ],
@@ -3321,6 +3533,8 @@ def get_term_exams_setup(
                 "allowed_slots": list(e.allowed_slot_codes or []),
                 "fixed_day": e.fixed_day or None,
                 "fixed_slot_code": e.fixed_slot_code or None,
+                "rest_day_exception": bool(e.rest_day_exception),
+                "rest_day_exception_reason": e.rest_day_exception_reason or "",
             }
             for e in exams
         ],
@@ -3331,10 +3545,12 @@ def get_term_exams_setup(
 def setup_term_exams(
     term_id: int,
     payload: ExamSetupRequest,
+    exam_kind: Literal["mid", "final"] | None = Query(default=None),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     term = _get_term_for_user(db, term_id, user)
+    kind = normalize_exam_kind(exam_kind or payload.exam_kind or "mid")
 
     # Validate Ethiopian calendar date strings (keeping legacy 'Day N' labels backward-compatible)
     for raw_day in payload.exam_days:
@@ -3356,14 +3572,27 @@ def setup_term_exams(
                     ),
                 )
 
-    term.default_settings = {**(term.default_settings or {}), "exam_days": list(payload.exam_days)}
-    use_eth_clock = bool((term.default_settings or {}).get("use_ethiopian_clock", True))
+    cfg_updates: dict[str, Any] = {"exam_days": list(payload.exam_days)}
+    if payload.exam_duration_minutes is not None:
+        cfg_updates["exam_duration_minutes"] = int(payload.exam_duration_minutes)
+    if payload.min_rest_days is not None:
+        cfg_updates["min_rest_days"] = int(payload.min_rest_days)
+    if payload.min_rest_days_hard is not None:
+        cfg_updates["min_rest_days_hard"] = bool(payload.min_rest_days_hard)
+    if payload.year_usual_slots is not None:
+        cfg_updates["year_usual_slots"] = year_usual_slots_dict(
+            normalize_year_usual_slots(payload.year_usual_slots)
+        )
+    updated_cfg = update_exam_kind_config(term, kind, cfg_updates)
+    use_eth_clock = bool(updated_cfg.get("use_ethiopian_clock", True))
 
     warnings: list[str] = []
 
     existing_slots = {
         normalize_key(s.code): s
-        for s in db.scalars(select(TTExamSlot).where(TTExamSlot.term_id == term_id))
+        for s in db.scalars(
+            select(TTExamSlot).where(TTExamSlot.term_id == term_id, TTExamSlot.exam_kind == kind)
+        )
     }
     submitted_slot_keys: set[str] = set()
     for idx, slot in enumerate(payload.slots):
@@ -3383,15 +3612,22 @@ def setup_term_exams(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=f"Slot '{slot.code}': {exc}",
                 ) from exc
+        is_exc = (
+            bool(slot.is_exception_only)
+            if slot.is_exception_only is not None
+            else (start_min == EXCEPTION_ONLY_START_MINUTE)
+        )
         obj = existing_slots.get(k)
         if obj is None:
             obj = TTExamSlot(
                 term_id=term_id,
+                exam_kind=kind,
                 code=slot.code,
                 label=slot.label,
                 sort_order=order_val,
                 start_minute=start_min,
                 duration_minutes=slot.duration_minutes,
+                is_exception_only=is_exc,
             )
             db.add(obj)
             existing_slots[k] = obj
@@ -3400,10 +3636,16 @@ def setup_term_exams(
             obj.sort_order = order_val
             obj.start_minute = start_min
             obj.duration_minutes = slot.duration_minutes
+            obj.is_exception_only = is_exc
 
     existing_invigs = {
         normalize_key(i.name): i
-        for i in db.scalars(select(TTExamInvigilator).where(TTExamInvigilator.term_id == term_id))
+        for i in db.scalars(
+            select(TTExamInvigilator).where(
+                TTExamInvigilator.term_id == term_id,
+                TTExamInvigilator.exam_kind == kind,
+            )
+        )
     }
     submitted_invig_keys: set[str] = set()
     for inv in payload.invigilators:
@@ -3414,6 +3656,7 @@ def setup_term_exams(
         if obj is None:
             obj = TTExamInvigilator(
                 term_id=term_id,
+                exam_kind=kind,
                 name=inv.name,
                 available_days=list(inv.available_days),
                 campus_lecturer_id=campus_lec.id,
@@ -3432,7 +3675,9 @@ def setup_term_exams(
     }
     existing_exams = {
         normalize_key(e.code): e
-        for e in db.scalars(select(TTExam).where(TTExam.term_id == term_id))
+        for e in db.scalars(
+            select(TTExam).where(TTExam.term_id == term_id, TTExam.exam_kind == kind)
+        )
     }
     submitted_exam_keys: set[str] = set()
     for item in payload.exams:
@@ -3480,6 +3725,7 @@ def setup_term_exams(
         if obj is None:
             obj = TTExam(
                 term_id=term_id,
+                exam_kind=kind,
                 code=item.code,
                 course_code=item.course_code,
                 course_name=item.course_name,
@@ -3488,6 +3734,8 @@ def setup_term_exams(
                 allowed_slot_codes=allowed_codes or None,
                 fixed_day=fixed_day_val,
                 fixed_slot_code=fixed_slot_val,
+                rest_day_exception=bool(item.rest_day_exception),
+                rest_day_exception_reason=item.rest_day_exception_reason.strip(),
             )
             obj.sections = sec_objs
             obj.invigilators = inv_objs
@@ -3500,23 +3748,25 @@ def setup_term_exams(
             obj.allowed_slot_codes = allowed_codes or None
             obj.fixed_day = fixed_day_val
             obj.fixed_slot_code = fixed_slot_val
+            obj.rest_day_exception = bool(item.rest_day_exception)
+            obj.rest_day_exception_reason = item.rest_day_exception_reason.strip()
             obj.sections = sec_objs
             obj.invigilators = inv_objs
     db.flush()
 
-    # Sync removals without violating FK constraints from saved exam versions.
+    # Sync removals without violating FK constraints from saved exam versions of this kind.
     referenced_exam_ids = set(
         db.scalars(
             select(TTExamPlacement.exam_id)
             .join(TTVersion, TTExamPlacement.version_id == TTVersion.id)
-            .where(TTVersion.term_id == term_id)
+            .where(TTVersion.term_id == term_id, TTVersion.exam_kind == kind)
         )
     )
     referenced_slot_ids = set(
         db.scalars(
             select(TTExamPlacement.slot_id)
             .join(TTVersion, TTExamPlacement.version_id == TTVersion.id)
-            .where(TTVersion.term_id == term_id)
+            .where(TTVersion.term_id == term_id, TTVersion.exam_kind == kind)
         )
     )
 
@@ -3566,6 +3816,7 @@ def setup_term_exams(
         entity_type="timetable_term",
         entity_id=term_id,
         details={
+            "exam_kind": kind,
             "exam_days": len(payload.exam_days),
             "slots": len(payload.slots),
             "invigilators": len(payload.invigilators),
@@ -3581,9 +3832,78 @@ def setup_term_exams(
     db.commit()
     return {
         "term_id": term_id,
+        "exam_kind": kind,
         "exams": len(payload.exams),
         "slots": len(payload.slots),
         "warnings": warnings,
+    }
+
+
+@router.post("/terms/{term_id}/exams/common-group-time")
+def set_common_group_exam_time(
+    term_id: int,
+    payload: CommonGroupTimeRequest,
+    exam_kind: Literal["mid", "final"] | None = Query(default=None),
+    user: CurrentUser = Depends(_officer),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Assign one officer-chosen exam time slot to every exam in a cross-year common group."""
+    _get_term_for_user(db, term_id, user)
+    kind = normalize_exam_kind(exam_kind or payload.exam_kind or "mid")
+    target_slot_k = normalize_key(payload.slot_code)
+    slot = next(
+        (
+            s
+            for s in db.scalars(
+                select(TTExamSlot).where(
+                    TTExamSlot.term_id == term_id, TTExamSlot.exam_kind == kind
+                )
+            )
+            if normalize_key(s.code) == target_slot_k
+        ),
+        None,
+    )
+    if slot is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown exam slot '{payload.slot_code}' for {kind} exams.",
+        )
+
+    target_cg_k = normalize_key(payload.common_group)
+    exams = [
+        e
+        for e in db.scalars(
+            select(TTExam).where(TTExam.term_id == term_id, TTExam.exam_kind == kind)
+        )
+        if normalize_key(e.common_group or "") == target_cg_k
+    ]
+    if not exams:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No {kind} exams found in common group '{payload.common_group}'.",
+        )
+    for ex in exams:
+        ex.allowed_slot_codes = [slot.code]
+    log_audit(
+        db,
+        actor_id=user.id,
+        action="exam_common_group_time",
+        entity_type="timetable_term",
+        entity_id=term_id,
+        details={
+            "exam_kind": kind,
+            "common_group": payload.common_group,
+            "slot_code": slot.code,
+            "updated_exams": len(exams),
+        },
+    )
+    db.commit()
+    return {
+        "term_id": term_id,
+        "exam_kind": kind,
+        "common_group": payload.common_group,
+        "slot_code": slot.code,
+        "updated_exams": len(exams),
     }
 
 
@@ -3591,21 +3911,25 @@ def setup_term_exams(
 def start_exam_generation(
     term_id: int,
     payload: GenerateRequest | None = None,
+    exam_kind: Literal["mid", "final"] | None = Query(default=None),
     user: CurrentUser = Depends(_officer),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     term = _get_term_for_user(db, term_id, user)
     req = payload or GenerateRequest()
+    kind = normalize_exam_kind(exam_kind or req.exam_kind or "mid")
     limit = int(req.time_limit_seconds or 60)
     seed = req.random_seed if req.random_seed is not None else draw_seed()
+    kind_cfg = get_exam_kind_config(term, kind)
 
     job = TTGenerationJob(
         term_id=term_id,
         schedule_type="exam",
+        exam_kind=kind,
         status="queued",
         time_limit_seconds=limit,
         seed=seed,
-        settings_snapshot=dict(term.default_settings or {}),
+        settings_snapshot=dict(kind_cfg),
         created_by=user.id,
     )
     db.add(job)
@@ -3616,7 +3940,7 @@ def start_exam_generation(
         action="exam_generate",
         entity_type="timetable_job",
         entity_id=job.id,
-        details={"term_id": term_id, "seed": seed},
+        details={"term_id": term_id, "exam_kind": kind, "seed": seed},
     )
     db.commit()
     db.refresh(job)
@@ -3630,12 +3954,12 @@ def start_exam_generation(
     )
     worker = threading.Thread(
         target=_run_exam_solve_job,
-        args=(factory, job.id, term_id, limit, seed, user.id, cancel_event),
+        args=(factory, job.id, term_id, kind, limit, seed, user.id, cancel_event),
         name=f"tt-exam-solve-{job.id}",
         daemon=True,
     )
     worker.start()
-    return {"job_id": job.id, "status": job.status, "seed": job.seed}
+    return {"job_id": job.id, "exam_kind": kind, "status": job.status, "seed": job.seed}
 
 
 @router.get("/versions/{version_id}/export/exam-pdf")
@@ -3660,6 +3984,7 @@ def export_exam_version_pdf(
     data = load_exam_version_data(db, version)
     placements = load_exam_version_placements(db, version.id)
     is_draft = version.status != "published"
+    kind = normalize_exam_kind(version.exam_kind or data.settings.exam_kind or "mid")
     try:
         blob = export_exam_pdf(
             data,
@@ -3678,15 +4003,16 @@ def export_exam_version_pdf(
         action="exam_export",
         entity_type="timetable_version",
         entity_id=version.id,
-        details={"format": "pdf", "layout": layout, "is_draft": is_draft},
+        details={"format": "pdf", "exam_kind": kind, "layout": layout, "is_draft": is_draft},
     )
     db.commit()
     suffix = "" if layout == "full" else f"_{layout}"
+    prefix = "final_exam_schedule" if kind == "final" else "mid_exam_schedule"
     return Response(
         content=blob,
         media_type=PDF_MIME,
         headers={
-            "Content-Disposition": f'attachment; filename="exam_schedule_v{version.version_number}{suffix}.pdf"'
+            "Content-Disposition": f'attachment; filename="{prefix}_v{version.version_number}{suffix}.pdf"'
         },
     )
 
@@ -3712,6 +4038,7 @@ def export_exam_version_excel(
         )
     data = load_exam_version_data(db, version)
     placements = load_exam_version_placements(db, version.id)
+    kind = normalize_exam_kind(version.exam_kind or data.settings.exam_kind or "mid")
     try:
         blob = export_exam_excel(
             data,
@@ -3729,15 +4056,16 @@ def export_exam_version_excel(
         action="exam_export",
         entity_type="timetable_version",
         entity_id=version.id,
-        details={"format": "excel", "layout": layout},
+        details={"format": "excel", "exam_kind": kind, "layout": layout},
     )
     db.commit()
     suffix = "" if layout == "master" else f"_{layout}"
+    prefix = "final_exam_schedule" if kind == "final" else "mid_exam_schedule"
     return Response(
         content=blob,
         media_type=XLSX_MIME,
         headers={
-            "Content-Disposition": f'attachment; filename="exam_schedule_v{version.version_number}{suffix}.xlsx"'
+            "Content-Disposition": f'attachment; filename="{prefix}_v{version.version_number}{suffix}.xlsx"'
         },
     )
 
@@ -3749,19 +4077,28 @@ def _persist_exam_placements(
     db: Session,
     version: TTVersion,
     placements: tuple[Any, ...],
+    *,
+    updated_data: Any | None = None,
 ) -> None:
     """Persist validated zero-violation exam placements onto a draft exam version."""
+    kind = normalize_exam_kind(version.exam_kind or "mid")
     existing_rows = list(
         db.scalars(select(TTExamPlacement).where(TTExamPlacement.version_id == version.id))
     )
     if existing_rows:
         exams_by_key = {
             normalize_key(e.code): e
-            for e in db.scalars(select(TTExam).where(TTExam.term_id == version.term_id))
+            for e in db.scalars(
+                select(TTExam).where(TTExam.term_id == version.term_id, TTExam.exam_kind == kind)
+            )
         }
         slots_by_key = {
             normalize_key(s.code): s
-            for s in db.scalars(select(TTExamSlot).where(TTExamSlot.term_id == version.term_id))
+            for s in db.scalars(
+                select(TTExamSlot).where(
+                    TTExamSlot.term_id == version.term_id, TTExamSlot.exam_kind == kind
+                )
+            )
         }
         rooms_by_key = {
             normalize_key(r.code): r
@@ -3805,6 +4142,9 @@ def _persist_exam_placements(
         ]
         version.metrics_json = metrics
 
+    if updated_data is not None:
+        version.exam_snapshot_json = serialize_exam_import_data(updated_data)
+
     db.execute(delete(TTViolation).where(TTViolation.version_id == version.id))
     version.manually_edited = True
     bump_version_revision(version)
@@ -3839,10 +4179,14 @@ def manual_move_exam(
             payload.target_slot_code,
             payload.target_room_code,
             move_common_group=payload.move_common_group,
+            allow_rest_day_exception=payload.allow_rest_day_exception,
+            allow_time_exception=payload.allow_time_exception,
+            exception_reason=payload.exception_reason,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    effective_data = adjusted.updated_data or exam_data
     if not adjusted.ok:
         first_label = rule_label(adjusted.violation_kinds[0]) if adjusted.violation_kinds else "Constraint violation"
         return {
@@ -3851,14 +4195,16 @@ def manual_move_exam(
             "display_message": f"Move rejected: {first_label}. Stored exam schedule unchanged.",
             "violation_kinds": list(adjusted.violation_kinds),
             "violations": [
-                format_violation(v.kind, v.message, exam_data, schedule_type="exam")
+                format_violation(v.kind, v.message, effective_data, schedule_type="exam")
                 for v in adjusted.report.violations
             ],
         }
 
-    _persist_exam_placements(db, version, adjusted.placements)
+    _persist_exam_placements(
+        db, version, adjusted.placements, updated_data=adjusted.updated_data
+    )
     msg = format_exam_move_success(
-        exam_data,
+        effective_data,
         payload.exam_code,
         payload.target_day,
         payload.target_slot_code,
@@ -3873,11 +4219,15 @@ def manual_move_exam(
         entity_id=version.id,
         details={
             "op": "move",
+            "exam_kind": version.exam_kind or "mid",
             "exam_code": payload.exam_code,
             "target_day": payload.target_day,
             "target_slot_code": payload.target_slot_code,
             "target_room_code": payload.target_room_code,
             "move_common_group": payload.move_common_group,
+            "allow_rest_day_exception": payload.allow_rest_day_exception,
+            "allow_time_exception": payload.allow_time_exception,
+            "exception_reason": payload.exception_reason,
             "violations": 0,
         },
     )
@@ -3917,10 +4267,14 @@ def manual_swap_exams(
             current,
             payload.exam_code_a,
             payload.exam_code_b,
+            allow_rest_day_exception=payload.allow_rest_day_exception,
+            allow_time_exception=payload.allow_time_exception,
+            exception_reason=payload.exception_reason,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    effective_data = adjusted.updated_data or exam_data
     if not adjusted.ok:
         first_label = rule_label(adjusted.violation_kinds[0]) if adjusted.violation_kinds else "Constraint violation"
         return {
@@ -3929,13 +4283,15 @@ def manual_swap_exams(
             "display_message": f"Swap rejected: {first_label}. Stored exam schedule unchanged.",
             "violation_kinds": list(adjusted.violation_kinds),
             "violations": [
-                format_violation(v.kind, v.message, exam_data, schedule_type="exam")
+                format_violation(v.kind, v.message, effective_data, schedule_type="exam")
                 for v in adjusted.report.violations
             ],
         }
 
-    _persist_exam_placements(db, version, adjusted.placements)
-    msg = format_exam_swap_success(exam_data, payload.exam_code_a, payload.exam_code_b)
+    _persist_exam_placements(
+        db, version, adjusted.placements, updated_data=adjusted.updated_data
+    )
+    msg = format_exam_swap_success(effective_data, payload.exam_code_a, payload.exam_code_b)
     log_audit(
         db,
         actor_id=user.id,
@@ -3944,8 +4300,12 @@ def manual_swap_exams(
         entity_id=version.id,
         details={
             "op": "swap",
+            "exam_kind": version.exam_kind or "mid",
             "exam_code_a": payload.exam_code_a,
             "exam_code_b": payload.exam_code_b,
+            "allow_rest_day_exception": payload.allow_rest_day_exception,
+            "allow_time_exception": payload.allow_time_exception,
+            "exception_reason": payload.exception_reason,
             "violations": 0,
         },
     )

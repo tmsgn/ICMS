@@ -16,6 +16,7 @@ from app.core.faculties import Faculty
 from .campus import campus_publish_lock
 from .engine.ethiopian import ethiopian_to_gregorian, try_parse_ethiopian_date
 from .engine.exam import (
+    DEFAULT_BDU_YEAR_USUAL_SLOTS,
     ExamExternalBooking,
     ExamImportData,
     ExamInvigilator,
@@ -26,7 +27,10 @@ from .engine.exam import (
     ExamSettings,
     ExamSlot,
     ExamSolveResult,
+    normalize_exam_kind,
+    normalize_year_usual_slots,
     validate_exams,
+    year_usual_slots_dict,
 )
 from .engine.keys import normalize_key
 from .engine.models import (
@@ -626,39 +630,133 @@ def load_term_import_data(
     )
 
 
+def default_exam_kind_settings(exam_kind: str) -> dict[str, Any]:
+    kind = normalize_exam_kind(exam_kind)
+    if kind == "final":
+        return {
+            "exam_duration_minutes": 180,
+            "w_exam_room_stability": 100,
+            "min_rest_days": 1,
+            "min_rest_days_hard": True,
+            "seating_ratio": 1.0,
+            "use_ethiopian_clock": True,
+            "year_usual_slots": year_usual_slots_dict(DEFAULT_BDU_YEAR_USUAL_SLOTS),
+        }
+    return {
+        "exam_duration_minutes": 90,
+        "w_exam_room_stability": 100,
+        "min_rest_days": 0,
+        "min_rest_days_hard": False,
+        "seating_ratio": 1.0,
+        "use_ethiopian_clock": True,
+        "year_usual_slots": year_usual_slots_dict(DEFAULT_BDU_YEAR_USUAL_SLOTS),
+    }
+
+
+def get_exam_kind_config(term: TTTerm, exam_kind: str = "mid") -> dict[str, Any]:
+    """Resolve effective per-kind exam configuration for ``term``."""
+    kind = normalize_exam_kind(exam_kind)
+    base = default_exam_kind_settings(kind)
+    cfg = dict(term.default_settings or {})
+    per_kind_all = cfg.get("exam_configs")
+    per_kind = dict(per_kind_all.get(kind) or {}) if isinstance(per_kind_all, dict) else {}
+
+    # Shared term-level defaults (seating_ratio, use_ethiopian_clock, year_usual_slots)
+    for shared_k in ("seating_ratio", "use_ethiopian_clock", "w_exam_room_stability", "year_usual_slots"):
+        if shared_k in cfg and cfg[shared_k] is not None and shared_k not in per_kind:
+            base[shared_k] = cfg[shared_k]
+
+    # Legacy top-level exam settings apply to 'mid' when not overridden in exam_configs['mid']
+    if kind == "mid":
+        for legacy_k in ("exam_days", "exam_duration_minutes", "min_rest_days", "min_rest_days_hard"):
+            if legacy_k in cfg and cfg[legacy_k] is not None and legacy_k not in per_kind:
+                base[legacy_k] = cfg[legacy_k]
+
+    base.update({k: v for k, v in per_kind.items() if v is not None})
+    return base
+
+
+def update_exam_kind_config(
+    term: TTTerm,
+    exam_kind: str,
+    updates: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist per-kind exam config keys on ``term.default_settings`` without clobbering the other kind."""
+    kind = normalize_exam_kind(exam_kind)
+    cfg = dict(term.default_settings or {})
+    per_kind_all = dict(cfg.get("exam_configs") or {}) if isinstance(cfg.get("exam_configs"), dict) else {}
+    cur = dict(per_kind_all.get(kind) or {})
+    for k, v in updates.items():
+        if v is not None:
+            cur[k] = v
+    per_kind_all[kind] = cur
+    cfg["exam_configs"] = per_kind_all
+
+    # Keep legacy top-level keys mirrored for 'mid' backwards compatibility
+    if kind == "mid":
+        for mirror_k in (
+            "exam_days",
+            "exam_duration_minutes",
+            "min_rest_days",
+            "min_rest_days_hard",
+            "w_exam_room_stability",
+            "seating_ratio",
+            "use_ethiopian_clock",
+            "year_usual_slots",
+        ):
+            if mirror_k in updates and updates[mirror_k] is not None:
+                cfg[mirror_k] = updates[mirror_k]
+    elif "year_usual_slots" in updates and updates["year_usual_slots"] is not None:
+        cfg["year_usual_slots"] = updates["year_usual_slots"]
+
+    term.default_settings = cfg
+    return get_exam_kind_config(term, kind)
+
+
 def load_term_exam_data(
     db: Session,
     term_id: int,
     *,
+    exam_kind: str = "mid",
     exam_days: tuple[str, ...] | None = None,
     include_external: bool = True,
 ) -> ExamImportData:
-    """Load one term's exam entities into the pure exam engine's ``ExamImportData``."""
+    """Load one term's exam entities for ``exam_kind`` ('mid' or 'final') into ``ExamImportData``."""
     term = db.get(TTTerm, term_id)
     if term is None:
         raise LookupError(f"Term {term_id} not found.")
 
-    cfg = term.default_settings or {}
+    kind = normalize_exam_kind(exam_kind)
+    cfg = get_exam_kind_config(term, kind)
+    term_cfg = term.default_settings or {}
     days = exam_days or tuple(cfg.get("exam_days") or ("Day 1", "Day 2", "Day 3", "Day 4", "Day 5"))
+    raw_year_slots = cfg.get("year_usual_slots")
+    year_usual_slots = (
+        normalize_year_usual_slots(raw_year_slots)
+        if raw_year_slots is not None
+        else DEFAULT_BDU_YEAR_USUAL_SLOTS
+    )
+    kind_title = "Final Exam Schedule" if kind == "final" else "Mid-Exam Schedule"
     settings = ExamSettings(
-        title=f"{term.name} - Examination Schedule",
+        title=f"{term.name} - {kind_title}",
         exam_days=days,
-        solver_time_limit_seconds=int(cfg.get("exam_solver_time_limit_seconds", 60)),
-        random_seed=int(cfg["random_seed"]) if cfg.get("random_seed") is not None else None,
-        exam_duration_minutes=int(cfg.get("exam_duration_minutes", 90)),
-        w_exam_room_stability=int(cfg.get("w_exam_room_stability", 30)),
-        w_exam_slot_balance=int(cfg.get("w_exam_slot_balance", 5)),
-        min_rest_days=int(cfg.get("min_rest_days", 0)),
-        min_rest_days_hard=bool(cfg.get("min_rest_days_hard", False)),
+        solver_time_limit_seconds=int(term_cfg.get("exam_solver_time_limit_seconds", 60)),
+        random_seed=int(term_cfg["random_seed"]) if term_cfg.get("random_seed") is not None else None,
+        exam_duration_minutes=int(cfg.get("exam_duration_minutes", 180 if kind == "final" else 90)),
+        w_exam_room_stability=int(cfg.get("w_exam_room_stability", 100)),
+        min_rest_days=int(cfg.get("min_rest_days", 1 if kind == "final" else 0)),
+        min_rest_days_hard=bool(cfg.get("min_rest_days_hard", kind == "final")),
         seating_ratio=float(cfg.get("seating_ratio", 1.0)),
         use_ethiopian_clock=bool(cfg.get("use_ethiopian_clock", True)),
         semester=term.semester or "",
+        exam_kind=kind,
+        year_usual_slots=year_usual_slots,
     )
 
     slot_rows = list(
         db.scalars(
             select(TTExamSlot)
-            .where(TTExamSlot.term_id == term_id)
+            .where(TTExamSlot.term_id == term_id, TTExamSlot.exam_kind == kind)
             .order_by(TTExamSlot.sort_order, TTExamSlot.id)
         )
     )
@@ -670,11 +768,13 @@ def load_term_exam_data(
             row=idx,
             start_minute=s.start_minute,
             duration_minutes=s.duration_minutes,
+            is_exception_only=bool(s.is_exception_only),
         )
         for idx, s in enumerate(slot_rows, start=2)
     )
 
     room_rows = list(db.scalars(select(TTRoom).where(TTRoom.term_id == term_id)))
+    rooms_by_id = {r.id: r for r in room_rows}
     rooms = {
         normalize_key(r.code): ExamRoom(code=r.code, building=r.building, capacity=r.capacity, row=idx)
         for idx, r in enumerate(room_rows, start=2)
@@ -687,8 +787,14 @@ def load_term_exam_data(
             .where(TTSection.term_id == term_id)
         )
     )
-    sections = {
-        normalize_key(s.code): ExamSection(
+    sections = {}
+    for idx, s in enumerate(section_rows, start=2):
+        home_rc = ""
+        if s.home_room_id in rooms_by_id:
+            home_rc = rooms_by_id[s.home_room_id].code
+        elif s.home_room_codes:
+            home_rc = str(s.home_room_codes[0]).strip()
+        sections[normalize_key(s.code)] = ExamSection(
             code=s.code,
             program=s.program,
             year=s.year,
@@ -696,11 +802,17 @@ def load_term_exam_data(
             display_name=s.display_name or s.code,
             row=idx,
             department=(s.department.name if s.department else s.program),
+            home_room=home_rc,
         )
-        for idx, s in enumerate(section_rows, start=2)
-    }
 
-    invig_rows = list(db.scalars(select(TTExamInvigilator).where(TTExamInvigilator.term_id == term_id)))
+    invig_rows = list(
+        db.scalars(
+            select(TTExamInvigilator).where(
+                TTExamInvigilator.term_id == term_id,
+                TTExamInvigilator.exam_kind == kind,
+            )
+        )
+    )
     invigilators = {
         normalize_key(i.name): ExamInvigilator(
             name=i.name,
@@ -714,7 +826,7 @@ def load_term_exam_data(
         db.scalars(
             select(TTExam)
             .options(selectinload(TTExam.sections), selectinload(TTExam.invigilators))
-            .where(TTExam.term_id == term_id)
+            .where(TTExam.term_id == term_id, TTExam.exam_kind == kind)
             .order_by(TTExam.id)
         )
     )
@@ -731,6 +843,8 @@ def load_term_exam_data(
             allowed_slot_codes=tuple(str(c) for c in (e.allowed_slot_codes or ())),
             fixed_day=e.fixed_day or "",
             fixed_slot_code=e.fixed_slot_code or "",
+            rest_day_exception=bool(e.rest_day_exception),
+            rest_day_exception_reason=e.rest_day_exception_reason or "",
         )
         for idx, e in enumerate(exam_rows, start=2)
     )
@@ -759,17 +873,18 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
     return {
         "settings": {
             "title": data.settings.title,
+            "exam_kind": data.settings.exam_kind,
             "exam_days": list(data.settings.exam_days),
             "solver_time_limit_seconds": data.settings.solver_time_limit_seconds,
             "random_seed": data.settings.random_seed,
             "exam_duration_minutes": data.settings.exam_duration_minutes,
             "w_exam_room_stability": data.settings.w_exam_room_stability,
-            "w_exam_slot_balance": data.settings.w_exam_slot_balance,
             "min_rest_days": data.settings.min_rest_days,
             "min_rest_days_hard": data.settings.min_rest_days_hard,
             "seating_ratio": data.settings.seating_ratio,
             "use_ethiopian_clock": data.settings.use_ethiopian_clock,
             "semester": data.settings.semester,
+            "year_usual_slots": year_usual_slots_dict(data.settings.year_usual_slots),
         },
         "slots": [
             {
@@ -779,6 +894,7 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
                 "row": s.row,
                 "start_minute": s.start_minute,
                 "duration_minutes": s.duration_minutes,
+                "is_exception_only": bool(s.is_exception_only),
             }
             for s in data.slots
         ],
@@ -795,6 +911,7 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
                 "display_name": s.display_name,
                 "row": s.row,
                 "department": s.department,
+                "home_room": s.home_room,
             }
             for s in sorted(data.sections.values(), key=lambda x: x.code)
         ],
@@ -814,6 +931,8 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
                 "allowed_slot_codes": list(e.allowed_slot_codes),
                 "fixed_day": e.fixed_day,
                 "fixed_slot_code": e.fixed_slot_code,
+                "rest_day_exception": bool(e.rest_day_exception),
+                "rest_day_exception_reason": e.rest_day_exception_reason,
                 "row": e.row,
             }
             for e in data.exams
@@ -824,8 +943,10 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
 def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
     """Reconstruct ``ExamImportData`` from a stored ``TTVersion.exam_snapshot_json``."""
     raw_settings = snapshot.get("settings") or {}
+    kind = normalize_exam_kind(raw_settings.get("exam_kind"))
     settings = ExamSettings(
         title=str(raw_settings.get("title") or "Examination Schedule"),
+        exam_kind=kind,
         exam_days=tuple(str(d) for d in (raw_settings.get("exam_days") or ())),
         solver_time_limit_seconds=int(raw_settings.get("solver_time_limit_seconds", 60)),
         random_seed=(
@@ -834,13 +955,13 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             else None
         ),
         exam_duration_minutes=int(raw_settings.get("exam_duration_minutes", 90)),
-        w_exam_room_stability=int(raw_settings.get("w_exam_room_stability", 30)),
-        w_exam_slot_balance=int(raw_settings.get("w_exam_slot_balance", 5)),
+        w_exam_room_stability=int(raw_settings.get("w_exam_room_stability", 100)),
         min_rest_days=int(raw_settings.get("min_rest_days", 0)),
         min_rest_days_hard=bool(raw_settings.get("min_rest_days_hard", False)),
         seating_ratio=float(raw_settings.get("seating_ratio", 1.0)),
         use_ethiopian_clock=bool(raw_settings.get("use_ethiopian_clock", True)),
         semester=str(raw_settings.get("semester") or ""),
+        year_usual_slots=normalize_year_usual_slots(raw_settings.get("year_usual_slots")),
     )
     slots = tuple(
         ExamSlot(
@@ -854,6 +975,7 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             duration_minutes=(
                 int(s["duration_minutes"]) if s.get("duration_minutes") is not None else None
             ),
+            is_exception_only=bool(s.get("is_exception_only", False)),
         )
         for idx, s in enumerate(snapshot.get("slots") or ())
     )
@@ -875,6 +997,7 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             display_name=str(s.get("display_name") or s["code"]),
             row=int(s.get("row", idx + 2)),
             department=str(s.get("department") or ""),
+            home_room=str(s.get("home_room") or ""),
         )
         for idx, s in enumerate(snapshot.get("sections") or ())
     }
@@ -899,6 +1022,8 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
             allowed_slot_codes=tuple(str(c) for c in (e.get("allowed_slot_codes") or ())),
             fixed_day=str(e.get("fixed_day") or ""),
             fixed_slot_code=str(e.get("fixed_slot_code") or ""),
+            rest_day_exception=bool(e.get("rest_day_exception", False)),
+            rest_day_exception_reason=str(e.get("rest_day_exception_reason") or ""),
         )
         for idx, e in enumerate(snapshot.get("exams") or ())
     )
@@ -926,14 +1051,18 @@ def load_exam_version_data(
                 )
                 return replace(data, external_bookings=ext)  # type: ignore[arg-type]
         return data
-    return load_term_exam_data(db, version.term_id, include_external=include_external)
+    kind = normalize_exam_kind(version.exam_kind or "mid")
+    return load_term_exam_data(db, version.term_id, exam_kind=kind, include_external=include_external)
 
 
-def _next_version_number(db: Session, term_id: int, schedule_type: str) -> int:
+def _next_version_number(
+    db: Session, term_id: int, schedule_type: str, exam_kind: str = ""
+) -> int:
     current = db.scalar(
         select(func.max(TTVersion.version_number)).where(
             TTVersion.term_id == term_id,
             TTVersion.schedule_type == schedule_type,
+            TTVersion.exam_kind == exam_kind,
         )
     )
     return int(current or 0) + 1
@@ -944,6 +1073,7 @@ def _enforce_version_cap(
     term_id: int,
     schedule_type: str,
     *,
+    exam_kind: str = "",
     protected_version_id: int | None = None,
     max_versions: int = MAX_KEPT_VERSIONS,
 ) -> int | None:
@@ -954,6 +1084,7 @@ def _enforce_version_cap(
             .where(
                 TTVersion.term_id == term_id,
                 TTVersion.schedule_type == schedule_type,
+                TTVersion.exam_kind == exam_kind,
             )
             .order_by(TTVersion.version_number)
         )
@@ -988,10 +1119,11 @@ def save_solver_version(
     created_by: int | None = None,
 ) -> tuple[TTVersion, int | None]:
     """Persist a class timetable solve as a new draft version, enforcing max 10 kept."""
-    version_num = _next_version_number(db, term_id, "class")
+    version_num = _next_version_number(db, term_id, "class", "")
     version = TTVersion(
         term_id=term_id,
         schedule_type="class",
+        exam_kind="",
         version_number=version_num,
         status="draft",
         seed=seed,
@@ -1012,7 +1144,9 @@ def save_solver_version(
     _write_class_placements(db, term_id, version.id, solve_result.placements)
     _write_violations(db, version.id, report)
 
-    dropped_id = _enforce_version_cap(db, term_id, "class", protected_version_id=version.id)
+    dropped_id = _enforce_version_cap(
+        db, term_id, "class", exam_kind="", protected_version_id=version.id
+    )
     db.flush()
     return version, dropped_id
 
@@ -1023,15 +1157,18 @@ def save_exam_version(
     exam_result: ExamSolveResult,
     report: ValidationReport,
     *,
+    exam_kind: str = "mid",
     settings_snapshot: dict[str, Any] | None = None,
     exam_snapshot: dict[str, Any] | None = None,
     created_by: int | None = None,
 ) -> tuple[TTVersion, int | None]:
-    """Persist an exam solve as a new draft version, enforcing max 10 kept."""
-    version_num = _next_version_number(db, term_id, "exam")
+    """Persist an exam solve as a new draft version for ``exam_kind``, enforcing max 10 kept."""
+    kind = normalize_exam_kind(exam_kind)
+    version_num = _next_version_number(db, term_id, "exam", kind)
     version = TTVersion(
         term_id=term_id,
         schedule_type="exam",
+        exam_kind=kind,
         version_number=version_num,
         status="draft",
         seed=exam_result.seed,
@@ -1049,11 +1186,15 @@ def save_exam_version(
 
     exams_by_code = {
         normalize_key(e.code): e
-        for e in db.scalars(select(TTExam).where(TTExam.term_id == term_id))
+        for e in db.scalars(
+            select(TTExam).where(TTExam.term_id == term_id, TTExam.exam_kind == kind)
+        )
     }
     slots_by_code = {
         normalize_key(s.code): s
-        for s in db.scalars(select(TTExamSlot).where(TTExamSlot.term_id == term_id))
+        for s in db.scalars(
+            select(TTExamSlot).where(TTExamSlot.term_id == term_id, TTExamSlot.exam_kind == kind)
+        )
     }
     rooms_by_code = {
         normalize_key(r.code): r
@@ -1074,7 +1215,9 @@ def save_exam_version(
         )
     _write_violations(db, version.id, report)
 
-    dropped_id = _enforce_version_cap(db, term_id, "exam", protected_version_id=version.id)
+    dropped_id = _enforce_version_cap(
+        db, term_id, "exam", exam_kind=kind, protected_version_id=version.id
+    )
     db.flush()
     return version, dropped_id
 
@@ -1185,14 +1328,17 @@ def save_imported_exam_draft_version(
     placements: tuple[ExamPlacement, ...],
     violations: list[dict[str, Any]],
     *,
+    exam_kind: str = "mid",
     settings_snapshot: dict[str, Any] | None = None,
     created_by: int | None = None,
 ) -> tuple[TTVersion, int | None]:
     """Persist an imported BDU flat-sheet exam schedule as a draft version without mutating term master data."""
-    next_num = _next_version_number(db, term_id, "exam")
+    kind = normalize_exam_kind(exam_kind)
+    next_num = _next_version_number(db, term_id, "exam", kind)
     version = TTVersion(
         term_id=term_id,
         schedule_type="exam",
+        exam_kind=kind,
         version_number=next_num,
         status="draft",
         seed=None,
@@ -1225,7 +1371,9 @@ def save_imported_exam_draft_version(
                 message=str(v["message"]),
             )
         )
-    dropped_id = _enforce_version_cap(db, term_id, "exam", protected_version_id=version.id)
+    dropped_id = _enforce_version_cap(
+        db, term_id, "exam", exam_kind=kind, protected_version_id=version.id
+    )
     db.flush()
     return version, dropped_id
 
@@ -1325,11 +1473,12 @@ def publish_version(
                     f"{len(report.violations)} violation(s) remain."
                 )
 
-        # Unpublish any currently published version for the same (term_id, schedule_type)
+        # Unpublish any currently published version for the same (term_id, schedule_type, exam_kind)
         existing_pub = db.scalars(
             select(TTVersion).where(
                 TTVersion.term_id == version.term_id,
                 TTVersion.schedule_type == version.schedule_type,
+                TTVersion.exam_kind == version.exam_kind,
                 TTVersion.status == "published",
                 TTVersion.id != version.id,
             )
