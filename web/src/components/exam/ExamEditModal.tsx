@@ -235,12 +235,16 @@ export function ExamEditModal({
                   <select
                     id="modal-ex-fixed-day"
                     className="select mono"
-                    value={form.fixed_day}
-                    onChange={(e) => setForm((f) => ({ ...f, fixed_day: e.target.value }))}
+                    value={validDays.includes(form.fixed_day) ? form.fixed_day : form.fixed_day ? "__early__" : ""}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === "__early__") return;
+                      setForm((f) => ({ ...f, fixed_day: v }));
+                    }}
                   >
                     <option value="">Not pinned</option>
                     {form.fixed_day && !validDays.includes(form.fixed_day) && (
-                      <option value={form.fixed_day}>{form.fixed_day} (custom)</option>
+                      <option value="__early__">{form.fixed_day} (Early exam exception)</option>
                     )}
                     {validDays.map((day) => (
                       <option key={day} value={day}>
@@ -270,6 +274,23 @@ export function ExamEditModal({
                       </option>
                     ))}
                   </select>
+                </div>
+                <div className="field" style={{ gridColumn: "1 / -1" }}>
+                  <label htmlFor="modal-ex-early-day">
+                    Or Early Exam Date Before Exam Period (EC, optional exception)
+                  </label>
+                  <input
+                    id="modal-ex-early-day"
+                    className="input mono"
+                    value={form.fixed_day && !validDays.includes(form.fixed_day) ? form.fixed_day : ""}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, fixed_day: e.target.value.trim() }))
+                    }
+                    placeholder="e.g. 2/5/2019 (non-Sunday date before normal exam days)"
+                  />
+                  <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+                    Use when class and teacher agree to take this exam early. Marked clearly as an exception in the schedule and PDF.
+                  </span>
                 </div>
               </div>
             </div>

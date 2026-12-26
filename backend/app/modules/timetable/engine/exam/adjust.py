@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 
 from ..keys import normalize_key
 from ..validator import ValidationReport
-from .models import ExamImportData, ExamPlacement
+from .models import ExamImportData, ExamPlacement, effective_exam_days, is_early_exam_date
 from .validator import validate_exams
 
 
@@ -49,7 +49,7 @@ def _find_exam_placement_index(placements: tuple[ExamPlacement, ...], exam_code:
 def _sort_exam_placements(
     data: ExamImportData, placements: list[ExamPlacement]
 ) -> tuple[ExamPlacement, ...]:
-    day_order = {normalize_key(d): i for i, d in enumerate(data.settings.exam_days)}
+    day_order = {normalize_key(d): i for i, d in enumerate(effective_exam_days(data))}
     slot_order = {normalize_key(s.code): (s.order, s.code) for s in data.slots}
     return tuple(
         sorted(

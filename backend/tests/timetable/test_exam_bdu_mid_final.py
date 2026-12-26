@@ -607,3 +607,150 @@ def test_api_separate_mid_and_final_same_term_publish_pdf_and_public(env) -> Non
     assert pub_mid["exam_kind"] == "mid"
     assert pub_fin["exam_kind"] == "final"
     assert pub_mid["exams"][0]["date"] != pub_fin["exams"][0]["date"]
+
+
+def test_api_early_exam_before_period_allowed_marked_exception_and_exported(env) -> None:
+    """Officer can fix one exam before the normal exam period; it solves, validates, shows as an exception, and exports in PDF/Excel/public."""
+    from openpyxl import load_workbook
+    import pymupdf
+
+    db, client, hdr, fac = env
+    tid = client.post(
+        "/timetable/terms",
+        headers=hdr,
+        json={"name": "2019 Sem I Early Test", "academic_year": "2019", "semester": "I"},
+    ).json()["id"]
+    dept = TTDepartment(faculty_id=fac.id, code="CS", name="Computer Science")
+    db.add(dept)
+    db.flush()
+    s3 = TTSection(term_id=tid, department_id=dept.id, code="CS-3A", program="CS", year=3, enrollment=40)
+    r1 = TTRoom(term_id=tid, code="H-1", capacity=60, room_type="lecture_hall")
+    db.add_all([s3, r1])
+    db.commit()
+
+    # Normal final period starts Tuesday 4/5/2019:
+    # 1/5/2019 = Saturday (valid early), 2/5/2019 = Sunday (must reject!), 3/5/2019 = Monday (valid early)
+    normal_days = ["4/5/2019", "5/5/2019", "6/5/2019", "8/5/2019"]
+    slots = [
+        {"code": "AM", "label": "Morning (2:30 EC)", "sort_order": 0, "start_time": "2:30", "duration_minutes": 180, "is_exception_only": False},
+        {"code": "EX4", "label": "Exception (4:00 EC)", "sort_order": 1, "start_time": "4:00", "duration_minutes": 180, "is_exception_only": True},
+        {"code": "PM", "label": "Afternoon (8:00 EC)", "sort_order": 2, "start_time": "8:00", "duration_minutes": 180, "is_exception_only": False},
+    ]
+
+    def _setup(fixed_day: str):
+        return client.post(
+            f"/timetable/terms/{tid}/exams/setup?exam_kind=final",
+            headers=hdr,
+            json={
+                "exam_kind": "final",
+                "exam_days": normal_days,
+                "exam_duration_minutes": 180,
+                "min_rest_days": 1,
+                "min_rest_days_hard": True,
+                "year_usual_slots": {"2": "8:00", "3+": "2:30"},
+                "slots": slots,
+                "invigilators": [],
+                "exams": [
+                    {
+                        "code": "EX-EARLY",
+                        "course_code": "CS301",
+                        "course_name": "Algorithms",
+                        "section_codes": ["CS-3A"],
+                        "common_group": "",
+                        "invigilators": [],
+                        "min_capacity": 40,
+                        "fixed_day": fixed_day,
+                    },
+                    {
+                        "code": "EX-NORM-1",
+                        "course_code": "CS302",
+                        "course_name": "Operating Systems",
+                        "section_codes": ["CS-3A"],
+                        "common_group": "",
+                        "invigilators": [],
+                        "min_capacity": 40,
+                    },
+                    {
+                        "code": "EX-NORM-2",
+                        "course_code": "CS303",
+                        "course_name": "Compilers",
+                        "section_codes": ["CS-3A"],
+                        "common_group": "",
+                        "invigilators": [],
+                        "min_capacity": 40,
+                    },
+                ],
+            },
+        )
+
+    # 1. Early Sunday (2/5/2019) MUST be rejected
+    bad_sun = _setup("2/5/2019")
+    assert bad_sun.status_code == 400
+    assert "sunday" in bad_sun.json()["detail"].lower()
+
+    # 2. Date AFTER exam period (20/5/2019) MUST still be rejected
+    bad_after = _setup("20/5/2019")
+    assert bad_after.status_code == 400
+
+    # 3. Valid early Monday (3/5/2019, 1 day before 4/5/2019) is accepted AND respects min_rest_days against 4/5/2019!
+    ok_early = _setup("3/5/2019")
+    assert ok_early.status_code == 200, ok_early.text
+
+    job = _wait_job(
+        client,
+        hdr,
+        client.post(
+            f"/timetable/terms/{tid}/exams/generate?exam_kind=final",
+            headers=hdr,
+            json={"time_limit_seconds": 10, "random_seed": 7},
+        ).json()["job_id"],
+    )
+    assert job["status"] == "done", job
+    vid = job["version_id"]
+
+    ver = client.get(f"/timetable/versions/{vid}", headers=hdr).json()
+    assert len(ver["violations"]) == 0
+    assert ver["exam_days"][0] == "3/5/2019"
+    assert ver["normal_exam_days"] == normal_days
+
+    by_code = {p["exam_code"]: p for p in ver["placements"]}
+    assert by_code["EX-EARLY"]["day"] == "3/5/2019"
+    assert by_code["EX-EARLY"]["is_early_exception"] is True
+    # Unpinned exams stay inside normal_days AND respect >= 1 free day after 3/5/2019 (so NOT on 4/5/2019!)
+    for code in ("EX-NORM-1", "EX-NORM-2"):
+        assert by_code[code]["day"] in normal_days
+        assert by_code[code]["day"] != "4/5/2019"
+        assert by_code[code]["is_early_exception"] is False
+
+    # Clearly marked in Officer Exceptions before publishing
+    early_excs = ver["exceptions"]["early_date_exceptions"]
+    assert len(early_excs) == 1
+    assert early_excs[0]["exam_code"] == "EX-EARLY"
+    assert early_excs[0]["day"] == "3/5/2019"
+    assert early_excs[0]["days_early"] == 1
+    assert ver["exceptions"]["total_count"] >= 1
+
+    # Export BDU PDF + Full PDF + BDU Excel -> all include the early exam and clearly mark '(Early exam)'
+    for layout in ("bdu", "full", "master", "sections"):
+        pdf_res = client.get(f"/timetable/versions/{vid}/export/exam-pdf?layout={layout}", headers=hdr)
+        assert pdf_res.status_code == 200, (layout, pdf_res.text)
+        with pymupdf.open(stream=pdf_res.content, filetype="pdf") as doc:
+            pdf_text = "\n".join(page.get_text("text") for page in doc)
+        assert "Algorithms" in pdf_text
+        assert "Early exam" in pdf_text
+
+    xlsx_res = client.get(f"/timetable/versions/{vid}/export/exam-excel?layout=bdu", headers=hdr)
+    assert xlsx_res.status_code == 200, xlsx_res.text
+    wb = load_workbook(BytesIO(xlsx_res.content))
+    ws = wb.active
+    date_vals = [str(ws.cell(r, 7).value or "") for r in range(2, ws.max_row + 1)]
+    assert any("Early exam" in v for v in date_vals), date_vals
+
+    # Publish & verify public exam view shows early exam first with is_early_exception=True
+    assert client.post(f"/timetable/versions/{vid}/publish", headers=hdr).status_code == 200
+    pub = client.get(
+        f"/public/timetable/exams/departments/CS/sections/CS-3A?faculty_code={fac.code}&exam_kind=final"
+    ).json()
+    assert pub["exams"][0]["course_code"] == "CS301"
+    assert pub["exams"][0]["is_early_exception"] is True
+    assert pub["exams"][1]["is_early_exception"] is False

@@ -27,6 +27,7 @@ from .engine.ethiopian import (
     format_ethiopian_short,
     try_parse_ethiopian_date,
 )
+from .engine.exam import effective_exam_days, is_early_exam_date
 from .engine.keys import normalize_key
 from .export import section_cell_lines
 from .layout import block_label, build_day_grid, section_display
@@ -508,7 +509,9 @@ def get_public_section_exams(
     placements = load_exam_version_placements(db, version.id)
     exams_by_code = {normalize_key(e.code): e for e in exam_data.exams}
     slots_by_code = {normalize_key(s.code): s for s in exam_data.slots}
-    day_order = {normalize_key(d): i for i, d in enumerate(exam_data.settings.exam_days)}
+    all_exam_days = effective_exam_days(exam_data)
+    normal_exam_days = tuple(exam_data.settings.exam_days)
+    day_order = {normalize_key(d): i for i, d in enumerate(all_exam_days)}
     slot_order = {normalize_key(s.code): (s.order, s.code) for s in exam_data.slots}
     use_eth = bool(exam_data.settings.use_ethiopian_clock)
     sec_key = normalize_key(sec_row.code)
@@ -551,6 +554,7 @@ def get_public_section_exams(
                 "course_code": ex.course_code,
                 "course_title": ex.course_name,
                 "room": p.room_code,
+                "is_early_exception": is_early_exam_date(p.day, normal_exam_days),
             }
         )
 

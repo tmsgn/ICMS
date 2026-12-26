@@ -634,9 +634,24 @@ export interface ExamUnusualTimeExceptionItem {
   reason: string;
 }
 
+export interface ExamEarlyDateExceptionItem {
+  exam_code: string;
+  course_code: string;
+  course_name: string;
+  section_codes: string[];
+  common_group: string;
+  day: string;
+  slot_code: string;
+  time: string;
+  period_start: string;
+  days_early: number;
+  reason: string;
+}
+
 export interface ExamExceptionsReport {
   rest_day_exceptions: ExamRestDayExceptionItem[];
   unusual_time_exceptions: ExamUnusualTimeExceptionItem[];
+  early_date_exceptions?: ExamEarlyDateExceptionItem[];
   total_count: number;
 }
 
@@ -649,6 +664,7 @@ export interface ExamPlacement {
   invigilators?: string[];
   rest_day_exception?: boolean;
   rest_day_exception_reason?: string;
+  is_early_exception?: boolean;
   day: string;
   slot_code: string;
   slot_label?: string;
@@ -750,6 +766,7 @@ export interface VersionDetail extends VersionSummary {
   min_rest_days_hard?: boolean;
   year_usual_slots?: Record<string, string>;
   exam_days?: string[];
+  normal_exam_days?: string[];
   exam_slots?: ExamSlotSummary[];
   room_summary?: ExamRoomSummary;
   exceptions?: ExamExceptionsReport;
@@ -889,6 +906,7 @@ export interface PublicExamRow {
   course_code: string;
   course_title: string;
   room: string;
+  is_early_exception?: boolean;
 }
 
 export interface PublicSectionExams {

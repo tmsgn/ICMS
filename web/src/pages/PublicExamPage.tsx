@@ -448,6 +448,11 @@ export function PublicExamPage() {
                             <tr key={`${row.course_code}-${row.date}-${idx}`}>
                               <td>
                                 <strong>{row.date_display}</strong>
+                                {row.is_early_exception && (
+                                  <span className="badge badge-warning" style={{ marginLeft: 6 }}>
+                                    Early exam
+                                  </span>
+                                )}
                                 {row.date !== row.date_display && (
                                   <div
                                     className="mono"
@@ -491,6 +496,11 @@ export function PublicExamPage() {
                             >
                               {row.date_display}
                               {row.weekday && row.weekday !== "—" ? ` · ${row.weekday}` : ""}
+                              {row.is_early_exception && (
+                                <span className="badge badge-warning" style={{ marginLeft: 6 }}>
+                                  Early exam
+                                </span>
+                              )}
                             </span>
                             <span className="badge badge-neutral mono">{row.room}</span>
                           </div>

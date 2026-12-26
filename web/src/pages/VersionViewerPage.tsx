@@ -2032,13 +2032,56 @@ export function VersionViewerPage() {
                     Officer Exceptions ({version.exceptions.total_count}) — Review Before Publishing
                   </h2>
                   <p className="card-desc">
-                    Explicit officer-approved rest-day and unusual-time exceptions included in this schedule
+                    Explicit officer-approved early-date, rest-day, and unusual-time exceptions included in this schedule
                   </p>
                 </div>
                 <span className="badge badge-warning">
                   {version.exceptions.total_count} exception{version.exceptions.total_count === 1 ? "" : "s"}
                 </span>
               </div>
+
+              {(version.exceptions.early_date_exceptions?.length ?? 0) > 0 && (
+                <div
+                  style={{
+                    marginBottom:
+                      version.exceptions.rest_day_exceptions.length > 0 ||
+                      version.exceptions.unusual_time_exceptions.length > 0
+                        ? 14
+                        : 0,
+                  }}
+                >
+                  <h3 style={{ margin: "0 0 8px", fontSize: "0.9375rem", fontWeight: 600 }}>
+                    Early Exam Exceptions ({version.exceptions.early_date_exceptions!.length})
+                  </h3>
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Course</th>
+                          <th>Section(s)</th>
+                          <th>Early Date &amp; Time</th>
+                          <th>Detail</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {version.exceptions.early_date_exceptions!.map((item, idx) => (
+                          <tr key={`ee-${idx}`}>
+                            <td>
+                              <strong className="mono">{item.course_code}</strong> — {item.course_name}
+                            </td>
+                            <td className="mono">{item.section_codes.join(", ")}</td>
+                            <td className="mono">
+                              {item.day} · {item.time}{" "}
+                              <span className="badge badge-warning">Early exam</span>
+                            </td>
+                            <td>{item.reason}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               {version.exceptions.rest_day_exceptions.length > 0 && (
                 <div style={{ marginBottom: version.exceptions.unusual_time_exceptions.length > 0 ? 14 : 0 }}>
@@ -2378,11 +2421,22 @@ export function VersionViewerPage() {
                 <thead>
                   <tr>
                     <th className="bdu-time-col exam-slot-col">Slot</th>
-                    {examDays.map((day) => (
-                      <th key={day} className="exam-day-col">
-                        {day}
-                      </th>
-                    ))}
+                    {examDays.map((day) => {
+                      const isEarlyDay =
+                        Array.isArray(version.normal_exam_days) &&
+                        version.normal_exam_days.length > 0 &&
+                        !version.normal_exam_days.includes(day);
+                      return (
+                        <th key={day} className="exam-day-col">
+                          <div>{day}</div>
+                          {isEarlyDay && (
+                            <span className="badge badge-warning" style={{ marginTop: 2 }}>
+                              Early exam
+                            </span>
+                          )}
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody>
@@ -2495,7 +2549,12 @@ export function VersionViewerPage() {
                       return (
                         <tr key={ex.exam_code}>
                           <td className="mono" style={{ whiteSpace: "nowrap" }}>
-                            {ex.day}
+                            <div>{ex.day}</div>
+                            {ex.is_early_exception && (
+                              <span className="badge badge-warning" style={{ marginTop: 2 }}>
+                                Early exam
+                              </span>
+                            )}
                           </td>
                           <td className="exam-time-col">{shiftLabel}</td>
                           <td className="mono">

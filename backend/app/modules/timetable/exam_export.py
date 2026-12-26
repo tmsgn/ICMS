@@ -23,7 +23,16 @@ from .engine.ethiopian import (
     gregorian_to_ethiopian,
     try_parse_ethiopian_date,
 )
-from .engine.exam import ExamImportData, ExamPlacement, ExamSection, ExamSlot, validate_exams
+from .engine.exam import (
+    ExamImportData,
+    ExamPlacement,
+    ExamSection,
+    ExamSlot,
+    earliest_normal_exam_day,
+    effective_exam_days,
+    is_early_exam_date,
+    validate_exams,
+)
 from .engine.keys import normalize_key
 from .engine.validator import ValidationReport
 from .export import ExportRefused, _BookmarkFlowable
@@ -71,7 +80,7 @@ def _format_exam_time_text(slot: ExamSlot | None, fallback_code: str, *, use_eth
 def _sort_exam_placements(
     data: ExamImportData, placements: tuple[ExamPlacement, ...]
 ) -> list[ExamPlacement]:
-    day_order = {normalize_key(d): i for i, d in enumerate(data.settings.exam_days)}
+    day_order = {normalize_key(d): i for i, d in enumerate(effective_exam_days(data))}
     slot_order = {normalize_key(s.code): (s.order, s.code) for s in data.slots}
     return sorted(
         placements,
@@ -122,7 +131,8 @@ def _bdu_flat_rows(
     """Build BDU flat-table rows grouped by Department -> Year -> Sem. -> Sec."""
     exams_by_code = {normalize_key(e.code): e for e in data.exams}
     slots_by_code = {normalize_key(s.code): s for s in data.slots}
-    day_order = {normalize_key(d): i for i, d in enumerate(data.settings.exam_days)}
+    normal_days = tuple(data.settings.exam_days)
+    day_order = {normalize_key(d): i for i, d in enumerate(effective_exam_days(data))}
     slot_order = {normalize_key(s.code): (s.order, s.code) for s in data.slots}
     sem_text = _short_semester_label(data.settings.semester)
     use_eth = bool(data.settings.use_ethiopian_clock)
@@ -132,6 +142,7 @@ def _bdu_flat_rows(
         exam = exams_by_code[normalize_key(p.exam_code)]
         slot = slots_by_code.get(normalize_key(p.slot_code))
         date_text = _format_exam_date_text(p.day)
+        is_early = is_early_exam_date(p.day, normal_days)
         time_text = _format_exam_time_text(slot, p.slot_code, use_ethiopian=use_eth)
         d_ord = day_order.get(normalize_key(p.day), len(day_order))
         s_ord = slot_order.get(normalize_key(p.slot_code), (999999, p.slot_code))
@@ -155,6 +166,7 @@ def _bdu_flat_rows(
                     "course_code": exam.course_code,
                     "course_title": exam.course_name,
                     "date": date_text,
+                    "is_early_exception": is_early,
                     "time": time_text,
                     "room": p.room_code,
                     "_sort": (dept.casefold(), year, sem_text, sec_lbl.casefold(), sc.casefold(), d_ord, s_ord, exam.course_code),
@@ -216,6 +228,23 @@ def export_exam_pdf(
     head_style = ParagraphStyle(
         "ExamHead", fontName="Times-Bold", fontSize=9.5, leading=12
     )
+    note_style = ParagraphStyle(
+        "ExamNote",
+        fontName="Times-Italic",
+        fontSize=8.5,
+        leading=11,
+        alignment=1,
+        textColor=colors.HexColor("#7C2D12"),
+        spaceAfter=4,
+    )
+    normal_days_tuple = tuple(data.settings.exam_days)
+    earliest_normal = earliest_normal_exam_day(normal_days_tuple)
+    early_note_text = (
+        f"Exception note: Exams marked '(Early exam)' are officer-approved exceptions "
+        f"scheduled before the normal exam period (starting {earliest_normal[0]})."
+        if earliest_normal is not None
+        else "Exception note: Exams marked '(Early exam)' are officer-approved exceptions scheduled before the normal exam period."
+    )
 
     def _p(text: str, bold: bool = False, center: bool = False) -> Paragraph:
         safe = str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -267,6 +296,8 @@ def export_exam_pdf(
             story.append(Paragraph(org_header, org_style))
         story.append(Paragraph(data.settings.title, title_style))
         story.append(Paragraph(kind_heading, sub_style))
+        if any(bool(item.get("is_early_exception")) for item in bdu_rows):
+            story.append(Paragraph(escape(early_note_text), note_style))
 
         # Group by department so each department starts with a bookmark and clear block spans
         depts_in_order: list[str] = []
@@ -321,6 +352,14 @@ def export_exam_pdf(
                             span_styles.append(("SPAN", (c_i, block_start), (c_i, idx_r - 1)))
                     block_start = idx_r
                 prev_group = grp
+                is_early_row = bool(item.get("is_early_exception"))
+                date_disp = (
+                    f"{item['date']}\n(Early exam)" if is_early_row else str(item["date"])
+                )
+                if is_early_row:
+                    span_styles.append(
+                        ("BACKGROUND", (6, idx_r), (6, idx_r), colors.HexColor("#FEF3C7"))
+                    )
                 tbl_rows.append(
                     [
                         _p(str(item["department"]) if idx_r == block_start else ""),
@@ -329,7 +368,7 @@ def export_exam_pdf(
                         _p(str(item["sec"]) if idx_r == block_start else "", center=True),
                         _p(str(item["course_code"])),
                         _p(str(item["course_title"])),
-                        _p(str(item["date"]), center=True),
+                        _p(date_disp, center=True),
                         _p(str(item["time"]), center=True),
                         _p(str(item["room"]), center=True),
                     ]
@@ -360,6 +399,11 @@ def export_exam_pdf(
                 Paragraph("Master Examination Schedule", sub_style),
             ]
         )
+        has_master_early = any(
+            is_early_exam_date(p.day, normal_days_tuple) for p in sorted_placements
+        )
+        if has_master_early:
+            story.append(Paragraph(escape(early_note_text), note_style))
         show_master_invigilators = any(
             str(inv).strip()
             for p in sorted_placements
@@ -376,10 +420,16 @@ def export_exam_pdf(
         if show_master_invigilators:
             master_header.append(_p("Invigilator(s)", True))
         master_rows = [master_header]
-        for p in sorted_placements:
+        master_extra_styles: list[tuple] = []
+        for idx_m, p in enumerate(sorted_placements, start=1):
             exam = exams_by_code[normalize_key(p.exam_code)]
+            is_early = is_early_exam_date(p.day, normal_days_tuple)
+            if is_early:
+                master_extra_styles.append(
+                    ("BACKGROUND", (0, idx_m), (0, idx_m), colors.HexColor("#FEF3C7"))
+                )
             row_cells = [
-                _p(p.day),
+                _p(f"{p.day} (Early exam)" if is_early else p.day),
                 _p(slot_labels.get(normalize_key(p.slot_code), p.slot_code)),
                 _p(f"{exam.course_code} — {exam.course_name}"),
                 _p(", ".join(exam.section_codes)),
@@ -394,7 +444,7 @@ def export_exam_pdf(
             if show_master_invigilators
             else [85, 115, 305, 140, 80, 75]
         )
-        story.append(_make_table(master_rows, master_widths))
+        story.append(_make_table(master_rows, master_widths, extra_styles=master_extra_styles))
 
     if layout in {"full", "sections"}:
         first_section_bookmark = True
@@ -427,6 +477,8 @@ def export_exam_pdf(
                 story.append(Paragraph(org_header, org_style))
             story.append(Paragraph(data.settings.title, title_style))
             story.append(Paragraph(f"Section: {section.display_name}", sub_style))
+            if any(is_early_exam_date(p.day, normal_days_tuple) for p in sec_items):
+                story.append(Paragraph(escape(early_note_text), note_style))
             show_sec_invigilators = any(
                 str(inv).strip()
                 for p in sec_items
@@ -441,10 +493,16 @@ def export_exam_pdf(
             if show_sec_invigilators:
                 sec_header.append(_p("Invigilator(s)", True))
             sec_rows = [sec_header]
-            for p in sec_items:
+            sec_extra_styles: list[tuple] = []
+            for idx_s, p in enumerate(sec_items, start=1):
                 exam = exams_by_code[normalize_key(p.exam_code)]
+                is_early = is_early_exam_date(p.day, normal_days_tuple)
+                if is_early:
+                    sec_extra_styles.append(
+                        ("BACKGROUND", (0, idx_s), (0, idx_s), colors.HexColor("#FEF3C7"))
+                    )
                 row_cells = [
-                    _p(p.day),
+                    _p(f"{p.day} (Early exam)" if is_early else p.day),
                     _p(slot_labels.get(normalize_key(p.slot_code), p.slot_code)),
                     _p(f"{exam.course_code} — {exam.course_name}"),
                     _p(p.room_code),
@@ -457,7 +515,7 @@ def export_exam_pdf(
                 if show_sec_invigilators
                 else [110, 140, 450, 100]
             )
-            story.append(_make_table(sec_rows, sec_widths))
+            story.append(_make_table(sec_rows, sec_widths, extra_styles=sec_extra_styles))
 
     if not story:
         if org_header:
@@ -599,6 +657,11 @@ def export_exam_excel(
                 block_start = r_num
             prev_group = grp
 
+            date_cell_val = (
+                f"{item['date']} (Early exam)"
+                if item.get("is_early_exception")
+                else str(item["date"])
+            )
             ws.append(
                 [
                     item["department"] if is_new_group else None,
@@ -607,7 +670,7 @@ def export_exam_excel(
                     item["sec"] if is_new_group else None,
                     item["course_code"],
                     item["course_title"],
-                    str(item["date"]),
+                    date_cell_val,
                     str(item["time"]),
                     item["room"],
                 ]
@@ -673,12 +736,18 @@ def export_exam_excel(
                 "Invigilator(s)",
             ]
         )
+        normal_days_tuple = tuple(data.settings.exam_days)
         sorted_placements = _sort_exam_placements(data, placements)
         for idx, p in enumerate(sorted_placements, start=2):
             exam = exams_by_code[normalize_key(p.exam_code)]
+            day_cell_val = (
+                f"{p.day} (Early exam)"
+                if is_early_exam_date(p.day, normal_days_tuple)
+                else p.day
+            )
             ws.append(
                 [
-                    p.day,
+                    day_cell_val,
                     slot_labels.get(normalize_key(p.slot_code), p.slot_code),
                     exam.code,
                     exam.course_code,

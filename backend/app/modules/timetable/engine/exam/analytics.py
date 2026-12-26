@@ -12,9 +12,12 @@ from .models import (
     ExamItem,
     ExamPlacement,
     ExamSlot,
+    earliest_normal_exam_day,
     effective_exam_capacity,
+    effective_exam_days,
     exam_day_positions,
     exam_section_years,
+    is_early_exam_date,
     slot_display_clock,
     slot_is_exception_only,
     slot_matches_spec,
@@ -40,8 +43,9 @@ def analyze_exam_schedule(
     """
     exams_by_key = {normalize_key(e.code): e for e in data.exams}
     slots_by_key = {normalize_key(s.code): s for s in data.slots}
-    day_index_by_key = {normalize_key(d): idx for idx, d in enumerate(data.settings.exam_days)}
-    day_positions = exam_day_positions(data.settings.exam_days)
+    all_days = effective_exam_days(data)
+    day_index_by_key = {normalize_key(d): idx for idx, d in enumerate(all_days)}
+    day_positions = exam_day_positions(all_days)
     default_dur = int(data.settings.exam_duration_minutes)
     use_eth = bool(data.settings.use_ethiopian_clock)
 
@@ -80,6 +84,8 @@ def analyze_exam_schedule(
     # 2. Officer exceptions
     rest_day_exceptions: list[dict[str, Any]] = []
     unusual_time_exceptions: list[dict[str, Any]] = []
+    early_date_exceptions: list[dict[str, Any]] = []
+    earliest_normal = earliest_normal_exam_day(tuple(data.settings.exam_days))
 
     # 3. Time distribution & 4. Gap summary
     overall_by_slot: Counter[str] = Counter()
@@ -289,11 +295,40 @@ def analyze_exam_schedule(
             }
         )
 
-    # Unusual-time / exception-slot summary (per exam placement, deduplicated)
+    # Unusual-time / exception-slot and early-date summary (per exam placement, deduplicated)
     for p, ex in valid_pairs:
         sl = slots_by_key.get(normalize_key(p.slot_code))
         t_key = slot_display_clock(sl, use_ethiopian_clock=use_eth) if sl else p.slot_code
         overall_by_slot[t_key] += 1
+
+        if is_early_exam_date(p.day, tuple(data.settings.exam_days)):
+            ed_early = try_parse_ethiopian_date(p.day)
+            days_early = (
+                (earliest_normal[1] - ethiopian_to_jdn(ed_early))
+                if (earliest_normal is not None and ed_early is not None)
+                else 0
+            )
+            period_start_label = earliest_normal[0] if earliest_normal is not None else ""
+            early_date_exceptions.append(
+                {
+                    "exam_code": ex.code,
+                    "course_code": ex.course_code,
+                    "course_name": ex.course_name,
+                    "section_codes": list(ex.section_codes),
+                    "common_group": ex.common_group,
+                    "day": p.day,
+                    "slot_code": p.slot_code,
+                    "time": t_key,
+                    "period_start": period_start_label,
+                    "days_early": days_early,
+                    "reason": (
+                        f"Early exam scheduled {days_early} day(s) before the exam period "
+                        f"(starts {period_start_label})."
+                        if period_start_label
+                        else "Early exam scheduled before the normal exam period."
+                    ),
+                }
+            )
 
         if sl is None:
             continue
@@ -346,7 +381,12 @@ def analyze_exam_schedule(
         "exceptions": {
             "rest_day_exceptions": rest_day_exceptions,
             "unusual_time_exceptions": unusual_time_exceptions,
-            "total_count": len(rest_day_exceptions) + len(unusual_time_exceptions),
+            "early_date_exceptions": early_date_exceptions,
+            "total_count": (
+                len(rest_day_exceptions)
+                + len(unusual_time_exceptions)
+                + len(early_date_exceptions)
+            ),
         },
         "time_summary": {
             "overall_by_time": dict(sorted(overall_by_slot.items())),

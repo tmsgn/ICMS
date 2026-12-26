@@ -217,7 +217,8 @@ describe("W16: BDU Mid & Final Exam Scheduling UI", () => {
             published_at: null,
             metrics: {},
             violations: [],
-            exam_days: ["4/5/2019", "5/5/2019", "6/5/2019"],
+            exam_days: ["3/5/2019", "4/5/2019", "5/5/2019", "6/5/2019"],
+            normal_exam_days: ["4/5/2019", "5/5/2019", "6/5/2019"],
             exam_slots: [
               { code: "AM", label: "Morning (2:30 EC)", order: 0 },
               { code: "EX4", label: "Exception (4:00 EC)", order: 1 },
@@ -231,7 +232,8 @@ describe("W16: BDU Mid & Final Exam Scheduling UI", () => {
                 section_codes: ["CS-3A"],
                 common_group: "CMN-DM",
                 invigilators: [],
-                day: "4/5/2019",
+                is_early_exception: true,
+                day: "3/5/2019",
                 slot_code: "EX4",
                 slot_label: "Exception (4:00 EC)",
                 room_code: "HALL-1",
@@ -263,7 +265,22 @@ describe("W16: BDU Mid & Final Exam Scheduling UI", () => {
               ],
             },
             exceptions: {
-              total_count: 2,
+              total_count: 3,
+              early_date_exceptions: [
+                {
+                  exam_code: "EX-DM",
+                  course_code: "CoSc3021",
+                  course_name: "Discrete Mathematics",
+                  section_codes: ["CS-3A"],
+                  common_group: "CMN-DM",
+                  day: "3/5/2019",
+                  slot_code: "EX4",
+                  time: "4:00",
+                  period_start: "4/5/2019",
+                  days_early: 1,
+                  reason: "Early exam scheduled 1 day(s) before the exam period (starts 4/5/2019).",
+                },
+              ],
               rest_day_exceptions: [
                 {
                   section_code: "CS-3A",
@@ -351,7 +368,8 @@ describe("W16: BDU Mid & Final Exam Scheduling UI", () => {
     );
 
     const exceptionsPanel = await screen.findByTestId("exam-exceptions-panel");
-    expect(exceptionsPanel).toHaveTextContent(/Officer Exceptions \(2\) — Review Before Publishing/i);
+    expect(exceptionsPanel).toHaveTextContent(/Officer Exceptions \(3\) — Review Before Publishing/i);
+    expect(exceptionsPanel).toHaveTextContent(/Early Exam Exceptions \(1\)/i);
     expect(exceptionsPanel).toHaveTextContent(/Officer approved consecutive day/i);
 
     const roomPanel = await screen.findByTestId("exam-room-stability-panel");
@@ -396,14 +414,15 @@ describe("W16: BDU Mid & Final Exam Scheduling UI", () => {
             section: { code: "CS-3A", display_name: "CS Year 3 A", program: "BSc CS", year: 3 },
             exams: [
               {
-                date: isFinal ? "4/5/2019" : "7/3/2019",
-                date_display: isFinal ? "4 Tir 2019" : "7 Hidar 2019",
-                weekday: "Tuesday",
+                date: isFinal ? "3/5/2019" : "7/3/2019",
+                date_display: isFinal ? "3 Tir 2019" : "7 Hidar 2019",
+                weekday: isFinal ? "Monday" : "Tuesday",
                 time: "2:30 EC",
                 slot_label: "Morning (2:30 EC)",
                 course_code: "CoSc3021",
                 course_title: isFinal ? "Final Algorithms" : "Midterm Algorithms",
                 room: "HALL-1",
+                is_early_exception: isFinal,
               },
             ],
             published_at: "2026-12-26T06:00:00Z",
@@ -456,5 +475,45 @@ describe("W16: BDU Mid & Final Exam Scheduling UI", () => {
     const kindSelect = await screen.findByLabelText(/Exam Period/i);
     await user.selectOptions(kindSelect, "final");
     expect((await screen.findAllByText(/Final Algorithms/i)).length).toBeGreaterThanOrEqual(1);
+    expect((await screen.findAllByText(/Early exam/i)).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("allows officer to pin an early exam date before the normal exam period in ExamEditModal", async () => {
+    const { ExamEditModal } = await import("../components/exam/ExamEditModal");
+    let savedFixedDay = "";
+    const user = userEvent.setup();
+    render(
+      <ExamEditModal
+        mode="edit"
+        initialExam={{
+          code: "EX-1",
+          course_code: "CS301",
+          course_name: "Algorithms",
+          section_codes_text: "CS-3A",
+          common_group: "",
+          invigilators: [],
+          min_capacity: 40,
+          allowed_slots: [],
+          fixed_day: "",
+          fixed_slot_code: "",
+          rest_day_exception: false,
+          rest_day_exception_reason: "",
+        }}
+        examDays={["4/5/2019", "6/5/2019", "8/5/2019"]}
+        slots={[
+          { code: "AM", label: "Morning (2:30 EC)", sort_order: 0, start_time: "2:30", duration_minutes: "180", is_exception_only: false },
+        ]}
+        invigilatorNames={[]}
+        onSave={(item) => {
+          savedFixedDay = item.fixed_day;
+        }}
+        onClose={() => {}}
+      />
+    );
+
+    const earlyInput = screen.getByLabelText(/Or Early Exam Date Before Exam Period/i);
+    await user.type(earlyInput, "3/5/2019");
+    await user.click(screen.getByRole("button", { name: /Apply Changes/i }));
+    expect(savedFixedDay).toBe("3/5/2019");
   });
 });

@@ -70,10 +70,13 @@ from .engine.exam import (
     DEFAULT_BDU_YEAR_USUAL_SLOTS,
     EXCEPTION_ONLY_START_MINUTE,
     analyze_exam_schedule,
+    effective_exam_days,
     find_cross_year_common_groups,
+    is_early_exam_date,
     move_exam,
     normalize_exam_kind,
     normalize_year_usual_slots,
+    same_exam_day,
     solve_exams,
     swap_exams,
     validate_exams,
@@ -1604,7 +1607,9 @@ def get_version(
         exam_data = data
         exams_by_code = {normalize_key(e.code): e for e in exam_data.exams}
         slots_by_code = {normalize_key(s.code): s for s in exam_data.slots}
-        day_order = {normalize_key(d): i for i, d in enumerate(exam_data.settings.exam_days)}
+        all_exam_days = effective_exam_days(exam_data)
+        normal_exam_days = tuple(exam_data.settings.exam_days)
+        day_order = {normalize_key(d): i for i, d in enumerate(all_exam_days)}
         slot_order = {normalize_key(s.code): (s.order, s.code) for s in exam_data.slots}
         raw_exam_placements = sorted(
             load_exam_version_placements(db, version.id),
@@ -1628,13 +1633,14 @@ def get_version(
                     "invigilators": list(ex.invigilators) if ex else [],
                     "rest_day_exception": bool(ex.rest_day_exception) if ex else False,
                     "rest_day_exception_reason": ex.rest_day_exception_reason if ex else "",
+                    "is_early_exception": is_early_exam_date(p.day, normal_exam_days),
                     "day": p.day,
                     "slot_code": p.slot_code,
                     "slot_label": sl.label if sl else p.slot_code,
                     "room_code": p.room_code,
                 }
             )
-        exam_days_out = list(exam_data.settings.exam_days)
+        exam_days_out = list(all_exam_days)
         exam_slots_out = [
             {
                 "code": s.code,
@@ -1651,6 +1657,7 @@ def get_version(
             "min_rest_days": exam_data.settings.min_rest_days,
             "min_rest_days_hard": exam_data.settings.min_rest_days_hard,
             "year_usual_slots": year_usual_slots_dict(exam_data.settings.year_usual_slots),
+            "normal_exam_days": list(normal_exam_days),
         }
     else:
         data = load_term_import_data(db, version.term_id)
@@ -3258,11 +3265,19 @@ def confirm_exams_from_offerings(
             updated["allowed_slots"] = allowed_ov[ek]
         if ek in fd_ov:
             fday = fd_ov[ek]
-            if fday is not None and normalize_key(fday) not in valid_day_keys:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Fixed day '{fday}' for exam '{item['code']}' is not in exam_days.",
-                )
+            if fday is not None:
+                in_normal = any(same_exam_day(fday, d) for d in existing_days)
+                if not in_normal and not is_early_exam_date(fday, tuple(existing_days)):
+                    ed_pin = try_parse_ethiopian_date(fday)
+                    if ed_pin is not None and ethiopian_weekday(ed_pin) == "Sunday":
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Fixed day '{fday}' for exam '{item['code']}' falls on Sunday. Sunday exams are not allowed.",
+                        )
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Fixed day '{fday}' for exam '{item['code']}' must be in exam_days or a valid non-Sunday date before the exam period.",
+                    )
             updated["fixed_day"] = fday
         if ek in fs_ov:
             fslot = fs_ov[ek]
@@ -3706,11 +3721,20 @@ def setup_term_exams(
                 )
         fixed_day_val = (item.fixed_day or "").strip() or None
         if fixed_day_val is not None:
-            valid_day_keys = {normalize_key(d) for d in payload.exam_days}
-            if normalize_key(fixed_day_val) not in valid_day_keys:
+            in_normal = any(same_exam_day(fixed_day_val, d) for d in payload.exam_days)
+            if not in_normal and not is_early_exam_date(fixed_day_val, tuple(payload.exam_days)):
+                ed_pin = try_parse_ethiopian_date(fixed_day_val)
+                if ed_pin is not None and ethiopian_weekday(ed_pin) == "Sunday":
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Fixed day '{fixed_day_val}' on exam '{item.code}' falls on Sunday. Sunday exams are not allowed.",
+                    )
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Fixed day '{fixed_day_val}' on exam '{item.code}' is not in exam_days.",
+                    detail=(
+                        f"Fixed day '{fixed_day_val}' on exam '{item.code}' must be in exam_days "
+                        "or a valid non-Sunday Ethiopian date before the normal exam period."
+                    ),
                 )
         fixed_slot_val = (item.fixed_slot_code or "").strip() or None
         if fixed_slot_val is not None:

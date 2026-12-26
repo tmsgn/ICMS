@@ -10,6 +10,7 @@ from typing import Any
 
 from ..ethiopian import (
     ethiopian_to_jdn,
+    ethiopian_weekday,
     format_ethiopian_clock,
     parse_ethiopian_clock,
     parse_western_clock,
@@ -514,6 +515,67 @@ def slots_overlap(a: ExamSlot, b: ExamSlot, default_duration: int) -> bool:
     if wa is None or wb is None:
         return False
     return wa[0] < wb[1] and wb[0] < wa[1]
+
+
+def earliest_normal_exam_day(exam_days: tuple[str, ...]) -> tuple[str, int] | None:
+    """Return ``(day_str, jdn)`` for the earliest Ethiopian date in ``exam_days``, or None."""
+    best: tuple[str, int] | None = None
+    for d in exam_days:
+        ed = try_parse_ethiopian_date(d)
+        if ed is None:
+            continue
+        jdn = ethiopian_to_jdn(ed)
+        if best is None or jdn < best[1]:
+            best = (d, jdn)
+    return best
+
+
+def is_early_exam_date(day_str: str, exam_days: tuple[str, ...]) -> bool:
+    """Return True if ``day_str`` is a valid non-Sunday Ethiopian date strictly before ``exam_days``.
+
+    Officers may fix an individual exam before the normal exam period when class and
+    teacher agree to take it early; Sundays are never allowed.
+    """
+    raw = (day_str or "").strip()
+    if not raw:
+        return False
+    ed = try_parse_ethiopian_date(raw)
+    if ed is None or ethiopian_weekday(ed) == "Sunday":
+        return False
+    earliest = earliest_normal_exam_day(exam_days)
+    if earliest is None:
+        return False
+    jdn = ethiopian_to_jdn(ed)
+    if jdn >= earliest[1]:
+        return False
+    normal_keys = {normalize_key(d) for d in exam_days}
+    return normalize_key(raw) not in normal_keys
+
+
+def same_exam_day(day_a: str, day_b: str) -> bool:
+    """Compare two exam day strings by normalized key OR identical Ethiopian calendar date."""
+    if normalize_key(day_a) == normalize_key(day_b):
+        return True
+    ea = try_parse_ethiopian_date(day_a)
+    eb = try_parse_ethiopian_date(day_b)
+    return ea is not None and eb is not None and ethiopian_to_jdn(ea) == ethiopian_to_jdn(eb)
+
+
+def effective_exam_days(data: ExamImportData) -> tuple[str, ...]:
+    """Return normal ``exam_days`` prefixed chronologically by any early pinned exam dates."""
+    normal = tuple(data.settings.exam_days)
+    early_by_jdn: dict[int, str] = {}
+    for ex in data.exams:
+        fday = (ex.fixed_day or "").strip()
+        if fday and is_early_exam_date(fday, normal):
+            ed = try_parse_ethiopian_date(fday)
+            if ed is not None:
+                jdn = ethiopian_to_jdn(ed)
+                early_by_jdn.setdefault(jdn, fday)
+    if not early_by_jdn:
+        return normal
+    early_sorted = tuple(early_by_jdn[j] for j in sorted(early_by_jdn))
+    return early_sorted + normal
 
 
 def exam_day_positions(exam_days: tuple[str, ...]) -> list[int]:

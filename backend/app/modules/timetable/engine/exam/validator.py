@@ -14,8 +14,11 @@ from .models import (
     ExamPlacement,
     ExamSlot,
     effective_exam_capacity,
+    effective_exam_days,
     exam_day_positions,
+    is_early_exam_date,
     resolve_exam_slot_policy,
+    same_exam_day,
     slot_display_clock,
     slot_is_exception_only,
     slot_matches_spec,
@@ -83,7 +86,10 @@ def validate_exams(
         violations.append(Violation(kind, message))
 
     exams_by_code = {normalize_key(e.code): e for e in data.exams}
-    valid_days = {normalize_key(d): idx for idx, d in enumerate(data.settings.exam_days)}
+    all_days = effective_exam_days(data)
+    normal_days = tuple(data.settings.exam_days)
+    valid_normal_days = {normalize_key(d): idx for idx, d in enumerate(normal_days)}
+    all_day_index = {normalize_key(d): idx for idx, d in enumerate(all_days)}
     valid_slots = {normalize_key(s.code): s for s in data.slots}
     default_dur = int(data.settings.exam_duration_minutes)
     use_eth = bool(data.settings.use_ethiopian_clock)
@@ -120,7 +126,21 @@ def validate_exams(
         rk = normalize_key(p.room_code)
         req_cap = effective_exam_capacity(exam, data)
 
-        if dk not in valid_days:
+        is_normal_day = dk in valid_normal_days or any(same_exam_day(p.day, d) for d in normal_days)
+        is_approved_early = (
+            not is_normal_day
+            and bool(exam.fixed_day and exam.fixed_day.strip())
+            and same_exam_day(p.day, exam.fixed_day)
+            and is_early_exam_date(p.day, normal_days)
+        )
+        matched_all_idx = all_day_index.get(dk)
+        if matched_all_idx is None:
+            for idx_d, d_str in enumerate(all_days):
+                if same_exam_day(p.day, d_str):
+                    matched_all_idx = idx_d
+                    break
+
+        if not is_normal_day and not is_approved_early:
             add("day", f"Exam '{exam.code}' is on unknown exam day '{p.day}'.")
         else:
             ed = try_parse_ethiopian_date(p.day)
@@ -167,7 +187,7 @@ def validate_exams(
                             )
 
         if exam.fixed_day and exam.fixed_day.strip():
-            if dk != normalize_key(exam.fixed_day):
+            if not same_exam_day(p.day, exam.fixed_day):
                 add(
                     "fixed_slot",
                     f"Exam '{exam.code}' is placed on day '{p.day}', "
@@ -205,8 +225,8 @@ def validate_exams(
                     f"Exam '{exam.code}' references unknown section '{sec}'.",
                 )
             section_day[(sk_sec, dk)].append(exam.code)
-            if dk in valid_days:
-                section_day_indices[sk_sec].append((valid_days[dk], p.day, exam))
+            if matched_all_idx is not None:
+                section_day_indices[sk_sec].append((matched_all_idx, p.day, exam))
 
         for inv_name in exam.invigilators:
             ik = normalize_key(inv_name)
@@ -270,7 +290,7 @@ def validate_exams(
             )
 
     if data.settings.min_rest_days > 0 and data.settings.min_rest_days_hard:
-        positions = exam_day_positions(data.settings.exam_days)
+        positions = exam_day_positions(all_days)
         for sec_k, entries in section_day_indices.items():
             ordered = sorted(entries, key=lambda item: positions[item[0]])
             for idx in range(len(ordered) - 1):

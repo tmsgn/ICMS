@@ -59,10 +59,13 @@ from .models import (
     ExamSlot,
     ExamSolveResult,
     effective_exam_capacity,
+    effective_exam_days,
     exam_day_positions,
     find_cross_year_common_groups,
+    is_early_exam_date,
     max_spaced_exams_in_days,
     resolve_exam_slot_policy,
+    same_exam_day,
     slot_display_clock,
     slot_time_window,
 )
@@ -229,40 +232,59 @@ def _validate_exam_domains(
                 "Choose a single time (for example 4:00, 2:30, or 8:00) for this common exam."
             )
 
+    normal_day_keys = {normalize_key(d) for d in data.settings.exam_days}
+    normal_day_indices = [
+        d_idx for d_idx, d in enumerate(days) if normalize_key(d) in normal_day_keys
+    ]
+
     for exam in data.exams:
         exam_diag_added = False
-        allowed_day_indices = list(range(len(days)))
+        if exam.fixed_day and exam.fixed_day.strip():
+            # Start with full day universe (including early pinned exception dates)
+            allowed_day_indices = list(range(len(days)))
+        else:
+            # Unpinned exams may ONLY be placed inside the normal exam period
+            allowed_day_indices = list(normal_day_indices)
+
         for inv_name in exam.invigilators:
             inv = data.invigilators.get(normalize_key(inv_name))
             if inv is not None and inv.available_days:
-                inv_days = {normalize_key(d) for d in inv.available_days}
                 allowed_day_indices = [
                     d_idx
                     for d_idx in allowed_day_indices
-                    if normalize_key(days[d_idx]) in inv_days
+                    if any(same_exam_day(days[d_idx], inv_d) for inv_d in inv.available_days)
                 ]
 
         if exam.fixed_day and exam.fixed_day.strip():
-            pinned_day_key = normalize_key(exam.fixed_day)
-            matching_days = [
-                d_idx for d_idx, d in enumerate(days) if normalize_key(d) == pinned_day_key
-            ]
-            if not matching_days:
+            fday_clean = exam.fixed_day.strip()
+            ed_pin = try_parse_ethiopian_date(fday_clean)
+            if ed_pin is not None and ethiopian_weekday(ed_pin) == "Sunday":
                 diagnostics.append(
-                    f"Exam '{exam.code}' ({exam.course_name}) is pinned to day '{exam.fixed_day}', "
-                    "which is not in exam_days."
+                    f"Exam '{exam.code}' ({exam.course_name}) is pinned to Sunday '{fday_clean}'. "
+                    "Sunday exams are not allowed (Saturday is allowed)."
                 )
                 allowed_day_indices = []
                 exam_diag_added = True
             else:
-                intersected_days = [d_idx for d_idx in allowed_day_indices if d_idx in matching_days]
-                if not intersected_days:
+                matching_days = [
+                    d_idx for d_idx, d in enumerate(days) if same_exam_day(d, fday_clean)
+                ]
+                if not matching_days:
                     diagnostics.append(
-                        f"Exam '{exam.code}' ({exam.course_name}) is pinned to day '{exam.fixed_day}', "
-                        "which conflicts with its invigilator availability."
+                        f"Exam '{exam.code}' ({exam.course_name}) is pinned to day '{fday_clean}', "
+                        "which is neither in exam_days nor a valid non-Sunday date before the exam period."
                     )
+                    allowed_day_indices = []
                     exam_diag_added = True
-                allowed_day_indices = intersected_days
+                else:
+                    intersected_days = [d_idx for d_idx in allowed_day_indices if d_idx in matching_days]
+                    if not intersected_days:
+                        diagnostics.append(
+                            f"Exam '{exam.code}' ({exam.course_name}) is pinned to day '{fday_clean}', "
+                            "which conflicts with its invigilator availability."
+                        )
+                        exam_diag_added = True
+                    allowed_day_indices = intersected_days
 
         policy = resolve_exam_slot_policy(exam, data)
         allowed_slot_indices = list(policy["legal_slot_indices"])
@@ -439,7 +461,7 @@ def _exam_external_blocker_diagnostics(data: ExamImportData) -> tuple[str, ...]:
         return ()
 
     default_dur = int(getattr(data.settings, "exam_duration_minutes", 90) or 90)
-    exam_days = tuple(data.settings.exam_days)
+    exam_days = effective_exam_days(data)
     slots = tuple(data.slots)
     if not exam_days or not slots:
         return ()
@@ -722,7 +744,7 @@ def diagnose_exam_infeasibility(
 
     Never relaxes any rule.
     """
-    days = data.settings.exam_days
+    days = effective_exam_days(data)
     slots = data.slots
     rooms = sorted(data.rooms.values(), key=lambda r: r.code)
     use_eth = bool(data.settings.use_ethiopian_clock)
@@ -732,33 +754,46 @@ def diagnose_exam_infeasibility(
     )
     notes: list[str] = list(domain_diags)
 
-    # 1. Section exam count vs available exam days (accounting for hard min_rest_days!)
+    # 1. Section exam count vs available exam days (accounting for hard min_rest_days and early pinned days!)
+    normal_days = tuple(data.settings.exam_days)
     sec_strict_count: dict[str, int] = defaultdict(int)
     sec_total_count: dict[str, int] = defaultdict(int)
+    sec_early_days: dict[str, list[str]] = defaultdict(list)
     for exam in data.exams:
+        fday = (exam.fixed_day or "").strip()
+        is_early = bool(fday and is_early_exam_date(fday, normal_days))
         for sc in exam.section_codes:
             sk = normalize_key(sc)
             sec_total_count[sk] += 1
             if not exam.rest_day_exception:
                 sec_strict_count[sk] += 1
+            if is_early and not any(same_exam_day(d, fday) for d in sec_early_days[sk]):
+                sec_early_days[sk].append(fday)
 
-    max_days_any = len(days)
     min_rest = max(0, int(data.settings.min_rest_days))
-    max_spaced = (
-        max_spaced_exams_in_days(days, min_rest)
-        if (min_rest > 0 and data.settings.min_rest_days_hard)
-        else max_days_any
-    )
-
     over_total: list[str] = []
     over_spaced: list[str] = []
     for sk, total in sorted(sec_total_count.items()):
         sec_obj = data.sections.get(sk)
         sec_disp = sec_obj.code if sec_obj is not None else sk
-        if total > max_days_any:
+        sec_days = tuple(sec_early_days.get(sk, [])) + normal_days
+        max_days_sec = len(sec_days)
+        max_spaced_sec = (
+            max_spaced_exams_in_days(sec_days, min_rest)
+            if (min_rest > 0 and data.settings.min_rest_days_hard)
+            else max_days_sec
+        )
+        if total > max_days_sec:
             over_total.append(f"{sec_disp} ({total} exams)")
-        elif min_rest > 0 and data.settings.min_rest_days_hard and sec_strict_count[sk] > max_spaced:
+        elif min_rest > 0 and data.settings.min_rest_days_hard and sec_strict_count[sk] > max_spaced_sec:
             over_spaced.append(f"{sec_disp} ({sec_strict_count[sk]} exams)")
+
+    max_days_any = len(normal_days)
+    max_spaced = (
+        max_spaced_exams_in_days(normal_days, min_rest)
+        if (min_rest > 0 and data.settings.min_rest_days_hard)
+        else max_days_any
+    )
 
     if over_total:
         notes.append(
@@ -892,7 +927,7 @@ def _solve_rooms_for_schedule(
     cancel_event: threading.Event | None,
 ) -> tuple[str, list[str] | None, float]:
     """Stage B: assign optimal rooms given fixed (day_idx, slot_idx) per exam."""
-    days = data.settings.exam_days
+    days = effective_exam_days(data)
     slots = data.slots
     default_dur = int(data.settings.exam_duration_minutes)
     cliques = _overlapping_cliques(slots, default_dur)
@@ -1015,7 +1050,7 @@ def solve_exams_joint(
         )
     )
 
-    days = data.settings.exam_days
+    days = effective_exam_days(data)
     slots = data.slots
     rooms = sorted(data.rooms.values(), key=lambda r: r.code)
     default_dur = int(data.settings.exam_duration_minutes)
@@ -1279,7 +1314,7 @@ def solve_exams(
         )
     )
 
-    days = data.settings.exam_days
+    days = effective_exam_days(data)
     slots = data.slots
     rooms = sorted(data.rooms.values(), key=lambda r: r.code)
     default_dur = int(data.settings.exam_duration_minutes)
