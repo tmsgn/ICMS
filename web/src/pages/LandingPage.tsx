@@ -1,254 +1,438 @@
-import React from "react";
-import { Link } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import {
+  ArrowRight,
   BedDouble,
-  CheckCircle2,
+  Calendar,
   ClipboardList,
-  Printer,
-  Smartphone,
+  GraduationCap,
   UtensilsCrossed,
 } from "lucide-react";
+import { api, ApiError } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
 import { PublicLayout } from "../components/PublicLayout";
 import { useDocumentTitle } from "../components/ui";
 
+type ScheduleMode = "class" | "exam";
+
 export function LandingPage() {
-  useDocumentTitle("Campus Portal");
+  useDocumentTitle("Campus Schedule Portal");
+
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  const [mode, setMode] = useState<ScheduleMode>("class");
+  const [selectedFaculty, setSelectedFaculty] = useState<string>("");
+  const [selectedDept, setSelectedDept] = useState<string>("");
+  const [selectedSection, setSelectedSection] = useState<string>("");
+
+  const facultiesQuery = useQuery({
+    queryKey: ["public", "landing", mode, "faculties"],
+    queryFn: () =>
+      mode === "class" ? api.listPublicFaculties() : api.listPublicExamFaculties(),
+    retry: false,
+  });
+
+  const faculties = facultiesQuery.data ?? [];
+  const hasFaculties = faculties.length > 0;
+  const effectiveFaculty = hasFaculties
+    ? faculties.some((f) => f.code === selectedFaculty)
+      ? selectedFaculty
+      : faculties[0].code
+    : undefined;
+
+  useEffect(() => {
+    if (faculties.length === 0) return;
+    if (!selectedFaculty || !faculties.some((f) => f.code === selectedFaculty)) {
+      setSelectedFaculty(faculties[0].code);
+      setSelectedDept("");
+      setSelectedSection("");
+    }
+  }, [faculties, selectedFaculty]);
+
+  const isFaculties404 =
+    facultiesQuery.isError &&
+    facultiesQuery.error instanceof ApiError &&
+    facultiesQuery.error.status === 404;
+
+  const deptsEnabled =
+    isFaculties404 ||
+    (facultiesQuery.isSuccess && (!hasFaculties || Boolean(effectiveFaculty)));
+
+  const deptsQuery = useQuery({
+    queryKey: ["public", "landing", mode, "departments", effectiveFaculty ?? null],
+    queryFn: () =>
+      mode === "class"
+        ? api.listPublicDepartments(effectiveFaculty)
+        : api.listPublicExamDepartments(effectiveFaculty),
+    enabled: deptsEnabled,
+    retry: false,
+  });
+
+  const departments = deptsQuery.data ?? [];
+  const activeDept = departments.find((d) => d.code === selectedDept) ?? departments[0] ?? null;
+  const sections = activeDept?.sections ?? [];
+
+  useEffect(() => {
+    if (departments.length === 0) return;
+    if (!selectedDept || !departments.some((d) => d.code === selectedDept)) {
+      const first = departments[0];
+      setSelectedDept(first.code);
+      setSelectedSection(first.sections[0]?.code ?? "");
+    }
+  }, [departments, selectedDept]);
+
+  useEffect(() => {
+    if (!activeDept) return;
+    if (
+      activeDept.sections.length > 0 &&
+      !activeDept.sections.some((s) => s.code === selectedSection)
+    ) {
+      setSelectedSection(activeDept.sections[0].code);
+    }
+  }, [activeDept, selectedSection]);
+
+  const handleModeChange = (nextMode: ScheduleMode) => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    setSelectedFaculty("");
+    setSelectedDept("");
+    setSelectedSection("");
+  };
+
+  const handleFinderSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const params = new URLSearchParams();
+    if (effectiveFaculty) params.set("faculty", effectiveFaculty);
+    if (activeDept?.code) params.set("dept", activeDept.code);
+    const sectionCode =
+      sections.find((s) => s.code === selectedSection)?.code ?? sections[0]?.code ?? "";
+    if (sectionCode) params.set("section", sectionCode);
+    const basePath = mode === "class" ? "/timetable" : "/exams";
+    const qs = params.toString();
+    navigate(qs ? `${basePath}?${qs}` : basePath);
+  };
+
+  const isLoadingFinder = facultiesQuery.isLoading || (deptsEnabled && deptsQuery.isLoading);
+  const hasPublishedSchedule = !isLoadingFinder && departments.length > 0 && sections.length > 0;
+  const staffDestination = user
+    ? user.role === "admin" || user.role === "timetable_officer"
+      ? "/staff/timetable/terms"
+      : "/staff/home"
+    : "/login";
 
   return (
     <PublicLayout>
-      <section className="landing-hero" aria-labelledby="landing-hero-title">
-        <div className="landing-hero-copy">
-          <div className="landing-kicker">
-            <span className="landing-kicker-dot" aria-hidden="true" />
-            <span>Bahir Dar University, Academic Operations</span>
-          </div>
-
+      <section className="portal-hero" aria-labelledby="landing-hero-title">
+        <div className="portal-hero-copy">
           <h1 id="landing-hero-title" className="hero-title">
             Official class timetables and campus operations
           </h1>
 
           <p className="hero-lead">
-            Students check published class schedules in Ethiopian local time without creating an
-            account. Staff offices import term workbooks, validate constraints, and release official
-            schedules from one workspace.
+            Look up published Bahir Dar University class schedules and examination halls by
+            faculty, department, and section in Ethiopian local time—no student account required.
           </p>
 
           <div className="hero-actions">
             <Link to="/timetable" className="btn btn-lg btn-primary">
-              View Published Timetable
+              <Calendar size={18} strokeWidth={1.6} aria-hidden="true" />
+              <span>View Published Timetable</span>
             </Link>
             <Link to="/exams" className="btn btn-lg">
-              View Exam Schedule
-            </Link>
-            <Link to="/login" className="btn btn-lg">
-              Staff Sign In
+              <GraduationCap size={18} strokeWidth={1.6} aria-hidden="true" />
+              <span>View Exam Schedule</span>
             </Link>
           </div>
-
-          <div className="hero-facts" aria-label="Schedule specifications">
-            <div>
-              <div className="hero-fact-value">10 periods</div>
-              <div className="hero-fact-label">Ethiopian local clock</div>
-            </div>
-            <div>
-              <div className="hero-fact-value">18 rule checks</div>
-              <div className="hero-fact-label">Verified before release</div>
-            </div>
-            <div>
-              <div className="hero-fact-value">No login</div>
-              <div className="hero-fact-label">Direct student access</div>
-            </div>
-          </div>
         </div>
 
-        {/* Live-coded Product Preview Moment */}
-        <div className="preview-window" aria-label="Sample published class timetable preview">
-          <div className="preview-window-bar">
+        <aside className="finder-card" aria-labelledby="schedule-finder-title">
+          <div className="finder-card-header">
             <div>
-              <div className="preview-window-title">Computer Science — Year 2, Section A</div>
-              <div className="preview-window-sub">Semester I · Official BDU 10-period grid</div>
+              <h2 id="schedule-finder-title" className="finder-card-title">
+                Find Your Schedule
+              </h2>
+              <p className="finder-card-sub">
+                Open your section&rsquo;s published class or exam schedule directly
+              </p>
             </div>
-            <span className="badge badge-success">
-              <span className="status-dot" />
-              Published
-            </span>
-          </div>
-
-          <table className="preview-schedule" aria-hidden="true">
-            <thead>
-              <tr>
-                <th style={{ width: 88 }}>Time (EC)</th>
-                <th className="preview-col-hide-sm">Monday</th>
-                <th>Tuesday</th>
-                <th className="preview-col-hide-sm">Thursday</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td className="preview-time-cell">
-                  2:00–2:50
-                  <span className="preview-time-code">P1 – P2</span>
-                </td>
-                <td className="preview-col-hide-sm" />
-                <td>
-                  <div className="preview-slot preview-slot-lab">
-                    <div className="preview-slot-course">Fundamentals of Programming II</div>
-                    <div className="preview-slot-meta">Lab · Advanced Lab</div>
-                  </div>
-                </td>
-                <td className="preview-col-hide-sm">
-                  <div className="preview-slot preview-slot-lab">
-                    <div className="preview-slot-course">Database Systems</div>
-                    <div className="preview-slot-meta">Lab G2 · DB Lab</div>
-                  </div>
-                </td>
-              </tr>
-              <tr>
-                <td className="preview-time-cell">
-                  3:50–4:30
-                  <span className="preview-time-code">P3 – P5</span>
-                </td>
-                <td className="preview-col-hide-sm">
-                  <div className="preview-slot">
-                    <div className="preview-slot-course">Economics</div>
-                    <div className="preview-slot-meta">Lec · NDB-6</div>
-                  </div>
-                </td>
-                <td>
-                  <div className="preview-slot preview-slot-tut">
-                    <div className="preview-slot-course">Probability &amp; Statistics</div>
-                    <div className="preview-slot-meta">Tut · NDC-11</div>
-                  </div>
-                </td>
-                <td className="preview-col-hide-sm">
-                  <div className="preview-slot preview-slot-lab">
-                    <div className="preview-slot-course">Database Systems</div>
-                    <div className="preview-slot-meta">Lab G1 · DB Lab</div>
-                  </div>
-                </td>
-              </tr>
-              <tr className="preview-lunch-row">
-                <td colSpan={4}>6:30–7:30 — Lunch break</td>
-              </tr>
-              <tr>
-                <td className="preview-time-cell">
-                  7:35–8:25
-                  <span className="preview-time-code">P6 – P7</span>
-                </td>
-                <td className="preview-col-hide-sm">
-                  <div className="preview-slot">
-                    <div className="preview-slot-course">Fundamentals of Programming II</div>
-                    <div className="preview-slot-meta">Lec · NDB-3</div>
-                  </div>
-                </td>
-                <td>
-                  <div className="preview-slot preview-slot-lab">
-                    <div className="preview-slot-course">Data Communication</div>
-                    <div className="preview-slot-meta">Lab G2 · Data Lab</div>
-                  </div>
-                </td>
-                <td className="preview-col-hide-sm">
-                  <div className="preview-slot">
-                    <div className="preview-slot-course">Inclusiveness</div>
-                    <div className="preview-slot-meta">Lec · NDB-9</div>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div className="preview-window-foot">
-            <span>0 clashes across rooms, instructors, and lab groups</span>
-            <span className="mono">A4 landscape print ready</span>
-          </div>
-        </div>
-      </section>
-
-      <section aria-label="System highlights" className="capability-band">
-        <article className="capability-col">
-          <div className="capability-head">
-            <Smartphone size={16} strokeWidth={1.5} aria-hidden="true" />
-            <h2>Readable on any device</h2>
-          </div>
-          <p>
-            Select a department and section to inspect the weekly grid. On phones, schedules switch
-            automatically to a day-by-day agenda without pinching or sideways scrolling.
-          </p>
-        </article>
-
-        <article className="capability-col">
-          <div className="capability-head">
-            <CheckCircle2 size={16} strokeWidth={1.5} aria-hidden="true" />
-            <h2>Verified before publication</h2>
-          </div>
-          <p>
-            Every draft passes automated clash checks for rooms, instructors, student lab groups,
-            and Ethiopian-clock teaching bands before it can be released to students.
-          </p>
-        </article>
-
-        <article className="capability-col">
-          <div className="capability-head">
-            <Printer size={16} strokeWidth={1.5} aria-hidden="true" />
-            <h2>Noticeboard and print ready</h2>
-          </div>
-          <p>
-            Print any section schedule directly from the browser in landscape A4, or export official
-            faculty PDF and Excel sheets from the staff portal.
-          </p>
-        </article>
-      </section>
-
-      <section aria-label="Campus modules" className="office-ledger">
-        <div className="ledger-panel">
-          <div className="card-header">
-            <h2 className="card-title">For Students</h2>
-            <span className="badge badge-success">No login required</span>
-          </div>
-          <p style={{ margin: "0 0 20px", color: "var(--text-secondary)", fontSize: "0.875rem", lineHeight: 1.6 }}>
-            Students do not need an ICMS account. Only official, officer-published class timetables
-            appear on the public timetable page; drafts remain internal to staff offices.
-          </p>
-          <Link to="/timetable" className="btn btn-sm btn-primary">
-            Open Class Timetable
-          </Link>
-        </div>
-
-        <div className="ledger-panel">
-          <div className="card-header">
-            <h2 className="card-title">Campus Office Modules</h2>
-            <span className="mono" style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-              Staff access
-            </span>
-          </div>
-          <div className="ledger-list">
-            <div className="ledger-row">
-              <span className="ledger-row-main">
-                <ClipboardList size={16} strokeWidth={1.5} aria-hidden="true" />
-                <span style={{ fontWeight: 500 }}>Timetable &amp; Exam Scheduling</span>
-              </span>
+            {hasPublishedSchedule && (
               <span className="badge badge-success">
-                <span className="status-dot" />
-                Live
+                <span className="status-dot" aria-hidden="true" />
+                Published
               </span>
+            )}
+          </div>
+
+          <div className="finder-card-body">
+            <div className="finder-tabs" role="tablist" aria-label="Schedule type">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "class"}
+                className="tab-btn"
+                onClick={() => handleModeChange("class")}
+              >
+                Class Timetable
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "exam"}
+                className="tab-btn"
+                onClick={() => handleModeChange("exam")}
+              >
+                Exam Schedule
+              </button>
             </div>
-            <div className="ledger-row ledger-row-muted">
-              <span className="ledger-row-main">
-                <BedDouble size={16} strokeWidth={1.5} aria-hidden="true" />
-                <span>Dormitory Allocation</span>
-              </span>
-              <span className="mono" style={{ fontSize: "0.75rem" }}>
-                Coming soon
-              </span>
+
+            {isLoadingFinder ? (
+              <p
+                style={{
+                  margin: "8px 0 4px",
+                  color: "var(--text-muted)",
+                  fontSize: "0.9375rem",
+                }}
+              >
+                Loading published {mode === "class" ? "class timetables" : "exam schedules"}…
+              </p>
+            ) : hasPublishedSchedule ? (
+              <form onSubmit={handleFinderSubmit} className="finder-fields">
+                {hasFaculties && (
+                  <div className="field">
+                    <label htmlFor="finder-faculty">Faculty</label>
+                    <select
+                      id="finder-faculty"
+                      className="select"
+                      value={effectiveFaculty ?? ""}
+                      onChange={(e) => {
+                        setSelectedFaculty(e.target.value);
+                        setSelectedDept("");
+                        setSelectedSection("");
+                      }}
+                    >
+                      {faculties.map((f) => (
+                        <option key={f.code} value={f.code}>
+                          {f.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="field">
+                  <label htmlFor="finder-department">Department</label>
+                  <select
+                    id="finder-department"
+                    className="select"
+                    value={activeDept?.code ?? ""}
+                    onChange={(e) => {
+                      const code = e.target.value;
+                      setSelectedDept(code);
+                      const dept = departments.find((d) => d.code === code);
+                      setSelectedSection(dept?.sections[0]?.code ?? "");
+                    }}
+                  >
+                    {departments.map((d) => (
+                      <option key={d.code} value={d.code}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="finder-section">Section</label>
+                  <select
+                    id="finder-section"
+                    className="select"
+                    value={selectedSection || sections[0]?.code || ""}
+                    onChange={(e) => setSelectedSection(e.target.value)}
+                  >
+                    {sections.map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {s.display_name} — Year {s.year} ({s.program})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button type="submit" className="btn btn-primary finder-submit">
+                  <span>
+                    {mode === "class" ? "Open Class Timetable" : "Open Exam Schedule"}
+                  </span>
+                  <ArrowRight size={16} strokeWidth={1.6} aria-hidden="true" />
+                </button>
+              </form>
+            ) : (
+              <div className="stack" style={{ gap: 12 }}>
+                <p
+                  style={{
+                    margin: 0,
+                    color: "var(--text-secondary)",
+                    fontSize: "0.9375rem",
+                    lineHeight: 1.55,
+                  }}
+                >
+                  {mode === "class"
+                    ? "No published class timetable is currently available. Check the timetable page once your faculty office releases the term schedule."
+                    : "No published exam schedule is currently available. Check the exam schedule page once your faculty office releases examination dates."}
+                </p>
+                <Link
+                  to={mode === "class" ? "/timetable" : "/exams"}
+                  className="btn finder-submit"
+                >
+                  <span>
+                    {mode === "class" ? "Open Class Timetable Page" : "Open Exam Schedule Page"}
+                  </span>
+                  <ArrowRight size={16} strokeWidth={1.6} aria-hidden="true" />
+                </Link>
+              </div>
+            )}
+          </div>
+        </aside>
+      </section>
+
+      <section className="office-directory" aria-labelledby="campus-directory-title">
+        <div className="office-directory-head">
+          <h2 id="campus-directory-title" className="office-directory-title">
+            Schedule Directory &amp; Campus Offices
+          </h2>
+          <span className="mono" style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+            Bahir Dar University · ICMS
+          </span>
+        </div>
+
+        <div className="office-directory-grid">
+          <div className="office-list" aria-label="Published schedule services">
+            <div className="office-row">
+              <div className="office-row-main">
+                <Calendar size={18} strokeWidth={1.6} className="office-row-icon" aria-hidden="true" />
+                <div>
+                  <div className="office-row-title">Class Timetables</div>
+                  <p className="office-row-desc">
+                    Weekly 10-period Ethiopian-clock grids and mobile day agendas for published
+                    sections.
+                  </p>
+                </div>
+              </div>
+              <div className="office-row-meta">
+                <Link to="/timetable" className="btn btn-sm">
+                  Open
+                </Link>
+              </div>
             </div>
-            <div className="ledger-row ledger-row-muted">
-              <span className="ledger-row-main">
-                <UtensilsCrossed size={16} strokeWidth={1.5} aria-hidden="true" />
-                <span>Cafeteria Gate Check-In</span>
-              </span>
-              <span className="mono" style={{ fontSize: "0.75rem" }}>
-                Coming soon
-              </span>
+
+            <div className="office-row">
+              <div className="office-row-main">
+                <GraduationCap
+                  size={18}
+                  strokeWidth={1.6}
+                  className="office-row-icon"
+                  aria-hidden="true"
+                />
+                <div>
+                  <div className="office-row-title">Exam Schedules</div>
+                  <p className="office-row-desc">
+                    Section examination dates in the Ethiopian calendar, time bands, and assigned
+                    halls.
+                  </p>
+                </div>
+              </div>
+              <div className="office-row-meta">
+                <Link to="/exams" className="btn btn-sm">
+                  Open
+                </Link>
+              </div>
+            </div>
+
+            <div className="office-row">
+              <div className="office-row-main">
+                <ClipboardList
+                  size={18}
+                  strokeWidth={1.6}
+                  className="office-row-icon"
+                  aria-hidden="true"
+                />
+                <div>
+                  <div className="office-row-title">Timetable Officer Portal</div>
+                  <p className="office-row-desc">
+                    Staff workspace for workbook imports, constraint validation, manual review, and
+                    publication.
+                  </p>
+                </div>
+              </div>
+              <div className="office-row-meta">
+                <Link to={staffDestination} className="btn btn-sm">
+                  {user ? "Open Portal" : "Staff Sign In"}
+                </Link>
+              </div>
+            </div>
+          </div>
+
+          <div className="office-list" aria-label="Campus office modules">
+            <div className="office-row">
+              <div className="office-row-main">
+                <ClipboardList
+                  size={18}
+                  strokeWidth={1.6}
+                  className="office-row-icon"
+                  aria-hidden="true"
+                />
+                <div>
+                  <div className="office-row-title">Timetable &amp; Exam Office</div>
+                  <p className="office-row-desc">
+                    Class and examination scheduling across participating faculties.
+                  </p>
+                </div>
+              </div>
+              <div className="office-row-meta">
+                <span className="badge badge-success">
+                  <span className="status-dot" aria-hidden="true" />
+                  Active
+                </span>
+              </div>
+            </div>
+
+            <div className="office-row office-row-muted">
+              <div className="office-row-main">
+                <BedDouble
+                  size={18}
+                  strokeWidth={1.6}
+                  className="office-row-icon"
+                  aria-hidden="true"
+                />
+                <div>
+                  <div className="office-row-title">Dormitory Allocation</div>
+                  <p className="office-row-desc">
+                    Student block, room, and bed allocation and portal export.
+                  </p>
+                </div>
+              </div>
+              <div className="office-row-meta">
+                <span className="badge badge-neutral">Upcoming</span>
+              </div>
+            </div>
+
+            <div className="office-row office-row-muted">
+              <div className="office-row-main">
+                <UtensilsCrossed
+                  size={18}
+                  strokeWidth={1.6}
+                  className="office-row-icon"
+                  aria-hidden="true"
+                />
+                <div>
+                  <div className="office-row-title">Cafeteria Gate Check-In</div>
+                  <p className="office-row-desc">
+                    Entrance ID check-in verification for university dining halls.
+                  </p>
+                </div>
+              </div>
+              <div className="office-row-meta">
+                <span className="badge badge-neutral">Upcoming</span>
+              </div>
             </div>
           </div>
         </div>

@@ -299,6 +299,7 @@ def test_e4_bdu_excel_pdf_layouts_dual_date_and_public_exam_e2e(e4_env) -> None:
             "course_code",
             "course_title",
             "room",
+            "is_early_exception",
         }
         assert "EC" in row["time"]
         assert "Hidar 2019" in row["date_display"]

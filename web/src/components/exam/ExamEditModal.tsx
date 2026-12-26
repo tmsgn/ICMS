@@ -86,16 +86,16 @@ export function ExamEditModal({
           </div>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn-icon"
             onClick={onClose}
             aria-label="Close exam dialog"
           >
-            <X size={15} strokeWidth={1.5} aria-hidden="true" />
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
-          <div className="modal-body" style={{ gap: 12, paddingBottom: 16 }}>
+          <div className="modal-body" style={{ gap: 14, paddingBottom: 16 }}>
             {errors.length > 0 && (
               <div className="alert alert-error" role="alert" data-testid="exam-modal-errors" style={{ marginBottom: 0 }}>
                 <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -110,7 +110,7 @@ export function ExamEditModal({
               </div>
             )}
 
-            <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+            <div className="form-grid">
               <div className="field">
                 <label htmlFor="modal-ex-code">Exam Code</label>
                 <input
@@ -183,8 +183,8 @@ export function ExamEditModal({
               <fieldset style={{ border: "none", margin: 0, padding: 0 }}>
                 <legend
                   style={{
-                    fontSize: "0.8125rem",
-                    fontWeight: 500,
+                    fontSize: "0.875rem",
+                    fontWeight: 600,
                     color: "var(--text-secondary)",
                     marginBottom: 8,
                   }}
@@ -211,7 +211,7 @@ export function ExamEditModal({
                         />
                         <span className="mono">{code}</span>
                         {slot.label && (
-                          <span style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>
+                          <span style={{ color: "var(--text-muted)", fontSize: "0.8125rem" }}>
                             {slot.label}
                           </span>
                         )}
@@ -222,30 +222,29 @@ export function ExamEditModal({
               </fieldset>
             )}
 
-            <div
-              style={{
-                padding: 12,
-                borderRadius: "var(--radius-md)",
-                border: "1px solid var(--border)",
-                background: "var(--bg-canvas)",
-              }}
-            >
-              <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+            <hr className="card-divider" style={{ margin: "2px 0" }} />
+
+            <div className="inset-band">
+              <div className="row" style={{ gap: 6, marginBottom: 10 }}>
                 <Pin size={14} strokeWidth={1.5} aria-hidden="true" style={{ color: "var(--brand-text)" }} />
-                <strong style={{ fontSize: "0.8125rem" }}>Pinned Date &amp; Shift (optional)</strong>
+                <strong style={{ fontSize: "0.875rem" }}>Pinned Date &amp; Shift (optional)</strong>
               </div>
-              <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))" }}>
+              <div className="form-grid">
                 <div className="field">
                   <label htmlFor="modal-ex-fixed-day">Pinned Date</label>
                   <select
                     id="modal-ex-fixed-day"
                     className="select mono"
-                    value={form.fixed_day}
-                    onChange={(e) => setForm((f) => ({ ...f, fixed_day: e.target.value }))}
+                    value={validDays.includes(form.fixed_day) ? form.fixed_day : form.fixed_day ? "__early__" : ""}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === "__early__") return;
+                      setForm((f) => ({ ...f, fixed_day: v }));
+                    }}
                   >
                     <option value="">Not pinned</option>
                     {form.fixed_day && !validDays.includes(form.fixed_day) && (
-                      <option value={form.fixed_day}>{form.fixed_day} (custom)</option>
+                      <option value="__early__">{form.fixed_day} (Early exam exception)</option>
                     )}
                     {validDays.map((day) => (
                       <option key={day} value={day}>
@@ -276,7 +275,56 @@ export function ExamEditModal({
                     ))}
                   </select>
                 </div>
+                <div className="field" style={{ gridColumn: "1 / -1" }}>
+                  <label htmlFor="modal-ex-early-day">
+                    Or Early Exam Date Before Exam Period (EC, optional exception)
+                  </label>
+                  <input
+                    id="modal-ex-early-day"
+                    className="input mono"
+                    value={form.fixed_day && !validDays.includes(form.fixed_day) ? form.fixed_day : ""}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, fixed_day: e.target.value.trim() }))
+                    }
+                    placeholder="e.g. 2/5/2019 (non-Sunday date before normal exam days)"
+                  />
+                  <span style={{ fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+                    Use when class and teacher agree to take this exam early. Marked clearly as an exception in the schedule and PDF.
+                  </span>
+                </div>
               </div>
+            </div>
+
+            <div className="inset-band">
+              <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+                <strong style={{ fontSize: "0.875rem" }}>
+                  Officer Rest-Day Exception (Finals)
+                </strong>
+              </div>
+              <label className="check-chip" style={{ marginBottom: form.rest_day_exception ? 10 : 0 }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.rest_day_exception)}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, rest_day_exception: e.target.checked }))
+                  }
+                />
+                <span>Allow this exam without a free rest day before/after (shown before publishing)</span>
+              </label>
+              {form.rest_day_exception && (
+                <div className="field">
+                  <label htmlFor="modal-ex-rest-reason">Exception Reason (optional)</label>
+                  <input
+                    id="modal-ex-rest-reason"
+                    className="input"
+                    value={form.rest_day_exception_reason}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, rest_day_exception_reason: e.target.value }))
+                    }
+                    placeholder="e.g. Approved by faculty dean for tight exam window"
+                  />
+                </div>
+              )}
             </div>
 
             <ExamInvigilatorPicker

@@ -1,28 +1,37 @@
 import React from "react";
 import { Link } from "react-router-dom";
-import { CalendarDays, Lock, ShieldAlert } from "lucide-react";
+import { CalendarDays, GraduationCap, Lock, ShieldAlert } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { useDocumentTitle } from "../components/ui";
 
 export function UnauthorizedPage() {
   useDocumentTitle("Session Required");
   return (
-    <div className="auth-main" style={{ minHeight: "100vh" }}>
-      <div className="auth-card card">
+    <main className="error-shell">
+      <section className="error-card" aria-labelledby="unauth-title">
+        <div className="error-code" aria-hidden="true">
+          401
+        </div>
         <div className="row" style={{ gap: 8, marginBottom: 8, color: "var(--warning)" }}>
-          <Lock size={18} strokeWidth={1.5} aria-hidden="true" />
-          <h1 style={{ margin: 0, fontSize: "1.125rem", fontWeight: 600 }}>
+          <Lock size={20} strokeWidth={1.6} aria-hidden="true" />
+          <h1 id="unauth-title" className="error-title" style={{ margin: 0 }}>
             401 — Sign in required
           </h1>
         </div>
-        <p style={{ color: "var(--text-secondary)", margin: "0 0 20px", fontSize: "0.875rem" }}>
-          Your staff session is missing or has expired. Sign in to continue.
+        <p className="error-desc">
+          Your staff session is missing or has expired. Sign in again to access your office
+          workspace.
         </p>
-        <Link to="/login" className="btn btn-primary">
-          Go to Sign In
-        </Link>
-      </div>
-    </div>
+        <div className="row">
+          <Link to="/login" className="btn btn-primary">
+            Go to Sign In
+          </Link>
+          <Link to="/timetable" className="btn">
+            Public Timetable
+          </Link>
+        </div>
+      </section>
+    </main>
   );
 }
 
@@ -39,24 +48,32 @@ export function ForbiddenPage({
   const { user } = useAuth();
   const roles = requiredRoles ?? allowedRoles;
   const roleLabel = currentRole ?? user?.role ?? "unknown";
+
   return (
-    <div className="card" style={{ maxWidth: 560, margin: "32px auto" }}>
-      <div className="row" style={{ gap: 8, marginBottom: 8, color: "var(--danger)" }}>
-        <ShieldAlert size={18} strokeWidth={1.5} aria-hidden="true" />
-        <h1 style={{ margin: 0, fontSize: "1.125rem", fontWeight: 600 }}>403 — Access denied</h1>
-      </div>
-      <p style={{ color: "var(--text-secondary)", margin: "0 0 20px", fontSize: "0.875rem" }}>
-        Your role ({roleLabel}) does not have permission to access this module.
-        {roles && roles.length > 0 && <> Allowed roles: {roles.join(", ")}.</>}
-      </p>
-      <div className="row">
-        <Link to="/staff/home" className="btn btn-primary btn-sm">
-          Return to Overview
-        </Link>
-        <Link to="/timetable" className="btn btn-sm">
-          Public Timetable
-        </Link>
-      </div>
+    <div className="error-shell" style={{ minHeight: "calc(100vh - 140px)" }}>
+      <section className="error-card" aria-labelledby="forbidden-title">
+        <div className="error-code" aria-hidden="true">
+          403
+        </div>
+        <div className="row" style={{ gap: 8, marginBottom: 8, color: "var(--danger)" }}>
+          <ShieldAlert size={20} strokeWidth={1.6} aria-hidden="true" />
+          <h1 id="forbidden-title" className="error-title" style={{ margin: 0 }}>
+            403 — Access denied
+          </h1>
+        </div>
+        <p className="error-desc">
+          Your role ({roleLabel}) does not have permission to access this module.
+          {roles && roles.length > 0 && <> Allowed roles: {roles.join(", ")}.</>}
+        </p>
+        <div className="row">
+          <Link to="/staff/home" className="btn btn-primary">
+            Return to Overview
+          </Link>
+          <Link to="/timetable" className="btn">
+            Public Timetable
+          </Link>
+        </div>
+      </section>
     </div>
   );
 }
@@ -80,17 +97,17 @@ export function StaffHomePage() {
 
       <div className="info-strip">
         {canTimetable ? (
-          <div className="card" style={{ marginBottom: 0 }}>
+          <section className="card" style={{ marginBottom: 0 }}>
             <div className="card-header">
               <h2 className="card-title">Timetable &amp; Exam Scheduling</h2>
               <span className="badge badge-success">
-                <span className="status-dot" />
+                <span className="status-dot" aria-hidden="true" />
                 Active
               </span>
             </div>
-            <p className="card-desc" style={{ marginBottom: 16 }}>
-              Manage academic terms, import Excel workbooks, generate clash-free schedules, adjust
-              sessions, and publish to students.
+            <p className="card-desc" style={{ marginBottom: 18 }}>
+              Manage academic terms, import Excel workbooks, generate clash-free class and exam
+              schedules, review versions, and publish to students.
             </p>
             <div className="row">
               <Link to="/staff/timetable/terms" className="btn btn-primary btn-sm">
@@ -99,34 +116,44 @@ export function StaffHomePage() {
               <Link to="/staff/timetable/generate" className="btn btn-sm">
                 Generate &amp; Versions
               </Link>
+              <Link to="/staff/timetable/exams" className="btn btn-sm">
+                Exam Schedule
+              </Link>
             </div>
-          </div>
+          </section>
         ) : (
-          <div className="card" style={{ marginBottom: 0 }}>
+          <section className="card" style={{ marginBottom: 0 }}>
             <div className="card-header">
               <h2 className="card-title">Assigned Office Workspace</h2>
-              <span className="badge badge-neutral">Coming soon</span>
+              <span className="badge badge-neutral">Upcoming</span>
             </div>
             <p className="card-desc" style={{ marginBottom: 0 }}>
               Dormitory Allocation and Cafeteria Gate Check-In modules are under development. You
-              can inspect official published class schedules on the public timetable page.
+              can inspect official published schedules on the public student pages.
             </p>
-          </div>
+          </section>
         )}
 
-        <div className="card" style={{ marginBottom: 0 }}>
+        <section className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
-            <h2 className="card-title">Public Class Timetable</h2>
+            <h2 className="card-title">Public Student Schedules</h2>
             <span className="badge badge-primary">Public view</span>
           </div>
-          <p className="card-desc" style={{ marginBottom: 16 }}>
-            Review the read-only schedule view published to students across desktop and mobile.
+          <p className="card-desc" style={{ marginBottom: 18 }}>
+            Review the read-only class timetable and examination schedules published to students
+            across desktop and mobile.
           </p>
-          <Link to="/timetable" className="btn btn-sm">
-            <CalendarDays size={15} strokeWidth={1.5} aria-hidden="true" />
-            <span>Open Public Timetable</span>
-          </Link>
-        </div>
+          <div className="row">
+            <Link to="/timetable" className="btn btn-sm">
+              <CalendarDays size={15} strokeWidth={1.6} aria-hidden="true" />
+              <span>Open Public Timetable</span>
+            </Link>
+            <Link to="/exams" className="btn btn-sm">
+              <GraduationCap size={15} strokeWidth={1.6} aria-hidden="true" />
+              <span>Open Exam Schedule</span>
+            </Link>
+          </div>
+        </section>
       </div>
     </div>
   );

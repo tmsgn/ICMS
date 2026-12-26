@@ -20,11 +20,17 @@ export interface ExamMovePayload {
   target_slot_code: string;
   target_room_code: string;
   move_common_group?: boolean;
+  allow_rest_day_exception?: boolean;
+  allow_time_exception?: boolean;
+  exception_reason?: string;
 }
 
 export interface ExamSwapPayload {
   exam_code_a: string;
   exam_code_b: string;
+  allow_rest_day_exception?: boolean;
+  allow_time_exception?: boolean;
+  exception_reason?: string;
 }
 
 export interface ExamAdjustViolation {

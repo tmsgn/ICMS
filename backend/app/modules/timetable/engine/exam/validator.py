@@ -1,10 +1,10 @@
-"""Independent exam placement validator (21 rule kinds). Never reads solver variables."""
+"""Independent exam placement validator (23 rule kinds). Never reads solver variables."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 
-from ..ethiopian import ethiopian_to_jdn, ethiopian_weekday, try_parse_ethiopian_date
+from ..ethiopian import ethiopian_weekday, try_parse_ethiopian_date
 from ..keys import normalize_key
 from ..validator import ValidationReport, Violation
 from .models import (
@@ -14,7 +14,14 @@ from .models import (
     ExamPlacement,
     ExamSlot,
     effective_exam_capacity,
+    effective_exam_days,
     exam_day_positions,
+    is_early_exam_date,
+    resolve_exam_slot_policy,
+    same_exam_day,
+    slot_display_clock,
+    slot_is_exception_only,
+    slot_matches_spec,
     slot_time_window,
     slots_overlap,
 )
@@ -28,6 +35,8 @@ EXAM_VALIDATOR_KINDS = (
     "slot",
     "allowed_slot",
     "fixed_slot",
+    "exception_slot_unapproved",
+    "year_usual_time",
     "sunday_exam",
     "room",
     "room_capacity",
@@ -77,9 +86,13 @@ def validate_exams(
         violations.append(Violation(kind, message))
 
     exams_by_code = {normalize_key(e.code): e for e in data.exams}
-    valid_days = {normalize_key(d): idx for idx, d in enumerate(data.settings.exam_days)}
+    all_days = effective_exam_days(data)
+    normal_days = tuple(data.settings.exam_days)
+    valid_normal_days = {normalize_key(d): idx for idx, d in enumerate(normal_days)}
+    all_day_index = {normalize_key(d): idx for idx, d in enumerate(all_days)}
     valid_slots = {normalize_key(s.code): s for s in data.slots}
     default_dur = int(data.settings.exam_duration_minutes)
+    use_eth = bool(data.settings.use_ethiopian_clock)
 
     by_exam: dict[str, list[ExamPlacement]] = defaultdict(list)
     valid_rows: list[tuple[ExamPlacement, ExamItem]] = []
@@ -102,7 +115,7 @@ def validate_exams(
     room_usage: dict[tuple[str, str, str], list[tuple[str, int]]] = defaultdict(list)
     room_day_entries: dict[tuple[str, str], list[tuple[str, str, int]]] = defaultdict(list)
     section_day: dict[tuple[str, str], list[str]] = defaultdict(list)
-    section_day_indices: dict[str, list[tuple[int, str, str]]] = defaultdict(list)
+    section_day_indices: dict[str, list[tuple[int, str, ExamItem]]] = defaultdict(list)
     invig_usage: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     invig_day_entries: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
     common_slots: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
@@ -113,7 +126,21 @@ def validate_exams(
         rk = normalize_key(p.room_code)
         req_cap = effective_exam_capacity(exam, data)
 
-        if dk not in valid_days:
+        is_normal_day = dk in valid_normal_days or any(same_exam_day(p.day, d) for d in normal_days)
+        is_approved_early = (
+            not is_normal_day
+            and bool(exam.fixed_day and exam.fixed_day.strip())
+            and same_exam_day(p.day, exam.fixed_day)
+            and is_early_exam_date(p.day, normal_days)
+        )
+        matched_all_idx = all_day_index.get(dk)
+        if matched_all_idx is None:
+            for idx_d, d_str in enumerate(all_days):
+                if same_exam_day(p.day, d_str):
+                    matched_all_idx = idx_d
+                    break
+
+        if not is_normal_day and not is_approved_early:
             add("day", f"Exam '{exam.code}' is on unknown exam day '{p.day}'.")
         else:
             ed = try_parse_ethiopian_date(p.day)
@@ -123,19 +150,44 @@ def validate_exams(
                     f"Exam '{exam.code}' is scheduled on Sunday '{p.day}'; "
                     "Sunday exams are not allowed (Saturday is allowed).",
                 )
-        if sk not in valid_slots:
+
+        slot_obj = valid_slots.get(sk)
+        if slot_obj is None:
             add("slot", f"Exam '{exam.code}' uses unknown slot '{p.slot_code}'.")
-        elif exam.allowed_slot_codes:
-            allowed_keys = {normalize_key(c) for c in exam.allowed_slot_codes}
-            if sk not in allowed_keys:
-                add(
-                    "allowed_slot",
-                    f"Exam '{exam.code}' is placed in slot '{p.slot_code}', outside allowed shift(s) "
-                    f"({', '.join(exam.allowed_slot_codes)}).",
-                )
+        else:
+            if exam.allowed_slot_codes:
+                if not any(
+                    slot_matches_spec(slot_obj, c, use_ethiopian_clock=use_eth)
+                    for c in exam.allowed_slot_codes
+                ):
+                    add(
+                        "allowed_slot",
+                        f"Exam '{exam.code}' is placed in slot '{p.slot_code}', outside allowed shift(s) "
+                        f"({', '.join(exam.allowed_slot_codes)}).",
+                    )
+            else:
+                policy = resolve_exam_slot_policy(exam, data)
+                if not policy["has_explicit_override"]:
+                    if slot_is_exception_only(slot_obj):
+                        t_disp = slot_display_clock(slot_obj, use_ethiopian_clock=use_eth)
+                        add(
+                            "exception_slot_unapproved",
+                            f"Exam '{exam.code}' is placed in exception-only slot '{t_disp}' "
+                            f"({slot_obj.code}) without explicit officer approval.",
+                        )
+                    elif policy.get("usual_slot_enforced"):
+                        if not slot_matches_spec(
+                            slot_obj, policy["usual_specs"][0], use_ethiopian_clock=use_eth
+                        ):
+                            t_disp = slot_display_clock(slot_obj, use_ethiopian_clock=use_eth)
+                            add(
+                                "year_usual_time",
+                                f"Exam '{exam.code}' is placed at '{t_disp}', outside its year's "
+                                f"usual time ({policy['usual_specs'][0]}) without officer override.",
+                            )
 
         if exam.fixed_day and exam.fixed_day.strip():
-            if dk != normalize_key(exam.fixed_day):
+            if not same_exam_day(p.day, exam.fixed_day):
                 add(
                     "fixed_slot",
                     f"Exam '{exam.code}' is placed on day '{p.day}', "
@@ -143,7 +195,9 @@ def validate_exams(
                 )
 
         if exam.fixed_slot_code and exam.fixed_slot_code.strip():
-            if sk != normalize_key(exam.fixed_slot_code):
+            if slot_obj is None or not slot_matches_spec(
+                slot_obj, exam.fixed_slot_code, use_ethiopian_clock=use_eth
+            ):
                 add(
                     "fixed_slot",
                     f"Exam '{exam.code}' is placed in slot '{p.slot_code}', "
@@ -171,8 +225,8 @@ def validate_exams(
                     f"Exam '{exam.code}' references unknown section '{sec}'.",
                 )
             section_day[(sk_sec, dk)].append(exam.code)
-            if dk in valid_days:
-                section_day_indices[sk_sec].append((valid_days[dk], p.day, exam.code))
+            if matched_all_idx is not None:
+                section_day_indices[sk_sec].append((matched_all_idx, p.day, exam))
 
         for inv_name in exam.invigilators:
             ik = normalize_key(inv_name)
@@ -236,20 +290,22 @@ def validate_exams(
             )
 
     if data.settings.min_rest_days > 0 and data.settings.min_rest_days_hard:
-        positions = exam_day_positions(data.settings.exam_days)
+        positions = exam_day_positions(all_days)
         for sec_k, entries in section_day_indices.items():
             ordered = sorted(entries, key=lambda item: positions[item[0]])
             for idx in range(len(ordered) - 1):
-                d1, lbl1, code1 = ordered[idx]
-                d2, lbl2, code2 = ordered[idx + 1]
+                d1, lbl1, ex1 = ordered[idx]
+                d2, lbl2, ex2 = ordered[idx + 1]
                 if d1 == d2:
+                    continue
+                if ex1.rest_day_exception or ex2.rest_day_exception:
                     continue
                 rest = abs(positions[d2] - positions[d1]) - 1
                 if rest < data.settings.min_rest_days:
                     add(
                         "min_rest_days",
                         f"Section '{sec_k}' has only {rest} rest day(s) between "
-                        f"{code1} ({lbl1}) and {code2} ({lbl2}); minimum required is "
+                        f"{ex1.code} ({lbl1}) and {ex2.code} ({lbl2}); minimum required is "
                         f"{data.settings.min_rest_days}.",
                     )
 

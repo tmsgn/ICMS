@@ -332,7 +332,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
             }
           />
         ) : (
-          <div className="command-strip" style={{ alignItems: "start" }}>
+          <div className="stack" style={{ gap: 16 }}>
             <div className="field">
               <label htmlFor="gen-term">Academic Term</label>
               <select
@@ -360,53 +360,64 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
               </select>
             </div>
 
-            <div className="field">
-              <div className="label-row">
-                <label htmlFor="gen-time-limit">Time Limit (seconds)</label>
-                <HelpTip
-                  label="Time Limit"
-                  text="Maximum time the scheduler spends searching for a lower-penalty layout. Larger faculties typically need 20–60 seconds."
+            <div className="form-grid form-grid-2" style={{ alignItems: "start" }}>
+              <div className="field">
+                <div className="label-row">
+                  <label htmlFor="gen-time-limit">Time Limit (seconds)</label>
+                  <HelpTip
+                    label="Time Limit"
+                    text="Maximum time the scheduler spends searching for a lower-penalty layout. Larger faculties typically need 20–60 seconds."
+                  />
+                </div>
+                <input
+                  id="gen-time-limit"
+                  type="number"
+                  inputMode="numeric"
+                  min={5}
+                  max={600}
+                  className="input mono"
+                  value={timeLimit}
+                  onChange={(e) => {
+                    setTimeLimitEdited(true);
+                    setTimeLimit(e.target.value);
+                  }}
                 />
+                <span className="field-hint">
+                  How long the solver searches — higher gives cleaner layouts.
+                </span>
               </div>
-              <input
-                id="gen-time-limit"
-                type="number"
-                min={5}
-                max={600}
-                className="input mono"
-                value={timeLimit}
-                onChange={(e) => {
-                  setTimeLimitEdited(true);
-                  setTimeLimit(e.target.value);
-                }}
-              />
-              <span className="field-hint">
-                How long the solver searches — higher gives cleaner layouts.
-              </span>
+
+              <div className="field">
+                <div className="label-row">
+                  <label htmlFor="gen-seed">Random Seed (optional)</label>
+                  <HelpTip
+                    label="Random Seed"
+                    text="Leave blank to pick a fresh seed automatically, or enter a number to reproduce a previous layout."
+                  />
+                </div>
+                <input
+                  id="gen-seed"
+                  type="number"
+                  inputMode="numeric"
+                  className="input mono"
+                  placeholder="Auto"
+                  value={seedInput}
+                  onChange={(e) => setSeedInput(e.target.value)}
+                />
+                <span className="field-hint">
+                  Leave blank for a new layout, or reuse a saved seed.
+                </span>
+              </div>
             </div>
 
-            <div className="field">
-              <div className="label-row">
-                <label htmlFor="gen-seed">Random Seed (optional)</label>
-                <HelpTip
-                  label="Random Seed"
-                  text="Leave blank to pick a fresh seed automatically, or enter a number to reproduce a previous layout."
-                />
-              </div>
-              <input
-                id="gen-seed"
-                type="number"
-                className="input mono"
-                placeholder="Auto"
-                value={seedInput}
-                onChange={(e) => setSeedInput(e.target.value)}
-              />
-              <span className="field-hint">
-                Leave blank for a new layout, or reuse a saved seed.
-              </span>
-            </div>
-
-            <div className="row" style={{ alignSelf: "start", marginTop: 23 }}>
+            <div
+              className="row"
+              style={{
+                paddingTop: 14,
+                borderTop: "1px solid var(--border)",
+                gap: 10,
+              }}
+            >
               <button
                 type="button"
                 className="btn btn-primary"
@@ -460,7 +471,10 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   <span className="badge badge-neutral">starting</span>
                 )}
                 {activeJob?.seed !== null && activeJob?.seed !== undefined && (
-                  <span className="mono" style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                  <span
+                    className="mono"
+                    style={{ fontSize: "0.8125rem", color: "var(--text-secondary)" }}
+                  >
                     Seed {activeJob.seed}
                   </span>
                 )}
@@ -491,27 +505,27 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
 
             {activeJob?.status === "done" && activeJob.completeness && (
               <div
-                className="stat-grid"
-                style={{ marginTop: 12, marginBottom: 0 }}
+                className="summary-ribbon"
+                style={{ marginTop: 14, marginBottom: 0, boxShadow: "none" }}
                 data-testid="generation-completeness"
               >
-                <div className="stat-box">
-                  <div className="stat-label">Scheduled Sessions</div>
-                  <div className="stat-value">
+                <div className="summary-ribbon-item">
+                  <div className="summary-ribbon-label">Scheduled Sessions</div>
+                  <div className="summary-ribbon-value">
                     {activeJob.completeness.scheduled_sessions} /{" "}
                     {activeJob.completeness.required_sessions}
                   </div>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Scheduled Periods</div>
-                  <div className="stat-value">
+                <div className="summary-ribbon-item">
+                  <div className="summary-ribbon-label">Scheduled Periods</div>
+                  <div className="summary-ribbon-value">
                     {activeJob.completeness.scheduled_periods} /{" "}
                     {activeJob.completeness.required_periods}
                   </div>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Unplaced Sessions</div>
-                  <div className="stat-value">
+                <div className="summary-ribbon-item">
+                  <div className="summary-ribbon-label">Unplaced Sessions</div>
+                  <div className="summary-ribbon-value">
                     <span
                       className={`badge ${
                         activeJob.completeness.unplaced_sessions === 0
@@ -599,9 +613,9 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
             <table className="data-table data-table-compact">
               <thead>
                 <tr>
-                  <th>Version</th>
-                  <th>Status</th>
-                  <th>
+                  <th style={{ paddingLeft: 10, paddingRight: 8 }}>Version</th>
+                  <th style={{ paddingLeft: 8, paddingRight: 8 }}>Status</th>
+                  <th style={{ paddingLeft: 8, paddingRight: 8 }}>
                     <span className="th-inline">
                       Quality
                       <HelpTip
@@ -610,7 +624,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                       />
                     </span>
                   </th>
-                  <th className="num">
+                  <th className="num" style={{ paddingLeft: 8, paddingRight: 8 }}>
                     <span className="th-inline">
                       Penalty
                       <HelpTip
@@ -619,8 +633,10 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                       />
                     </span>
                   </th>
-                  <th>Rule checks</th>
-                  <th className="num">
+                  <th style={{ paddingLeft: 8, paddingRight: 8, whiteSpace: "normal", lineHeight: 1.25 }}>
+                    Rule checks
+                  </th>
+                  <th className="num" style={{ paddingLeft: 8, paddingRight: 8 }}>
                     <span className="th-inline">
                       Placed
                       <HelpTip
@@ -629,8 +645,11 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                       />
                     </span>
                   </th>
-                  <th className="num">
-                    <span className="th-inline">
+                  <th
+                    className="num"
+                    style={{ paddingLeft: 8, paddingRight: 8, whiteSpace: "normal", lineHeight: 1.25 }}
+                  >
+                    <span className="th-inline" style={{ whiteSpace: "normal", justifyContent: "flex-end", textAlign: "right" }}>
                       Idle periods
                       <HelpTip
                         label="Idle Periods"
@@ -638,8 +657,11 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                       />
                     </span>
                   </th>
-                  <th className="num">
-                    <span className="th-inline">
+                  <th
+                    className="num"
+                    style={{ paddingLeft: 8, paddingRight: 8, whiteSpace: "normal", lineHeight: 1.25 }}
+                  >
+                    <span className="th-inline" style={{ whiteSpace: "normal", justifyContent: "flex-end", textAlign: "right" }}>
                       Days &gt;8
                       <HelpTip
                         label="Days over 8 periods"
@@ -647,8 +669,11 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                       />
                     </span>
                   </th>
-                  <th className="num">
-                    <span className="th-inline">
+                  <th
+                    className="num"
+                    style={{ paddingLeft: 8, paddingRight: 8, whiteSpace: "normal", lineHeight: 1.25 }}
+                  >
+                    <span className="th-inline" style={{ whiteSpace: "normal", justifyContent: "flex-end", textAlign: "right" }}>
                       Room changes
                       <HelpTip
                         label="Room Changes"
@@ -656,7 +681,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                       />
                     </span>
                   </th>
-                  <th style={{ width: 92 }}>Action</th>
+                  <th style={{ paddingLeft: 8, paddingRight: 10, textAlign: "right" }}>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -665,21 +690,28 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                   const m = v.metrics ?? {};
                   return (
                     <tr key={v.id}>
-                      <td>
-                        <div className="row" style={{ gap: 6 }}>
-                          <span style={{ fontWeight: 600 }}>v{v.version_number}</span>
+                      <td style={{ paddingLeft: 10, paddingRight: 8 }}>
+                        <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+                          <span style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
+                            v{v.version_number}
+                          </span>
                           {v.manually_edited && (
                             <span className="badge badge-warning">edited</span>
                           )}
                         </div>
                         <div
                           className="mono"
-                          style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 2 }}
+                          style={{
+                            fontSize: "0.75rem",
+                            color: "var(--text-muted)",
+                            marginTop: 2,
+                            whiteSpace: "nowrap",
+                          }}
                         >
                           seed {v.seed ?? "—"}
                         </div>
                       </td>
-                      <td>
+                      <td style={{ paddingLeft: 8, paddingRight: 8 }}>
                         <span
                           className={`badge ${
                             v.status === "published" ? "badge-success" : "badge-neutral"
@@ -689,13 +721,16 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                           {v.status}
                         </span>
                       </td>
-                      <td title={formatSolverQuality(v.solver_status).tooltip || undefined}>
+                      <td
+                        style={{ paddingLeft: 8, paddingRight: 8 }}
+                        title={formatSolverQuality(v.solver_status).tooltip || undefined}
+                      >
                         {qualityLabel(v.solver_status)}
                       </td>
-                      <td className="num mono">
+                      <td className="num mono" style={{ paddingLeft: 8, paddingRight: 8 }}>
                         {v.objective_value !== null ? v.objective_value : "—"}
                       </td>
-                      <td>
+                      <td style={{ paddingLeft: 8, paddingRight: 8 }}>
                         <span
                           className={`badge ${
                             vCount === 0 ? "badge-success" : "badge-danger"
@@ -704,7 +739,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                           {vCount} {vCount === 1 ? "violation" : "violations"}
                         </span>
                       </td>
-                      <td className="num mono">
+                      <td className="num mono" style={{ paddingLeft: 8, paddingRight: 8, whiteSpace: "nowrap" }}>
                         {m.scheduled_sessions !== undefined && m.required_sessions !== undefined ? (
                           <span>
                             {m.scheduled_sessions}/{m.required_sessions}
@@ -721,20 +756,20 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                           "—"
                         )}
                       </td>
-                      <td className="num mono">
+                      <td className="num mono" style={{ paddingLeft: 8, paddingRight: 8 }}>
                         {m.total_gaps !== undefined ? m.total_gaps : "—"}
                       </td>
-                      <td className="num mono">
+                      <td className="num mono" style={{ paddingLeft: 8, paddingRight: 8 }}>
                         {m.group_days_over_8_periods !== undefined
                           ? m.group_days_over_8_periods
                           : "—"}
                       </td>
-                      <td className="num mono">
+                      <td className="num mono" style={{ paddingLeft: 8, paddingRight: 8 }}>
                         {m.sections_using_more_than_one_room !== undefined
                           ? m.sections_using_more_than_one_room
                           : "—"}
                       </td>
-                      <td>
+                      <td style={{ paddingLeft: 8, paddingRight: 10, textAlign: "right", whiteSpace: "nowrap" }}>
                         <Link
                           to={`/staff/timetable/versions/${v.id}`}
                           className="btn btn-sm btn-primary"
@@ -804,37 +839,43 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
 
           {comparison && detailA && detailB && (
             <div data-testid="version-comparison-panel">
-              <div className="stat-grid">
-                <div className="stat-box">
-                  <div className="stat-label">Changed placements</div>
-                  <div className="stat-value">
+              <div className="summary-ribbon" style={{ boxShadow: "none" }}>
+                <div className="summary-ribbon-item">
+                  <div className="summary-ribbon-label">Changed placements</div>
+                  <div className="summary-ribbon-value">
                     {comparison.changedPlacements} / {comparison.totalPlacements}{" "}
-                    <span style={{ fontSize: "0.95rem", color: "var(--text-muted)", fontWeight: 400 }}>
+                    <span
+                      style={{
+                        fontSize: "0.875rem",
+                        color: "var(--text-muted)",
+                        fontWeight: 500,
+                      }}
+                    >
                       ({comparison.changedPct}%)
                     </span>
                   </div>
-                  <div className="stat-sub">of total scheduled sessions</div>
+                  <div className="summary-ribbon-sub">of total scheduled sessions</div>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Days &gt;8 periods</div>
-                  <div className="stat-value">{comparison.longDaysA}</div>
-                  <div className="stat-sub">
+                <div className="summary-ribbon-item">
+                  <div className="summary-ribbon-label">Days &gt;8 periods</div>
+                  <div className="summary-ribbon-value">{comparison.longDaysA}</div>
+                  <div className="summary-ribbon-sub">
                     {deltaLabel(comparison.longDaysA, comparison.longDaysB, detailB.version_number)}{" "}
                     ({comparison.longDaysB})
                   </div>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Room changes</div>
-                  <div className="stat-value">{comparison.multiRoomA}</div>
-                  <div className="stat-sub">
+                <div className="summary-ribbon-item">
+                  <div className="summary-ribbon-label">Room changes</div>
+                  <div className="summary-ribbon-value">{comparison.multiRoomA}</div>
+                  <div className="summary-ribbon-sub">
                     {deltaLabel(comparison.multiRoomA, comparison.multiRoomB, detailB.version_number)}{" "}
                     ({comparison.multiRoomB})
                   </div>
                 </div>
-                <div className="stat-box">
-                  <div className="stat-label">Idle periods</div>
-                  <div className="stat-value">{comparison.gapsA}</div>
-                  <div className="stat-sub">
+                <div className="summary-ribbon-item">
+                  <div className="summary-ribbon-label">Idle periods</div>
+                  <div className="summary-ribbon-value">{comparison.gapsA}</div>
+                  <div className="summary-ribbon-sub">
                     {deltaLabel(comparison.gapsA, comparison.gapsB, detailB.version_number)} (
                     {comparison.gapsB})
                   </div>
@@ -842,8 +883,8 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
               </div>
 
               {comparison.roomRows.length > 0 && (
-                <div className="table-wrap" style={{ maxHeight: 320 }}>
-                  <table className="data-table">
+                <div className="table-wrap" style={{ maxHeight: 340 }}>
+                  <table className="data-table data-table-compact">
                     <thead>
                       <tr>
                         <th>Section</th>
@@ -854,7 +895,7 @@ export function GenerateVersionsPage({ pollIntervalMs = 1000 }: { pollIntervalMs
                     <tbody>
                       {comparison.roomRows.map((row) => (
                         <tr key={row.section}>
-                          <td style={{ fontWeight: 500 }}>{row.section}</td>
+                          <td style={{ fontWeight: 600 }}>{row.section}</td>
                           <td className="mono">
                             {row.roomsA} ({row.countA})
                           </td>

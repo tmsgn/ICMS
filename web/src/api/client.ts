@@ -547,10 +547,112 @@ export interface ClassPlacement {
   display_label?: string;
 }
 
+export type ExamKind = "mid" | "final";
+
 export interface ExamSlotSummary {
   code: string;
   label: string;
   order: number;
+  is_exception_only?: boolean;
+}
+
+export interface CrossYearCommonGroup {
+  common_group: string;
+  is_common_group?: boolean;
+  exam_codes: string[];
+  course_codes: string[];
+  course_names: string[];
+  years: number[];
+  sections_by_year: Record<string, string[]>;
+  usual_times_by_year: Record<string, string | null>;
+  distinct_usual_times: string[];
+  has_time_conflict: boolean;
+  chosen_slot_codes: string[];
+  chosen_slot_code: string | null;
+  needs_officer_choice: boolean;
+}
+
+export interface ExamMovedRoomItem {
+  exam_code: string;
+  course_code: string;
+  course_name: string;
+  day: string;
+  slot_code: string;
+  slot_label: string;
+  time: string;
+  room_code: string;
+  primary_room: string;
+  reason_code: string;
+  reason: string;
+}
+
+export interface ExamSectionRoomSummary {
+  section_code: string;
+  section_display: string;
+  year: number;
+  primary_room: string;
+  rooms: string[];
+  room_count: number;
+  exam_count: number;
+  moved_exams: ExamMovedRoomItem[];
+}
+
+export interface ExamRoomSummary {
+  sections_total: number;
+  sections_single_room: number;
+  sections_moved: number;
+  section_rooms: ExamSectionRoomSummary[];
+}
+
+export interface ExamRestDayExceptionItem {
+  section_code: string;
+  section_display: string;
+  year: number;
+  first_exam_code: string;
+  first_course: string;
+  first_day: string;
+  second_exam_code: string;
+  second_course: string;
+  second_day: string;
+  free_days: number;
+  required_free_days: number;
+  reason: string;
+}
+
+export interface ExamUnusualTimeExceptionItem {
+  exam_code: string;
+  course_code: string;
+  course_name: string;
+  section_codes: string[];
+  years: number[];
+  common_group: string;
+  day: string;
+  slot_code: string;
+  time: string;
+  usual_times: string[];
+  is_exception_slot: boolean;
+  reason: string;
+}
+
+export interface ExamEarlyDateExceptionItem {
+  exam_code: string;
+  course_code: string;
+  course_name: string;
+  section_codes: string[];
+  common_group: string;
+  day: string;
+  slot_code: string;
+  time: string;
+  period_start: string;
+  days_early: number;
+  reason: string;
+}
+
+export interface ExamExceptionsReport {
+  rest_day_exceptions: ExamRestDayExceptionItem[];
+  unusual_time_exceptions: ExamUnusualTimeExceptionItem[];
+  early_date_exceptions?: ExamEarlyDateExceptionItem[];
+  total_count: number;
 }
 
 export interface ExamPlacement {
@@ -560,6 +662,9 @@ export interface ExamPlacement {
   section_codes?: string[];
   common_group?: string;
   invigilators?: string[];
+  rest_day_exception?: boolean;
+  rest_day_exception_reason?: string;
+  is_early_exception?: boolean;
   day: string;
   slot_code: string;
   slot_label?: string;
@@ -589,8 +694,14 @@ export interface TermRoomUpsertPayload {
 
 export interface ExamSetupResponse {
   term_id: number;
+  exam_kind?: ExamKind;
   has_setup: boolean;
   exam_days: string[];
+  exam_duration_minutes?: number;
+  min_rest_days?: number;
+  min_rest_days_hard?: boolean;
+  year_usual_slots?: Record<string, string>;
+  cross_year_common_groups?: CrossYearCommonGroup[];
   slots: Array<{
     code: string;
     label: string;
@@ -598,6 +709,7 @@ export interface ExamSetupResponse {
     start_time?: string | null;
     start_minute?: number | null;
     duration_minutes?: number | null;
+    is_exception_only?: boolean;
   }>;
   invigilators: Array<{ name: string; available_days: string[] }>;
   exams: Array<{
@@ -611,6 +723,8 @@ export interface ExamSetupResponse {
     allowed_slots?: string[];
     fixed_day?: string | null;
     fixed_slot_code?: string | null;
+    rest_day_exception?: boolean;
+    rest_day_exception_reason?: string;
   }>;
 }
 
@@ -646,8 +760,16 @@ export interface VersionDetail extends VersionSummary {
   };
   placements: ClassPlacement[] | ExamPlacement[];
   violations: ViolationItem[];
+  exam_kind?: ExamKind | null;
+  exam_duration_minutes?: number;
+  min_rest_days?: number;
+  min_rest_days_hard?: boolean;
+  year_usual_slots?: Record<string, string>;
   exam_days?: string[];
+  normal_exam_days?: string[];
   exam_slots?: ExamSlotSummary[];
+  room_summary?: ExamRoomSummary;
+  exceptions?: ExamExceptionsReport;
 }
 
 export interface ExamImportBatchSummary {
@@ -682,11 +804,13 @@ export interface ExamWorkbookPreviewResponse {
 
 export interface ExamFromOfferingsPreviewResponse {
   term_id: number;
+  exam_kind?: ExamKind;
   counts: {
     exams: number;
     sections: number;
     common_groups: number;
   };
+  cross_year_common_groups?: CrossYearCommonGroup[];
   exams: Array<{
     code: string;
     department: string;
@@ -707,10 +831,12 @@ export interface ConfirmExamsFromOfferingsPayload {
   allowed_slots_overrides?: Record<string, string[]>;
   fixed_day_overrides?: Record<string, string | null>;
   fixed_slot_overrides?: Record<string, string | null>;
+  common_group_slot_choices?: Record<string, string>;
 }
 
 export interface BduExamSheetValidationResponse {
   term_id: number;
+  exam_kind?: ExamKind;
   filename: string;
   ok: boolean;
   rows_parsed: number;
@@ -780,12 +906,15 @@ export interface PublicExamRow {
   course_code: string;
   course_title: string;
   room: string;
+  is_early_exception?: boolean;
 }
 
 export interface PublicSectionExams {
   term_name: string;
   academic_year: string;
   semester: string;
+  exam_kind?: ExamKind;
+  available_exam_kinds?: ExamKind[];
   faculty?: PublicFacultyInfo;
   department: { code: string; name: string };
   section: { code: string; display_name: string; program: string; year: number };
@@ -798,6 +927,8 @@ export interface PublicDepartment {
   code: string;
   name: string;
   faculty?: PublicFacultyInfo;
+  exam_kind?: ExamKind;
+  available_exam_kinds?: ExamKind[];
   sections: Array<{
     code: string;
     display_name: string;
@@ -946,9 +1077,16 @@ export const api = {
       body: patch,
     }),
 
-  listVersions: (termId: number, scheduleType: "class" | "exam" = "class") =>
+  listVersions: (
+    termId: number,
+    scheduleType: "class" | "exam" = "class",
+    examKind?: ExamKind
+  ) =>
     apiRequest<VersionSummary[]>(
-      `/timetable/terms/${termId}/versions?schedule_type=${scheduleType}`
+      `/timetable/terms/${termId}/versions${buildQuery({
+        schedule_type: scheduleType,
+        exam_kind: scheduleType === "exam" ? examKind : undefined,
+      })}`
     ),
 
   getVersion: (versionId: number) =>
@@ -1079,24 +1217,33 @@ export const api = {
   listExamImportBatches: (termId: number) =>
     apiRequest<ExamImportBatchSummary[]>(`/timetable/terms/${termId}/exams/import/batches`),
 
-  previewExamWorkbook: (termId: number, file: File) => {
+  previewExamWorkbook: (termId: number, file: File, examKind: ExamKind = "mid") => {
     const fd = new FormData();
     fd.append("file", file);
     return apiRequest<ExamWorkbookPreviewResponse>(
-      `/timetable/terms/${termId}/exams/import/preview`,
+      `/timetable/terms/${termId}/exams/import/preview${buildQuery({ exam_kind: examKind })}`,
       { method: "POST", formData: fd }
     );
   },
 
-  confirmExamWorkbook: (termId: number, batchId: number, allowDelete = false) =>
+  confirmExamWorkbook: (
+    termId: number,
+    batchId: number,
+    allowDelete = false,
+    examKind?: ExamKind
+  ) =>
     apiRequest<{
       batch_id: number;
       term_id: number;
+      exam_kind?: ExamKind;
       status: string;
       counts: Record<string, number>;
       warnings: string[];
     }>(
-      `/timetable/terms/${termId}/exams/import/${batchId}/confirm${allowDelete ? "?allow_delete=true" : ""}`,
+      `/timetable/terms/${termId}/exams/import/${batchId}/confirm${buildQuery({
+        allow_delete: allowDelete ? "true" : undefined,
+        exam_kind: examKind,
+      })}`,
       { method: "POST" }
     ),
 
@@ -1121,23 +1268,28 @@ export const api = {
       { method: "DELETE" }
     ),
 
-  previewExamsFromOfferings: (termId: number) =>
+  previewExamsFromOfferings: (termId: number, examKind: ExamKind = "mid") =>
     apiRequest<ExamFromOfferingsPreviewResponse>(
-      `/timetable/terms/${termId}/exams/from-offerings/preview`,
+      `/timetable/terms/${termId}/exams/from-offerings/preview${buildQuery({ exam_kind: examKind })}`,
       { method: "POST" }
     ),
 
   confirmExamsFromOfferings: (
     termId: number,
     payload?: ConfirmExamsFromOfferingsPayload,
-    allowDelete = false
+    allowDelete = false,
+    examKind: ExamKind = "mid"
   ) =>
     apiRequest<{
       term_id: number;
+      exam_kind?: ExamKind;
       counts: Record<string, number>;
       warnings: string[];
     }>(
-      `/timetable/terms/${termId}/exams/from-offerings/confirm${allowDelete ? "?allow_delete=true" : ""}`,
+      `/timetable/terms/${termId}/exams/from-offerings/confirm${buildQuery({
+        allow_delete: allowDelete ? "true" : undefined,
+        exam_kind: examKind,
+      })}`,
       {
         method: "POST",
         body: payload ?? {},
@@ -1148,7 +1300,10 @@ export const api = {
     termId: number,
     file: File,
     saveDraft = false,
-    durationMinutes?: number
+    durationMinutes?: number,
+    examKind: ExamKind = "mid",
+    periodStart?: string,
+    periodEnd?: string
   ) => {
     const fd = new FormData();
     fd.append("file", file);
@@ -1157,6 +1312,9 @@ export const api = {
     if (durationMinutes != null && Number.isFinite(durationMinutes)) {
       params.set("duration_minutes", String(durationMinutes));
     }
+    if (examKind) params.set("exam_kind", examKind);
+    if (periodStart && periodStart.trim()) params.set("period_start", periodStart.trim());
+    if (periodEnd && periodEnd.trim()) params.set("period_end", periodEnd.trim());
     const qs = params.toString();
     return apiRequest<BduExamSheetValidationResponse>(
       `/timetable/terms/${termId}/exams/validate-sheet${qs ? `?${qs}` : ""}`,
@@ -1164,19 +1322,27 @@ export const api = {
     );
   },
 
-  getExamSetup: (termId: number) =>
-    apiRequest<ExamSetupResponse>(`/timetable/terms/${termId}/exams/setup`),
+  getExamSetup: (termId: number, examKind: ExamKind = "mid") =>
+    apiRequest<ExamSetupResponse>(
+      `/timetable/terms/${termId}/exams/setup${buildQuery({ exam_kind: examKind })}`
+    ),
 
   setupExams: (
     termId: number,
     payload: {
+      exam_kind?: ExamKind;
       exam_days: string[];
+      exam_duration_minutes?: number;
+      min_rest_days?: number;
+      min_rest_days_hard?: boolean;
+      year_usual_slots?: Record<string, string>;
       slots: Array<{
         code: string;
         label: string;
         sort_order: number;
         start_time?: string | null;
         duration_minutes?: number | null;
+        is_exception_only?: boolean;
       }>;
       invigilators: Array<{ name: string; available_days: string[] }>;
       exams: Array<{
@@ -1190,20 +1356,52 @@ export const api = {
         allowed_slots?: string[];
         fixed_day?: string | null;
         fixed_slot_code?: string | null;
+        rest_day_exception?: boolean;
+        rest_day_exception_reason?: string;
       }>;
-    }
+    },
+    examKind?: ExamKind
   ) =>
-    apiRequest<{ term_id: number; exams: number; slots: number; warnings?: string[] }>(
-      `/timetable/terms/${termId}/exams/setup`,
+    apiRequest<{
+      term_id: number;
+      exam_kind?: ExamKind;
+      exams: number;
+      slots: number;
+      warnings?: string[];
+    }>(
+      `/timetable/terms/${termId}/exams/setup${buildQuery({
+        exam_kind: examKind ?? payload.exam_kind,
+      })}`,
       { method: "POST", body: payload }
     ),
 
-  startExamGeneration: (termId: number, timeLimitSeconds?: number) =>
-    apiRequest<{ job_id: number; status: string; seed: number }>(
-      `/timetable/terms/${termId}/exams/generate`,
+  setCommonGroupExamTime: (
+    termId: number,
+    payload: { common_group: string; slot_code: string; exam_kind?: ExamKind }
+  ) =>
+    apiRequest<{
+      term_id: number;
+      exam_kind: ExamKind;
+      common_group: string;
+      slot_code: string;
+      updated_exams: number;
+    }>(
+      `/timetable/terms/${termId}/exams/common-group-time${buildQuery({
+        exam_kind: payload.exam_kind,
+      })}`,
+      { method: "POST", body: payload }
+    ),
+
+  startExamGeneration: (
+    termId: number,
+    timeLimitSeconds?: number,
+    examKind: ExamKind = "mid"
+  ) =>
+    apiRequest<{ job_id: number; exam_kind?: ExamKind; status: string; seed: number }>(
+      `/timetable/terms/${termId}/exams/generate${buildQuery({ exam_kind: examKind })}`,
       {
         method: "POST",
-        body: { time_limit_seconds: timeLimitSeconds ?? 60 },
+        body: { time_limit_seconds: timeLimitSeconds ?? 60, exam_kind: examKind },
       }
     ),
 
@@ -1223,8 +1421,11 @@ export const api = {
   listPublicFaculties: () =>
     apiRequest<PublicFacultySummary[]>("/public/timetable/faculties", { auth: false }),
 
-  listPublicExamFaculties: () =>
-    apiRequest<PublicFacultySummary[]>("/public/timetable/exams/faculties", { auth: false }),
+  listPublicExamFaculties: (examKind?: ExamKind) =>
+    apiRequest<Array<PublicFacultySummary & { available_exam_kinds?: ExamKind[] }>>(
+      `/public/timetable/exams/faculties${buildQuery({ exam_kind: examKind })}`,
+      { auth: false }
+    ),
 
   listPublicDepartments: (facultyCode?: string, termId?: number) =>
     apiRequest<PublicDepartment[]>(
@@ -1243,9 +1444,13 @@ export const api = {
       { auth: false }
     ),
 
-  listPublicExamDepartments: (facultyCode?: string, termId?: number) =>
+  listPublicExamDepartments: (facultyCode?: string, termId?: number, examKind?: ExamKind) =>
     apiRequest<PublicDepartment[]>(
-      `/public/timetable/exams/departments${buildQuery({ faculty_code: facultyCode, term_id: termId })}`,
+      `/public/timetable/exams/departments${buildQuery({
+        faculty_code: facultyCode,
+        term_id: termId,
+        exam_kind: examKind,
+      })}`,
       { auth: false }
     ),
 
@@ -1253,10 +1458,15 @@ export const api = {
     departmentCode: string,
     sectionCode: string,
     facultyCode?: string,
-    termId?: number
+    termId?: number,
+    examKind?: ExamKind
   ) =>
     apiRequest<PublicSectionExams>(
-      `/public/timetable/exams/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${buildQuery({ faculty_code: facultyCode, term_id: termId })}`,
+      `/public/timetable/exams/departments/${encodeURIComponent(departmentCode)}/sections/${encodeURIComponent(sectionCode)}${buildQuery({
+        faculty_code: facultyCode,
+        term_id: termId,
+        exam_kind: examKind,
+      })}`,
       { auth: false }
     ),
 };

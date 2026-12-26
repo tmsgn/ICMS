@@ -221,6 +221,58 @@ function validateDraft(draft: FormDraft): Record<string, string> {
   return errs;
 }
 
+function countDraftChanges(current: FormDraft, baseline: FormDraft): number {
+  let count = 0;
+  if (current.working_days.join(",") !== baseline.working_days.join(",")) {
+    count += 1;
+  }
+  const scalarKeys: ReadonlyArray<Exclude<keyof FormDraft, "working_days">> = [
+    "solver_time_limit_seconds",
+    "w_gap",
+    "w_day_length",
+    "w_home_room",
+    "w_extra_room",
+    "w_room_switch",
+    "w_afternoon",
+    "w_start",
+    "band_mode",
+    "allow_single_period_in_band_mode",
+    "allow_cross_band_sessions",
+    "one_lab_per_half_day",
+    "random_seed",
+    "exam_duration_minutes",
+    "w_exam_room_stability",
+    "min_rest_days",
+    "min_rest_days_hard",
+    "seating_ratio",
+    "use_ethiopian_clock",
+  ];
+  for (const key of scalarKeys) {
+    if (current[key] !== baseline[key]) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+const TOGGLE_ROW_STYLE: React.CSSProperties = {
+  display: "flex",
+  alignItems: "flex-start",
+  gap: 12,
+  padding: "12px 0",
+  borderTop: "1px solid var(--border)",
+  cursor: "pointer",
+};
+
+const TOGGLE_TITLE_STYLE: React.CSSProperties = {
+  display: "block",
+  fontSize: "0.9375rem",
+  fontWeight: 600,
+  color: "var(--text)",
+  lineHeight: 1.35,
+  marginBottom: 2,
+};
+
 export function TimetableSettingsPage() {
   useDocumentTitle("Solver Settings");
   const queryClient = useQueryClient();
@@ -255,6 +307,17 @@ export function TimetableSettingsPage() {
     }
   }, [settingsQuery.data]);
 
+  const baselineDraft = useMemo(
+    () => (settingsQuery.data ? toDraft(settingsQuery.data.settings) : null),
+    [settingsQuery.data]
+  );
+
+  const dirtyCount = useMemo(
+    () => (draft && baselineDraft ? countDraftChanges(draft, baselineDraft) : 0),
+    [draft, baselineDraft]
+  );
+  const isDirty = dirtyCount > 0;
+
   const errors = useMemo(() => (draft ? validateDraft(draft) : {}), [draft]);
   const hasErrors = Object.keys(errors).length > 0;
 
@@ -280,6 +343,12 @@ export function TimetableSettingsPage() {
       kind: "success",
       text: "Defaults loaded into the form. Click Save Settings to apply them.",
     });
+  };
+
+  const handleDiscardChanges = () => {
+    if (!baselineDraft) return;
+    setDraft(baselineDraft);
+    setBanner(null);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -337,17 +406,14 @@ export function TimetableSettingsPage() {
             setDraft({ ...draft, [spec.key]: e.target.value });
           }}
         />
-        <span
-          id={helpId}
-          style={{ fontSize: "0.78rem", color: "var(--text-secondary)", lineHeight: 1.4 }}
-        >
+        <span id={helpId} className="field-hint">
           {spec.helper}
         </span>
         {err && (
           <span
             id={errId}
             role="alert"
-            style={{ fontSize: "0.78rem", color: "var(--danger)", fontWeight: 500 }}
+            style={{ fontSize: "0.8125rem", color: "var(--danger)", fontWeight: 600 }}
           >
             {err}
           </span>
@@ -397,495 +463,506 @@ export function TimetableSettingsPage() {
         </div>
       ) : (
         <form onSubmit={handleSubmit} noValidate>
-          <section className="card" aria-labelledby="settings-term-heading">
-            <div className="card-header">
-              <div>
-                <h2 id="settings-term-heading" className="card-title">
-                  Term &amp; Runtime Defaults
-                </h2>
-                <p className="card-desc">
-                  Changes apply to new generation runs and never alter already-saved versions
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={!settingsQuery.data || saveMutation.isPending}
-                onClick={handleResetToDefaults}
-              >
-                <RotateCcw size={14} strokeWidth={1.5} aria-hidden="true" />
-                <span>Reset to defaults</span>
-              </button>
-            </div>
-
-            <div className="form-grid" style={{ maxWidth: 820, alignItems: "start" }}>
-              <div className="field">
-                <label htmlFor="settings-term">Academic Term</label>
-                <select
-                  id="settings-term"
-                  className="select"
-                  value={selectedTermId ?? ""}
-                  onChange={(e) => {
-                    const id = Number(e.target.value);
-                    setBanner(null);
-                    setSelectedTermId(id);
-                    setSavedTermId(id);
-                  }}
+          <div className="settings-layout">
+            <section
+              className="card settings-card-wide"
+              aria-labelledby="settings-term-heading"
+            >
+              <div className="card-header">
+                <div>
+                  <h2 id="settings-term-heading" className="card-title">
+                    Term &amp; Runtime Defaults
+                  </h2>
+                  <p className="card-desc">
+                    Changes apply to new generation runs and never alter already-saved versions
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={!settingsQuery.data || saveMutation.isPending}
+                  onClick={handleResetToDefaults}
                 >
-                  {terms.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                      {t.faculty_name || t.faculty_code ? ` — ${t.faculty_name || t.faculty_code}` : ""} (
-                      {t.academic_year || t.semester || "Term"})
-                    </option>
-                  ))}
-                </select>
-                <span style={{ fontSize: "0.78rem", color: "var(--text-secondary)", lineHeight: 1.4 }}>
-                  Settings are stored per term and used by future runs.
-                </span>
+                  <RotateCcw size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Reset to defaults</span>
+                </button>
               </div>
 
-              {draft && renderNumericField(NUMERIC_SETTINGS[0])}
-
-              {draft && (
+              <div className="form-grid" style={{ alignItems: "start" }}>
                 <div className="field">
-                  <label htmlFor="setting-random_seed">Default random seed (optional)</label>
-                  <input
-                    id="setting-random_seed"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={SEED_MAX}
-                    placeholder="Automatic"
-                    className="input mono"
-                    value={draft.random_seed}
-                    aria-invalid={Boolean(errors.random_seed)}
-                    aria-describedby={
-                      errors.random_seed
-                        ? "setting-random_seed-help setting-random_seed-error"
-                        : "setting-random_seed-help"
-                    }
+                  <label htmlFor="settings-term">Academic Term</label>
+                  <select
+                    id="settings-term"
+                    className="select"
+                    value={selectedTermId ?? ""}
                     onChange={(e) => {
+                      const id = Number(e.target.value);
                       setBanner(null);
-                      setDraft({ ...draft, random_seed: e.target.value });
+                      setSelectedTermId(id);
+                      setSavedTermId(id);
                     }}
-                  />
-                  <span
-                    id="setting-random_seed-help"
-                    style={{ fontSize: "0.78rem", color: "var(--text-secondary)", lineHeight: 1.4 }}
                   >
-                    Leave blank to pick a fresh seed automatically, or enter a number to reproduce
-                    the same schedule.
+                    {terms.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                        {t.faculty_name || t.faculty_code
+                          ? ` — ${t.faculty_name || t.faculty_code}`
+                          : ""}{" "}
+                        ({t.academic_year || t.semester || "Term"})
+                      </option>
+                    ))}
+                  </select>
+                  <span className="field-hint">
+                    Settings are stored per term and used by future runs.
                   </span>
-                  {errors.random_seed && (
-                    <span
-                      id="setting-random_seed-error"
-                      role="alert"
-                      style={{ fontSize: "0.78rem", color: "var(--danger)", fontWeight: 500 }}
-                    >
-                      {errors.random_seed}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          </section>
-
-          {settingsQuery.isLoading && !draft && (
-            <div className="card">
-              <p style={{ margin: 0, color: "var(--text-muted)" }}>Loading term settings…</p>
-            </div>
-          )}
-
-          {settingsQuery.isError && (
-            <div className="alert alert-error" role="alert">
-              <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
-              <div className="alert-body">Could not load settings for the selected term.</div>
-            </div>
-          )}
-
-          {draft && (
-            <>
-              <section className="card" aria-labelledby="settings-rules-heading">
-                <div className="card-header">
-                  <div>
-                    <h2 id="settings-rules-heading" className="card-title">
-                      Structural Scheduling Rules
-                    </h2>
-                    <p className="card-desc">
-                      Hard rules enforced during both feasibility search and optimisation
-                    </p>
-                  </div>
                 </div>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 680 }}>
-                  <fieldset
-                    style={{
-                      margin: 0,
-                      padding: "12px 14px",
-                      borderRadius: "var(--radius-md)",
-                      border: `1px solid ${errors.working_days ? "var(--danger)" : "var(--border)"}`,
-                      background: "var(--bg-subtle)",
-                    }}
-                    aria-describedby={errors.working_days ? "setting-working_days-error" : "setting-working_days-help"}
-                  >
-                    <legend
-                      style={{
-                        padding: "0 4px",
-                        fontSize: "0.875rem",
-                        fontWeight: 600,
-                        color: "var(--text)",
-                      }}
-                    >
-                      Working days (Mon–Sat)
-                    </legend>
-                    <div className="row" style={{ gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-                      {WORKING_DAY_OPTIONS.map((d) => {
-                        const checked = draft.working_days.includes(d.num);
-                        return (
-                          <label key={d.num} className="check-chip" htmlFor={`setting-day-${d.num}`}>
-                            <input
-                              id={`setting-day-${d.num}`}
-                              type="checkbox"
-                              checked={checked}
-                              aria-label={d.label}
-                              onChange={() => {
-                                setBanner(null);
-                                const next = checked
-                                  ? draft.working_days.filter((x) => x !== d.num)
-                                  : [...draft.working_days, d.num].sort((a, b) => a - b);
-                                setDraft({ ...draft, working_days: next });
-                              }}
-                            />
-                            <span>{d.short}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                    <p
-                      id="setting-working_days-help"
-                      style={{ margin: "8px 0 0", fontSize: "0.78rem", color: "var(--text-secondary)" }}
-                    >
-                      Enable Saturday for faculties that schedule classes six days a week. At least one day is required.
-                    </p>
-                    {errors.working_days && (
-                      <p
-                        id="setting-working_days-error"
-                        role="alert"
-                        style={{ margin: "6px 0 0", fontSize: "0.78rem", color: "var(--danger)", fontWeight: 500 }}
-                      >
-                        {errors.working_days}
-                      </p>
-                    )}
-                  </fieldset>
+                {draft && renderNumericField(NUMERIC_SETTINGS[0])}
 
-                  <label
-                    htmlFor="setting-band_mode"
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 10,
-                      padding: "12px 14px",
-                      borderRadius: "var(--radius-md)",
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-subtle)",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      id="setting-band_mode"
-                      type="checkbox"
-                      checked={draft.band_mode}
-                      onChange={(e) => {
-                        setBanner(null);
-                        setDraft({ ...draft, band_mode: e.target.checked });
-                      }}
-                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
-                    />
-                    <span>
-                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
-                        BDU time-band alignment
-                      </strong>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                        Align every class and lab to Bahir Dar University&apos;s 2+3 morning and 2+3
-                        afternoon bands (never crossing lunch).
-                      </span>
-                    </span>
-                  </label>
-
-                  <label
-                    htmlFor="setting-allow_single_period_in_band_mode"
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 10,
-                      padding: "12px 14px",
-                      borderRadius: "var(--radius-md)",
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-subtle)",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      id="setting-allow_single_period_in_band_mode"
-                      type="checkbox"
-                      checked={draft.allow_single_period_in_band_mode}
-                      onChange={(e) => {
-                        setBanner(null);
-                        setDraft({ ...draft, allow_single_period_in_band_mode: e.target.checked });
-                      }}
-                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
-                    />
-                    <span>
-                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
-                        Allow 1-period sessions in band mode
-                      </strong>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                        When enabled, single-period tutorials or lectures may be placed in any valid
-                        period while time-band alignment is active.
-                      </span>
-                    </span>
-                  </label>
-
-                  <label
-                    htmlFor="setting-allow_cross_band_sessions"
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 10,
-                      padding: "12px 14px",
-                      borderRadius: "var(--radius-md)",
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-subtle)",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      id="setting-allow_cross_band_sessions"
-                      type="checkbox"
-                      checked={draft.allow_cross_band_sessions}
-                      onChange={(e) => {
-                        setBanner(null);
-                        setDraft({ ...draft, allow_cross_band_sessions: e.target.checked });
-                      }}
-                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
-                    />
-                    <span>
-                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
-                        Allow sessions to span across bands (never lunch)
-                      </strong>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                        Permit multi-period sessions (such as long labs or workshops) to cross the
-                        mid-morning or mid-afternoon band boundary while still never crossing lunch.
-                      </span>
-                    </span>
-                  </label>
-
-                  <label
-                    htmlFor="setting-one_lab_per_half_day"
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 10,
-                      padding: "12px 14px",
-                      borderRadius: "var(--radius-md)",
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-subtle)",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      id="setting-one_lab_per_half_day"
-                      type="checkbox"
-                      checked={draft.one_lab_per_half_day}
-                      onChange={(e) => {
-                        setBanner(null);
-                        setDraft({ ...draft, one_lab_per_half_day: e.target.checked });
-                      }}
-                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
-                    />
-                    <span>
-                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
-                        At most one lab block per half-day
-                      </strong>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                        Limit each section to one lab block per morning and one per afternoon. A
-                        G1/G2 lab pair counts as one block.
-                      </span>
-                    </span>
-                  </label>
-                </div>
-              </section>
-
-              <section className="card" aria-labelledby="settings-rooms-heading">
-                <div className="card-header">
-                  <div>
-                    <h2 id="settings-rooms-heading" className="card-title">
-                      Room Stability Weights (Soft)
-                    </h2>
-                    <p className="card-desc">
-                      Higher numbers push the solver harder to keep sections in one home room. Soft
-                      weights never make a valid timetable infeasible.
-                    </p>
-                  </div>
-                </div>
-                <div className="form-grid" style={{ maxWidth: 820, alignItems: "start" }}>
-                  {NUMERIC_SETTINGS.filter((s) => s.group === "rooms").map(renderNumericField)}
-                </div>
-              </section>
-
-              <section className="card" aria-labelledby="settings-student-heading">
-                <div className="card-header">
-                  <div>
-                    <h2 id="settings-student-heading" className="card-title">
-                      Student Day Quality Weights (Soft)
-                    </h2>
-                    <p className="card-desc">
-                      Set any weight to <span className="mono">0</span> to turn that preference off
-                    </p>
-                  </div>
-                </div>
-                <div className="form-grid" style={{ maxWidth: 820, alignItems: "start" }}>
-                  {NUMERIC_SETTINGS.filter((s) => s.group === "student_day").map(renderNumericField)}
-                </div>
-              </section>
-
-              <section className="card" aria-labelledby="settings-exam-heading">
-                <div className="card-header">
-                  <div>
-                    <h2 id="settings-exam-heading" className="card-title">
-                      Exam Scheduling Settings
-                    </h2>
-                    <p className="card-desc">
-                      Configure Ethiopian clock parsing, exam duration, room stability, seating
-                      capacity ratio, and rest-day spacing for exam generation
-                    </p>
-                  </div>
-                </div>
-                <div className="form-grid" style={{ maxWidth: 820, alignItems: "start", marginBottom: 16 }}>
-                  {NUMERIC_SETTINGS.filter((s) => s.group === "exam").map(renderNumericField)}
+                {draft && (
                   <div className="field">
-                    <label htmlFor="setting-seating_ratio">Exam seating capacity ratio</label>
+                    <label htmlFor="setting-random_seed">Default random seed (optional)</label>
                     <input
-                      id="setting-seating_ratio"
+                      id="setting-random_seed"
                       type="number"
-                      step="0.05"
-                      min={0.25}
-                      max={2.0}
+                      inputMode="numeric"
+                      min={0}
+                      max={SEED_MAX}
+                      placeholder="Automatic"
                       className="input mono"
-                      value={draft.seating_ratio}
-                      aria-invalid={Boolean(errors.seating_ratio)}
+                      value={draft.random_seed}
+                      aria-invalid={Boolean(errors.random_seed)}
                       aria-describedby={
-                        errors.seating_ratio
-                          ? "setting-seating_ratio-help setting-seating_ratio-error"
-                          : "setting-seating_ratio-help"
+                        errors.random_seed
+                          ? "setting-random_seed-help setting-random_seed-error"
+                          : "setting-random_seed-help"
                       }
                       onChange={(e) => {
                         setBanner(null);
-                        setDraft({ ...draft, seating_ratio: e.target.value });
+                        setDraft({ ...draft, random_seed: e.target.value });
                       }}
                     />
-                    <span
-                      id="setting-seating_ratio-help"
-                      style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}
-                    >
-                      Multiplier on section enrollment when an exam omits min capacity (0.25–2.0; 1.0 = full seating).
+                    <span id="setting-random_seed-help" className="field-hint">
+                      Leave blank to pick a fresh seed automatically, or enter a number to reproduce
+                      the same schedule.
                     </span>
-                    {errors.seating_ratio && (
+                    {errors.random_seed && (
                       <span
-                        id="setting-seating_ratio-error"
+                        id="setting-random_seed-error"
                         role="alert"
-                        style={{ fontSize: "0.78rem", color: "var(--danger)", fontWeight: 500 }}
+                        style={{ fontSize: "0.8125rem", color: "var(--danger)", fontWeight: 600 }}
                       >
-                        {errors.seating_ratio}
+                        {errors.random_seed}
                       </span>
                     )}
                   </div>
-                </div>
-
-                <div className="stack" style={{ gap: 12, maxWidth: 680 }}>
-                  <label
-                    htmlFor="setting-use_ethiopian_clock"
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 10,
-                      padding: "12px 14px",
-                      borderRadius: "var(--radius-md)",
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-subtle)",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      id="setting-use_ethiopian_clock"
-                      type="checkbox"
-                      checked={draft.use_ethiopian_clock}
-                      onChange={(e) => {
-                        setBanner(null);
-                        setDraft({ ...draft, use_ethiopian_clock: e.target.checked });
-                      }}
-                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
-                    />
-                    <span>
-                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
-                        Use Ethiopian clock for exam start times
-                      </strong>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                        Interpret slot start times such as 2:30 (8:30 AM) and 8:00 (2:00 PM) on the Ethiopian clock.
-                      </span>
-                    </span>
-                  </label>
-
-                  <label
-                    htmlFor="setting-min_rest_days_hard"
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 10,
-                      padding: "12px 14px",
-                      borderRadius: "var(--radius-md)",
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-subtle)",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      id="setting-min_rest_days_hard"
-                      type="checkbox"
-                      checked={draft.min_rest_days_hard}
-                      onChange={(e) => {
-                        setBanner(null);
-                        setDraft({ ...draft, min_rest_days_hard: e.target.checked });
-                      }}
-                      style={{ marginTop: 3, accentColor: "var(--brand)" }}
-                    />
-                    <span>
-                      <strong style={{ display: "block", fontSize: "0.875rem", color: "var(--text)" }}>
-                        Enforce minimum rest days as a hard rule
-                      </strong>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                        When off, minimum rest days is a soft preference. Turn on to forbid shorter gaps strictly.
-                      </span>
-                    </span>
-                  </label>
-                </div>
-              </section>
-
-              <div className="row" style={{ justifyContent: "flex-end", gap: 10 }}>
-                <Link to="/staff/timetable/generate" className="btn">
-                  Back to Generate &amp; Versions
-                </Link>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={hasErrors || saveMutation.isPending}
-                >
-                  <Save size={15} strokeWidth={1.5} aria-hidden="true" />
-                  <span>{saveMutation.isPending ? "Saving…" : "Save Settings"}</span>
-                </button>
+                )}
               </div>
-            </>
+            </section>
+
+            {settingsQuery.isLoading && !draft && (
+              <div className="card settings-card-wide">
+                <p style={{ margin: 0, color: "var(--text-muted)" }}>Loading term settings…</p>
+              </div>
+            )}
+
+            {settingsQuery.isError && (
+              <div className="alert alert-error settings-card-wide" role="alert" style={{ marginBottom: 0 }}>
+                <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+                <div className="alert-body">Could not load settings for the selected term.</div>
+              </div>
+            )}
+
+            {draft && (
+              <>
+                <section className="card" aria-labelledby="settings-rules-heading">
+                  <div className="card-header">
+                    <div>
+                      <h2 id="settings-rules-heading" className="card-title">
+                        Structural Scheduling Rules
+                      </h2>
+                      <p className="card-desc">
+                        Hard rules enforced during both feasibility search and optimisation
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    className="inset-band"
+                    style={
+                      errors.working_days
+                        ? { outline: "1px solid var(--danger)", marginBottom: 16 }
+                        : { marginBottom: 16 }
+                    }
+                  >
+                    <fieldset
+                      style={{ margin: 0, padding: 0, border: 0 }}
+                      aria-describedby={
+                        errors.working_days
+                          ? "setting-working_days-error"
+                          : "setting-working_days-help"
+                      }
+                    >
+                      <legend
+                        style={{
+                          padding: 0,
+                          marginBottom: 8,
+                          fontSize: "0.9375rem",
+                          fontWeight: 600,
+                          color: "var(--text)",
+                        }}
+                      >
+                        Working days (Mon–Sat)
+                      </legend>
+                      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                        {WORKING_DAY_OPTIONS.map((d) => {
+                          const checked = draft.working_days.includes(d.num);
+                          return (
+                            <label
+                              key={d.num}
+                              className="check-chip"
+                              htmlFor={`setting-day-${d.num}`}
+                            >
+                              <input
+                                id={`setting-day-${d.num}`}
+                                type="checkbox"
+                                checked={checked}
+                                aria-label={d.label}
+                                onChange={() => {
+                                  setBanner(null);
+                                  const next = checked
+                                    ? draft.working_days.filter((x) => x !== d.num)
+                                    : [...draft.working_days, d.num].sort((a, b) => a - b);
+                                  setDraft({ ...draft, working_days: next });
+                                }}
+                              />
+                              <span>{d.short}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <p
+                        id="setting-working_days-help"
+                        className="field-hint"
+                        style={{ margin: "10px 0 0" }}
+                      >
+                        Enable Saturday for faculties that schedule classes six days a week. At
+                        least one day is required.
+                      </p>
+                      {errors.working_days && (
+                        <p
+                          id="setting-working_days-error"
+                          role="alert"
+                          style={{
+                            margin: "6px 0 0",
+                            fontSize: "0.8125rem",
+                            color: "var(--danger)",
+                            fontWeight: 600,
+                          }}
+                        >
+                          {errors.working_days}
+                        </p>
+                      )}
+                    </fieldset>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="setting-band_mode"
+                      style={{ ...TOGGLE_ROW_STYLE, borderTop: "none", paddingTop: 4 }}
+                    >
+                      <input
+                        id="setting-band_mode"
+                        type="checkbox"
+                        checked={draft.band_mode}
+                        onChange={(e) => {
+                          setBanner(null);
+                          setDraft({ ...draft, band_mode: e.target.checked });
+                        }}
+                        style={{ marginTop: 4, accentColor: "var(--brand)", flexShrink: 0 }}
+                      />
+                      <span>
+                        <strong style={TOGGLE_TITLE_STYLE}>BDU time-band alignment</strong>
+                        <span className="field-hint" style={{ display: "block", marginTop: 0 }}>
+                          Align every class and lab to Bahir Dar University&apos;s 2+3 morning and
+                          2+3 afternoon bands (never crossing lunch).
+                        </span>
+                      </span>
+                    </label>
+
+                    <label
+                      htmlFor="setting-allow_single_period_in_band_mode"
+                      style={TOGGLE_ROW_STYLE}
+                    >
+                      <input
+                        id="setting-allow_single_period_in_band_mode"
+                        type="checkbox"
+                        checked={draft.allow_single_period_in_band_mode}
+                        onChange={(e) => {
+                          setBanner(null);
+                          setDraft({
+                            ...draft,
+                            allow_single_period_in_band_mode: e.target.checked,
+                          });
+                        }}
+                        style={{ marginTop: 4, accentColor: "var(--brand)", flexShrink: 0 }}
+                      />
+                      <span>
+                        <strong style={TOGGLE_TITLE_STYLE}>
+                          Allow 1-period sessions in band mode
+                        </strong>
+                        <span className="field-hint" style={{ display: "block", marginTop: 0 }}>
+                          When enabled, single-period tutorials or lectures may be placed in any
+                          valid period while time-band alignment is active.
+                        </span>
+                      </span>
+                    </label>
+
+                    <label
+                      htmlFor="setting-allow_cross_band_sessions"
+                      style={TOGGLE_ROW_STYLE}
+                    >
+                      <input
+                        id="setting-allow_cross_band_sessions"
+                        type="checkbox"
+                        checked={draft.allow_cross_band_sessions}
+                        onChange={(e) => {
+                          setBanner(null);
+                          setDraft({ ...draft, allow_cross_band_sessions: e.target.checked });
+                        }}
+                        style={{ marginTop: 4, accentColor: "var(--brand)", flexShrink: 0 }}
+                      />
+                      <span>
+                        <strong style={TOGGLE_TITLE_STYLE}>
+                          Allow sessions to span across bands (never lunch)
+                        </strong>
+                        <span className="field-hint" style={{ display: "block", marginTop: 0 }}>
+                          Permit multi-period sessions (such as long labs or workshops) to cross the
+                          mid-morning or mid-afternoon band boundary while still never crossing
+                          lunch.
+                        </span>
+                      </span>
+                    </label>
+
+                    <label
+                      htmlFor="setting-one_lab_per_half_day"
+                      style={{ ...TOGGLE_ROW_STYLE, paddingBottom: 0 }}
+                    >
+                      <input
+                        id="setting-one_lab_per_half_day"
+                        type="checkbox"
+                        checked={draft.one_lab_per_half_day}
+                        onChange={(e) => {
+                          setBanner(null);
+                          setDraft({ ...draft, one_lab_per_half_day: e.target.checked });
+                        }}
+                        style={{ marginTop: 4, accentColor: "var(--brand)", flexShrink: 0 }}
+                      />
+                      <span>
+                        <strong style={TOGGLE_TITLE_STYLE}>
+                          At most one lab block per half-day
+                        </strong>
+                        <span className="field-hint" style={{ display: "block", marginTop: 0 }}>
+                          Limit each section to one lab block per morning and one per afternoon. A
+                          G1/G2 lab pair counts as one block.
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                </section>
+
+                <section className="card" aria-labelledby="settings-exam-heading">
+                  <div className="card-header">
+                    <div>
+                      <h2 id="settings-exam-heading" className="card-title">
+                        Exam Scheduling Settings
+                      </h2>
+                      <p className="card-desc">
+                        Configure Ethiopian clock parsing, exam duration, room stability, seating
+                        capacity ratio, and rest-day spacing for exam generation
+                      </p>
+                    </div>
+                  </div>
+                  <div className="form-grid form-grid-2" style={{ alignItems: "start" }}>
+                    {NUMERIC_SETTINGS.filter((s) => s.group === "exam").map(renderNumericField)}
+                    <div className="field">
+                      <label htmlFor="setting-seating_ratio">Exam seating capacity ratio</label>
+                      <input
+                        id="setting-seating_ratio"
+                        type="number"
+                        step="0.05"
+                        min={0.25}
+                        max={2.0}
+                        className="input mono"
+                        value={draft.seating_ratio}
+                        aria-invalid={Boolean(errors.seating_ratio)}
+                        aria-describedby={
+                          errors.seating_ratio
+                            ? "setting-seating_ratio-help setting-seating_ratio-error"
+                            : "setting-seating_ratio-help"
+                        }
+                        onChange={(e) => {
+                          setBanner(null);
+                          setDraft({ ...draft, seating_ratio: e.target.value });
+                        }}
+                      />
+                      <span id="setting-seating_ratio-help" className="field-hint">
+                        Multiplier on section enrollment when an exam omits min capacity (0.25–2.0;
+                        1.0 = full seating).
+                      </span>
+                      {errors.seating_ratio && (
+                        <span
+                          id="setting-seating_ratio-error"
+                          role="alert"
+                          style={{ fontSize: "0.8125rem", color: "var(--danger)", fontWeight: 600 }}
+                        >
+                          {errors.seating_ratio}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <hr className="card-divider" />
+
+                  <div>
+                    <label
+                      htmlFor="setting-use_ethiopian_clock"
+                      style={{ ...TOGGLE_ROW_STYLE, borderTop: "none", paddingTop: 0 }}
+                    >
+                      <input
+                        id="setting-use_ethiopian_clock"
+                        type="checkbox"
+                        checked={draft.use_ethiopian_clock}
+                        onChange={(e) => {
+                          setBanner(null);
+                          setDraft({ ...draft, use_ethiopian_clock: e.target.checked });
+                        }}
+                        style={{ marginTop: 4, accentColor: "var(--brand)", flexShrink: 0 }}
+                      />
+                      <span>
+                        <strong style={TOGGLE_TITLE_STYLE}>
+                          Use Ethiopian clock for exam start times
+                        </strong>
+                        <span className="field-hint" style={{ display: "block", marginTop: 0 }}>
+                          Interpret slot start times such as 2:30 (8:30 AM) and 8:00 (2:00 PM) on
+                          the Ethiopian clock.
+                        </span>
+                      </span>
+                    </label>
+
+                    <label
+                      htmlFor="setting-min_rest_days_hard"
+                      style={{ ...TOGGLE_ROW_STYLE, paddingBottom: 0 }}
+                    >
+                      <input
+                        id="setting-min_rest_days_hard"
+                        type="checkbox"
+                        checked={draft.min_rest_days_hard}
+                        onChange={(e) => {
+                          setBanner(null);
+                          setDraft({ ...draft, min_rest_days_hard: e.target.checked });
+                        }}
+                        style={{ marginTop: 4, accentColor: "var(--brand)", flexShrink: 0 }}
+                      />
+                      <span>
+                        <strong style={TOGGLE_TITLE_STYLE}>
+                          Enforce minimum rest days as a hard rule
+                        </strong>
+                        <span className="field-hint" style={{ display: "block", marginTop: 0 }}>
+                          When off, minimum rest days is a soft preference. Turn on to forbid
+                          shorter gaps strictly.
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                </section>
+
+                <section className="card" aria-labelledby="settings-rooms-heading">
+                  <div className="card-header">
+                    <div>
+                      <h2 id="settings-rooms-heading" className="card-title">
+                        Room Stability Weights (Soft)
+                      </h2>
+                      <p className="card-desc">
+                        Higher numbers push the solver harder to keep sections in one home room.
+                        Soft weights never make a valid timetable infeasible.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="form-grid form-grid-2" style={{ alignItems: "start" }}>
+                    {NUMERIC_SETTINGS.filter((s) => s.group === "rooms").map(renderNumericField)}
+                  </div>
+                </section>
+
+                <section className="card" aria-labelledby="settings-student-heading">
+                  <div className="card-header">
+                    <div>
+                      <h2 id="settings-student-heading" className="card-title">
+                        Student Day Quality Weights (Soft)
+                      </h2>
+                      <p className="card-desc">
+                        Set any weight to <span className="mono">0</span> to turn that preference
+                        off
+                      </p>
+                    </div>
+                  </div>
+                  <div className="form-grid form-grid-2" style={{ alignItems: "start" }}>
+                    {NUMERIC_SETTINGS.filter((s) => s.group === "student_day").map(
+                      renderNumericField
+                    )}
+                  </div>
+                </section>
+              </>
+            )}
+          </div>
+
+          {draft && (
+            <div
+              className={isDirty ? "sticky-save-bar" : undefined}
+              style={isDirty ? undefined : { marginTop: 20 }}
+              data-testid={isDirty ? "sticky-save-bar" : "settings-actions-bar"}
+            >
+              <div
+                className={isDirty ? "sticky-save-bar-inner" : "row"}
+                style={isDirty ? undefined : { justifyContent: "flex-end", gap: 10 }}
+              >
+                {isDirty && (
+                  <div className="sticky-save-bar-status" role="status" aria-live="polite">
+                    <span className="badge badge-primary" style={{ fontVariantNumeric: "tabular-nums" }}>
+                      {dirtyCount} unsaved {dirtyCount === 1 ? "change" : "changes"}
+                    </span>
+                    {hasErrors && (
+                      <span style={{ fontSize: "0.875rem", color: "var(--danger)", fontWeight: 600 }}>
+                        Fix highlighted errors before saving
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div className={isDirty ? "sticky-save-bar-actions" : "row"} style={{ gap: 10 }}>
+                  {isDirty && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      disabled={saveMutation.isPending}
+                      onClick={handleDiscardChanges}
+                    >
+                      Discard changes
+                    </button>
+                  )}
+                  <Link to="/staff/timetable/generate" className="btn">
+                    Back to Generate &amp; Versions
+                  </Link>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={hasErrors || saveMutation.isPending}
+                  >
+                    <Save size={15} strokeWidth={1.5} aria-hidden="true" />
+                    <span>{saveMutation.isPending ? "Saving…" : "Save Settings"}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </form>
       )}

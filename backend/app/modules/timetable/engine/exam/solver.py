@@ -3,42 +3,40 @@
 Uses a two-stage Hall-certified CP-SAT decomposition with an automatic joint
 time+room CP-SAT fallback:
   - Stage A (Time & shift assignment): assigns (day, slot) per exam subject to
-    1 exam/section/day, common-course sync, allowed shifts, invigilator clashes
-    and maximal overlapping slot cliques, calendar-aware rest days, and exact
+    1 exam/section/day, common-course sync, per-year usual time and exception-only
+    slot rules (4:00 only when explicitly chosen by the officer), invigilator
+    clashes and maximal overlapping slot cliques, calendar-aware rest days
+    (hard >= 1 free day for finals unless officer-approved exception), and exact
     Hall room-capacity tier bounds per (day, maximal overlapping slot clique).
   - Stage B (Room assignment): given the Stage A time schedule, assigns rooms
-    subject to capacity, room clash/overlap exclusion, and soft per-section
-    room stability (``w_exam_room_stability``).
+    subject to capacity, room clash/overlap exclusion, and strong per-section
+    room stability (``w_exam_room_stability``: keep one room per section when
+    capacity allows).
   - Joint fallback: whenever Stage B fails after Stage A succeeds (and the run
     was not cancelled), the solver runs ``solve_exams_joint`` over the full
     (day, slot, room) model within the remaining time limit. ``INFEASIBLE`` is
     returned only if the joint model (or Stage A's necessary constraints) proves
-    it; if time runs out, ``UNKNOWN`` is returned with a plain message.
+    it, accompanied by actionable diagnostics naming affected sections and what
+    the officer can change. Rules are NEVER silently relaxed.
 
-Status semantics:
-  - ``STAGE_OPTIMAL``: Stage A proved optimal spacing and Stage B proved optimal
-    room stability for those fixed times (lexicographic / two-stage optimal).
-  - ``OPTIMAL``: The joint time+room model proved global optimality across both
-    spacing and room stability (or the exam list was empty).
-  - ``FEASIBLE``: Valid schedule found, optimality not proven.
-  - ``INFEASIBLE``: Proven no valid schedule satisfies all hard rules.
-  - ``UNKNOWN``: Time limit reached before a valid schedule or proof was found.
-  - ``CANCELLED``: Cancelled via ``cancel_event``.
-
-Confirmed hard rules:
+Confirmed BDU hard rules:
+  - Saturday exams allowed; Sunday exams NEVER allowed.
   - At most ONE exam per section per day.
   - Common courses (sharing a ``common_group``) MUST share the exact same
     exam day and time slot across all sections.
   - Two exams NEVER share a room at the same or overlapping time.
   - Room capacity >= required capacity (explicit ``min_capacity`` or derived
     from section enrollment x ``seating_ratio``).
-  - Optional per-exam ``allowed_slot_codes`` (shift rule).
+  - Usual time per year (default 2nd year 8:00, 3rd+ 2:30; editable per faculty
+    and term). ``4:00`` (exception-only slots) ONLY when explicitly assigned by
+    the officer. Cross-year common exams with conflicting usual times require
+    the officer to pick a time.
+  - Finals: every section has at least one free day between exams (hard
+    ``min_rest_days = 1``), unless the officer explicitly approves an exception.
   - No invigilator double-booking or time-interval overlap; respects available days.
-  - Optional hard ``min_rest_days`` using real Ethiopian calendar day gaps.
 Soft goals:
-  - Room stability per section (``w_exam_room_stability``: prefer one room across all exams).
-  - Calendar-aware rest-day spacing (avoid true consecutive calendar days / soft ``min_rest_days``).
-  - Balanced shift usage across slots overall and per day (``w_exam_slot_balance``).
+  - Room stability per section (``w_exam_room_stability``: one room across all exams).
+  - Soft rest-day spacing when ``min_rest_days_hard=False`` (mid exams).
 """
 
 from __future__ import annotations
@@ -50,6 +48,7 @@ from time import monotonic
 
 from ortools.sat.python import cp_model
 
+from ..ethiopian import ethiopian_weekday, try_parse_ethiopian_date
 from ..keys import normalize_key
 from ..seeding import draw_seed
 from .models import (
@@ -60,19 +59,24 @@ from .models import (
     ExamSlot,
     ExamSolveResult,
     effective_exam_capacity,
+    effective_exam_days,
     exam_day_positions,
+    find_cross_year_common_groups,
+    is_early_exam_date,
+    max_spaced_exams_in_days,
+    resolve_exam_slot_policy,
+    same_exam_day,
+    slot_display_clock,
     slot_time_window,
 )
 from .validator import _booking_overlaps_slot, _canonical_exam_day_key
 
 _TIMEOUT_MSG = (
     "Exam solver reached its time limit before finding a valid schedule. "
-    "Try increasing the time limit or relaxing constraints."
+    "Try increasing the time limit or adding exam days/rooms."
 )
 _INFEASIBLE_MSG = (
-    "No valid exam schedule could satisfy all hard constraints "
-    "(1 exam/section/day, common courses at same date & time, room capacity, "
-    "allowed shifts, time overlaps, rest days, invigilators)."
+    "No valid exam schedule could satisfy all hard constraints without relaxing rules."
 )
 
 
@@ -169,7 +173,6 @@ def _overlapping_cliques(slots: tuple[ExamSlot, ...], default_dur: int) -> list[
         else:
             untimed.append((idx,))
 
-    # For an interval graph, every maximal clique equals the active set at some interval start.
     raw_sets: list[frozenset[int]] = []
     for _i, start_i, _end_i in windows:
         active = frozenset(j for j, sj, ej in windows if sj <= start_i < ej)
@@ -201,81 +204,131 @@ def _validate_exam_domains(
     exam_fitting_rooms: list[list[ExamRoom]] = []
     diagnostics: list[str] = []
 
+    # 0. Sunday exam days are never allowed (Saturdays are allowed)
+    for d_str in days:
+        ed = try_parse_ethiopian_date(d_str)
+        if ed is not None and ethiopian_weekday(ed) == "Sunday":
+            diagnostics.append(
+                f"Exam day '{d_str}' falls on a Sunday; Sunday exams are not allowed "
+                "(Saturday is allowed). Remove Sunday dates from Exam Days."
+            )
+
+    # 1. Unresolved cross-year common exams must be decided by the officer first
+    for group in find_cross_year_common_groups(data):
+        if group["needs_officer_choice"]:
+            yrs_desc = ", ".join(
+                f"Year {yr} (usual {group['usual_times_by_year'].get(str(yr)) or 'any'})"
+                for yr in group["years"]
+            )
+            all_secs = [
+                sc
+                for yr in group["years"]
+                for sc in group["sections_by_year"].get(str(yr), ())
+            ]
+            titles = ", ".join(group["course_names"][:2]) or group["common_group"]
+            diagnostics.append(
+                f"Common exam '{titles}' ({group['common_group']}) spans multiple years with "
+                f"different usual times ({yrs_desc}) for sections {', '.join(all_secs)}. "
+                "Choose a single time (for example 4:00, 2:30, or 8:00) for this common exam."
+            )
+
+    normal_day_keys = {normalize_key(d) for d in data.settings.exam_days}
+    normal_day_indices = [
+        d_idx for d_idx, d in enumerate(days) if normalize_key(d) in normal_day_keys
+    ]
+
     for exam in data.exams:
         exam_diag_added = False
-        allowed_day_indices = list(range(len(days)))
+        if exam.fixed_day and exam.fixed_day.strip():
+            # Start with full day universe (including early pinned exception dates)
+            allowed_day_indices = list(range(len(days)))
+        else:
+            # Unpinned exams may ONLY be placed inside the normal exam period
+            allowed_day_indices = list(normal_day_indices)
+
         for inv_name in exam.invigilators:
             inv = data.invigilators.get(normalize_key(inv_name))
             if inv is not None and inv.available_days:
-                inv_days = {normalize_key(d) for d in inv.available_days}
                 allowed_day_indices = [
                     d_idx
                     for d_idx in allowed_day_indices
-                    if normalize_key(days[d_idx]) in inv_days
+                    if any(same_exam_day(days[d_idx], inv_d) for inv_d in inv.available_days)
                 ]
 
         if exam.fixed_day and exam.fixed_day.strip():
-            pinned_day_key = normalize_key(exam.fixed_day)
-            matching_days = [
-                d_idx for d_idx, d in enumerate(days) if normalize_key(d) == pinned_day_key
-            ]
-            if not matching_days:
+            fday_clean = exam.fixed_day.strip()
+            ed_pin = try_parse_ethiopian_date(fday_clean)
+            if ed_pin is not None and ethiopian_weekday(ed_pin) == "Sunday":
                 diagnostics.append(
-                    f"Exam '{exam.code}' ({exam.course_name}) is pinned to day '{exam.fixed_day}', "
-                    "which is not in exam_days."
+                    f"Exam '{exam.code}' ({exam.course_name}) is pinned to Sunday '{fday_clean}'. "
+                    "Sunday exams are not allowed (Saturday is allowed)."
                 )
                 allowed_day_indices = []
                 exam_diag_added = True
             else:
-                intersected_days = [d_idx for d_idx in allowed_day_indices if d_idx in matching_days]
-                if not intersected_days:
+                matching_days = [
+                    d_idx for d_idx, d in enumerate(days) if same_exam_day(d, fday_clean)
+                ]
+                if not matching_days:
                     diagnostics.append(
-                        f"Exam '{exam.code}' ({exam.course_name}) is pinned to day '{exam.fixed_day}', "
-                        "which conflicts with its invigilator availability."
+                        f"Exam '{exam.code}' ({exam.course_name}) is pinned to day '{fday_clean}', "
+                        "which is neither in exam_days nor a valid non-Sunday date before the exam period."
                     )
+                    allowed_day_indices = []
                     exam_diag_added = True
-                allowed_day_indices = intersected_days
+                else:
+                    intersected_days = [d_idx for d_idx in allowed_day_indices if d_idx in matching_days]
+                    if not intersected_days:
+                        diagnostics.append(
+                            f"Exam '{exam.code}' ({exam.course_name}) is pinned to day '{fday_clean}', "
+                            "which conflicts with its invigilator availability."
+                        )
+                        exam_diag_added = True
+                    allowed_day_indices = intersected_days
 
-        if exam.allowed_slot_codes:
-            allowed_slot_keys = {normalize_key(c) for c in exam.allowed_slot_codes}
-            allowed_slot_indices = [
-                s_idx
-                for s_idx, slot in enumerate(slots)
-                if normalize_key(slot.code) in allowed_slot_keys
-            ]
-        else:
-            allowed_slot_indices = list(range(len(slots)))
+        policy = resolve_exam_slot_policy(exam, data)
+        allowed_slot_indices = list(policy["legal_slot_indices"])
 
-        if exam.fixed_slot_code and exam.fixed_slot_code.strip():
-            pinned_slot_key = normalize_key(exam.fixed_slot_code)
-            matching_slots = [
-                s_idx for s_idx, s in enumerate(slots) if normalize_key(s.code) == pinned_slot_key
-            ]
-            if not matching_slots:
-                diagnostics.append(
-                    f"Exam '{exam.code}' ({exam.course_name}) is pinned to slot '{exam.fixed_slot_code}', "
-                    "which is not in exam slots."
-                )
-                allowed_slot_indices = []
-                exam_diag_added = True
-            else:
-                intersected_slots = [s_idx for s_idx in allowed_slot_indices if s_idx in matching_slots]
-                if not intersected_slots:
-                    diagnostics.append(
-                        f"Exam '{exam.code}' ({exam.course_name}) is pinned to slot '{exam.fixed_slot_code}', "
-                        "which conflicts with its allowed_slot_codes."
-                    )
-                    exam_diag_added = True
-                allowed_slot_indices = intersected_slots
+        if policy["has_year_conflict"]:
+            secs_txt = ", ".join(exam.section_codes)
+            diagnostics.append(
+                f"Exam '{exam.code}' ({exam.course_name}, sections {secs_txt}) spans multiple "
+                f"years with different usual times ({', '.join(policy['usual_specs'])}). "
+                "Choose a specific time slot for this exam."
+            )
+            exam_diag_added = True
+        elif policy["missing_usual_slot"]:
+            secs_txt = ", ".join(exam.section_codes)
+            diagnostics.append(
+                f"Exam '{exam.code}' ({exam.course_name}, sections {secs_txt}) requires usual time "
+                f"{policy['usual_specs'][0]}, but no matching exam slot is configured. "
+                "Add that time slot in Days, Slots & Halls or update the usual time per year."
+            )
+            exam_diag_added = True
+        elif exam.fixed_slot_code and exam.fixed_slot_code.strip() and not allowed_slot_indices:
+            diagnostics.append(
+                f"Exam '{exam.code}' ({exam.course_name}) is pinned to slot '{exam.fixed_slot_code}', "
+                "which is not in exam slots or conflicts with its allowed_slot_codes."
+            )
+            exam_diag_added = True
 
         req_cap = effective_exam_capacity(exam, data)
         fitting_rooms = [r for r in rooms if r.capacity >= req_cap]
         if not exam_diag_added and (not allowed_day_indices or not allowed_slot_indices or not fitting_rooms):
-            diagnostics.append(
-                f"Exam '{exam.code}' ({exam.course_name}) has no legal (day, slot, room) "
-                f"choice (required capacity {req_cap}). Check room capacities, allowed shifts, "
-                "and invigilator availability."
-            )
+            secs_txt = ", ".join(exam.section_codes) or exam.code
+            if not fitting_rooms:
+                max_cap = max((r.capacity for r in rooms), default=0)
+                diagnostics.append(
+                    f"Section(s) {secs_txt} — exam '{exam.code}' ({exam.course_code} {exam.course_name}) "
+                    f"needs {req_cap} seats, but the largest available hall holds {max_cap}. "
+                    "Add a larger exam hall or adjust seating ratio / room capacities."
+                )
+            else:
+                diagnostics.append(
+                    f"Exam '{exam.code}' ({exam.course_name}, sections {secs_txt}) has no legal "
+                    f"(day, slot, room) choice (required capacity {req_cap}). Check exam days, "
+                    "configured slots, allowed shifts, and invigilator availability."
+                )
 
         exam_days_allowed.append(allowed_day_indices)
         exam_slots_allowed.append(allowed_slot_indices)
@@ -289,114 +342,97 @@ def _add_spacing_terms(
     model: cp_model.CpModel,
     data: ExamImportData,
     days: tuple[str, ...],
-    sec_day_vars: dict[tuple[str, int], list[cp_model.IntVar]],
+    sec_day_strict_vars: dict[tuple[str, int], list[cp_model.IntVar]],
+    sec_day_all_vars: dict[tuple[str, int], list[cp_model.IntVar]],
 ) -> list[object]:
-    """Add hard min_rest_days constraints and return soft spacing objective terms."""
+    """Add hard min_rest_days constraints (honoring officer rest_day_exception) and soft spacing terms."""
     day_positions = exam_day_positions(days)
     min_rest = max(0, int(data.settings.min_rest_days))
     all_sec_keys = sorted(
         {normalize_key(s.code) for s in data.sections.values()}
-        | {sk for sk, _d in sec_day_vars}
+        | {sk for sk, _d in sec_day_all_vars}
     )
     time_terms: list[object] = []
+
     for sec_k in all_sec_keys:
-        day_flags: dict[int, cp_model.IntVar] = {}
-        for d_idx in range(len(days)):
-            bucket = sec_day_vars.get((sec_k, d_idx))
-            if bucket:
-                if len(bucket) == 1:
-                    day_flags[d_idx] = bucket[0]
-                else:
-                    flag = model.NewBoolVar(f"secday_{sec_k}_{d_idx}")
-                    model.Add(flag == sum(bucket))
-                    day_flags[d_idx] = flag
-        sorted_d = sorted(day_flags)
-        for a_pos in range(len(sorted_d)):
-            d1 = sorted_d[a_pos]
-            for b_pos in range(a_pos + 1, len(sorted_d)):
-                d2 = sorted_d[b_pos]
-                gap = abs(day_positions[d2] - day_positions[d1])
-                if gap == 0:
-                    continue
-                rest = max(0, gap - 1)
-                if min_rest > 0:
+        if min_rest > 0 and data.settings.min_rest_days_hard:
+            # Hard rule applies to all exams NOT explicitly marked rest_day_exception by the officer.
+            strict_flags: dict[int, cp_model.IntVar] = {}
+            for d_idx in range(len(days)):
+                bucket = sec_day_strict_vars.get((sec_k, d_idx))
+                if bucket:
+                    if len(bucket) == 1:
+                        strict_flags[d_idx] = bucket[0]
+                    else:
+                        flag = model.NewBoolVar(f"secday_strict_{sec_k}_{d_idx}")
+                        model.Add(flag == sum(bucket))
+                        strict_flags[d_idx] = flag
+            sorted_d = sorted(strict_flags)
+            for a_pos in range(len(sorted_d)):
+                d1 = sorted_d[a_pos]
+                for b_pos in range(a_pos + 1, len(sorted_d)):
+                    d2 = sorted_d[b_pos]
+                    gap = abs(day_positions[d2] - day_positions[d1])
+                    if gap == 0:
+                        continue
+                    rest = max(0, gap - 1)
                     if rest < min_rest:
-                        if data.settings.min_rest_days_hard:
-                            model.Add(day_flags[d1] + day_flags[d2] <= 1)
-                        else:
-                            both = model.NewBoolVar(f"rest_{sec_k}_{d1}_{d2}")
-                            model.Add(both >= day_flags[d1] + day_flags[d2] - 1)
-                            time_terms.append(25 * (min_rest - rest) * both)
-                elif gap == 1:
-                    both = model.NewBoolVar(f"consec_{sec_k}_{d1}_{d2}")
-                    model.Add(both >= day_flags[d1] + day_flags[d2] - 1)
-                    time_terms.append(25 * both)
+                        model.Add(strict_flags[d1] + strict_flags[d2] <= 1)
+
+            # Still softly prefer keeping rest days for officer-exempt exams when possible.
+            all_flags: dict[int, cp_model.IntVar] = {}
+            for d_idx in range(len(days)):
+                bucket = sec_day_all_vars.get((sec_k, d_idx))
+                if bucket:
+                    if len(bucket) == 1:
+                        all_flags[d_idx] = bucket[0]
+                    else:
+                        flag = model.NewBoolVar(f"secday_all_{sec_k}_{d_idx}")
+                        model.Add(flag == sum(bucket))
+                        all_flags[d_idx] = flag
+            sorted_all = sorted(all_flags)
+            for a_pos in range(len(sorted_all)):
+                d1 = sorted_all[a_pos]
+                for b_pos in range(a_pos + 1, len(sorted_all)):
+                    d2 = sorted_all[b_pos]
+                    gap = abs(day_positions[d2] - day_positions[d1])
+                    if gap == 0:
+                        continue
+                    rest = max(0, gap - 1)
+                    if rest < min_rest and not (d1 in strict_flags and d2 in strict_flags):
+                        both = model.NewBoolVar(f"rest_exc_{sec_k}_{d1}_{d2}")
+                        model.Add(both >= all_flags[d1] + all_flags[d2] - 1)
+                        time_terms.append(25 * (min_rest - rest) * both)
+        else:
+            # Soft spacing (mid exams or non-hard min_rest_days)
+            day_flags: dict[int, cp_model.IntVar] = {}
+            for d_idx in range(len(days)):
+                bucket = sec_day_all_vars.get((sec_k, d_idx))
+                if bucket:
+                    if len(bucket) == 1:
+                        day_flags[d_idx] = bucket[0]
+                    else:
+                        flag = model.NewBoolVar(f"secday_{sec_k}_{d_idx}")
+                        model.Add(flag == sum(bucket))
+                        day_flags[d_idx] = flag
+            sorted_d = sorted(day_flags)
+            for a_pos in range(len(sorted_d)):
+                d1 = sorted_d[a_pos]
+                for b_pos in range(a_pos + 1, len(sorted_d)):
+                    d2 = sorted_d[b_pos]
+                    gap = abs(day_positions[d2] - day_positions[d1])
+                    if gap == 0:
+                        continue
+                    rest = max(0, gap - 1)
+                    if min_rest > 0 and rest < min_rest:
+                        both = model.NewBoolVar(f"rest_{sec_k}_{d1}_{d2}")
+                        model.Add(both >= day_flags[d1] + day_flags[d2] - 1)
+                        time_terms.append(25 * (min_rest - rest) * both)
+                    elif min_rest == 0 and gap == 1:
+                        both = model.NewBoolVar(f"consec_{sec_k}_{d1}_{d2}")
+                        model.Add(both >= day_flags[d1] + day_flags[d2] - 1)
+                        time_terms.append(25 * both)
     return time_terms
-
-
-def _add_slot_balance_terms(
-    model: cp_model.CpModel,
-    data: ExamImportData,
-    days: tuple[str, ...],
-    slots: tuple[ExamSlot, ...],
-    time_vars: list[dict[tuple[int, int], cp_model.IntVar]],
-) -> list[object]:
-    """Return soft objective terms that balance exams across time slots overall and per day.
-
-    Strictly soft: never modifies hard constraints, pinned slots, or ``allowed_slot_codes``.
-    Active only when ``len(slots) >= 2`` and ``data.settings.w_exam_slot_balance > 0``.
-    """
-    w_bal = int(getattr(data.settings, "w_exam_slot_balance", 0))
-    if w_bal <= 0 or len(slots) < 2 or not data.exams:
-        return []
-
-    n_exams = len(data.exams)
-    n_slots = len(slots)
-    terms: list[object] = []
-
-    # 1. Overall slot count imbalance + tiny +1 tie-breaker per later slot index
-    #    so odd counts lean slightly toward earlier/Morning slots (s_idx = 0).
-    slot_buckets: list[list[cp_model.IntVar]] = [[] for _ in range(n_slots)]
-    day_slot_buckets: list[list[list[cp_model.IntVar]]] = [
-        [[] for _ in range(n_slots)] for _ in range(len(days))
-    ]
-    for t_map in time_vars:
-        for (d_idx, s_idx), tv in t_map.items():
-            slot_buckets[s_idx].append(tv)
-            day_slot_buckets[d_idx][s_idx].append(tv)
-
-    slot_totals: list[cp_model.IntVar] = []
-    for s_idx, bucket in enumerate(slot_buckets):
-        sv = model.NewIntVar(0, len(bucket), f"slot_tot_{s_idx}")
-        model.Add(sv == (sum(bucket) if bucket else 0))
-        slot_totals.append(sv)
-        if s_idx > 0 and bucket:
-            terms.append(s_idx * sv)
-
-    max_slot = model.NewIntVar(0, n_exams, "slot_tot_max")
-    min_slot = model.NewIntVar(0, n_exams, "slot_tot_min")
-    model.AddMaxEquality(max_slot, slot_totals)
-    model.AddMinEquality(min_slot, slot_totals)
-    terms.append(w_bal * (max_slot - min_slot))
-
-    # 2. Per-day slot count imbalance so every exam day spreads across Morning & Afternoon.
-    day_weight = max(1, w_bal // 2)
-    for d_idx, per_slot in enumerate(day_slot_buckets):
-        day_cap = max((len(b) for b in per_slot), default=0)
-        if day_cap == 0:
-            continue
-        d_vars: list[cp_model.IntVar] = []
-        for s_idx, bucket in enumerate(per_slot):
-            dv = model.NewIntVar(0, len(bucket), f"dslot_{d_idx}_{s_idx}")
-            model.Add(dv == (sum(bucket) if bucket else 0))
-            d_vars.append(dv)
-        d_max = model.NewIntVar(0, day_cap, f"dslot_max_{d_idx}")
-        d_min = model.NewIntVar(0, day_cap, f"dslot_min_{d_idx}")
-        model.AddMaxEquality(d_max, d_vars)
-        model.AddMinEquality(d_min, d_vars)
-        terms.append(day_weight * (d_max - d_min))
-
-    return terms
 
 
 def _sort_placements(
@@ -425,7 +461,7 @@ def _exam_external_blocker_diagnostics(data: ExamImportData) -> tuple[str, ...]:
         return ()
 
     default_dur = int(getattr(data.settings, "exam_duration_minutes", 90) or 90)
-    exam_days = tuple(data.settings.exam_days)
+    exam_days = effective_exam_days(data)
     slots = tuple(data.slots)
     if not exam_days or not slots:
         return ()
@@ -433,7 +469,6 @@ def _exam_external_blocker_diagnostics(data: ExamImportData) -> tuple[str, ...]:
     room_ext, invig_ext = _index_exam_external_bookings(data)
     notes: list[str] = []
 
-    # Externally contested halls
     total_per_room = len(exam_days) * len(slots)
     room_notes: list[tuple[int, str]] = []
     for r_key, room in data.rooms.items():
@@ -470,7 +505,6 @@ def _exam_external_blocker_diagnostics(data: ExamImportData) -> tuple[str, ...]:
     for _cnt, line in sorted(room_notes, key=lambda kv: (-kv[0], kv[1]))[:5]:
         notes.append(line)
 
-    # Externally contested invigilators referenced by exams
     needed_invigs: dict[str, int] = defaultdict(int)
     for exam in data.exams:
         for inv_name in exam.invigilators:
@@ -527,6 +561,361 @@ def _exam_external_blocker_diagnostics(data: ExamImportData) -> tuple[str, ...]:
     return tuple(notes)
 
 
+def _diagnose_with_cpsat_assumptions(
+    data: ExamImportData,
+    days: tuple[str, ...],
+    slots: tuple[ExamSlot, ...],
+    rooms: list[ExamRoom],
+    allowed_days_all: list[list[int]],
+    allowed_slots_all: list[list[int]],
+    exam_req_caps: list[int],
+) -> list[str]:
+    """Run a fast assumption-based CP-SAT diagnostic to isolate conflicting sections/rules."""
+    default_dur = int(data.settings.exam_duration_minutes)
+    cliques = _overlapping_cliques(slots, default_dur)
+    day_positions = exam_day_positions(days)
+    min_rest = max(0, int(data.settings.min_rest_days))
+
+    model = cp_model.CpModel()
+    assumptions: list[cp_model.IntVar] = []
+    label_by_lit: dict[int, tuple[str, str]] = {}
+
+    sec_assump: dict[str, cp_model.IntVar] = {}
+    for sec in sorted(data.sections.values(), key=lambda s: s.code):
+        sk = normalize_key(sec.code)
+        av = model.NewBoolVar(f"a_sec_{sk}")
+        sec_assump[sk] = av
+        assumptions.append(av)
+        label_by_lit[av.Index()] = ("section", sec.code)
+
+    rest_assump: dict[str, cp_model.IntVar] = {}
+    if min_rest > 0 and data.settings.min_rest_days_hard:
+        for sec in sorted(data.sections.values(), key=lambda s: s.code):
+            sk = normalize_key(sec.code)
+            av = model.NewBoolVar(f"a_rest_{sk}")
+            rest_assump[sk] = av
+            assumptions.append(av)
+            label_by_lit[av.Index()] = ("rest", sec.code)
+
+    room_tier_assump = model.NewBoolVar("a_room_tiers")
+    assumptions.append(room_tier_assump)
+    label_by_lit[room_tier_assump.Index()] = ("rooms", "hall capacity limits")
+
+    common_assump = model.NewBoolVar("a_common_sync")
+    assumptions.append(common_assump)
+    label_by_lit[common_assump.Index()] = ("common", "common-course sync")
+
+    time_vars: list[dict[tuple[int, int], cp_model.IntVar]] = []
+    sec_day_all: dict[tuple[str, int], list[cp_model.IntVar]] = defaultdict(list)
+    sec_day_strict: dict[tuple[str, int], list[cp_model.IntVar]] = defaultdict(list)
+
+    for e_idx, exam in enumerate(data.exams):
+        t_map: dict[tuple[int, int], cp_model.IntVar] = {}
+        for d_idx in allowed_days_all[e_idx]:
+            for s_idx in allowed_slots_all[e_idx]:
+                tv = model.NewBoolVar(f"dt_{e_idx}_{d_idx}_{s_idx}")
+                t_map[(d_idx, s_idx)] = tv
+                for sc in exam.section_codes:
+                    sk = normalize_key(sc)
+                    sec_day_all[(sk, d_idx)].append(tv)
+                    if not exam.rest_day_exception:
+                        sec_day_strict[(sk, d_idx)].append(tv)
+        if not t_map:
+            return []
+        sec_lits = [sec_assump[normalize_key(sc)] for sc in exam.section_codes if normalize_key(sc) in sec_assump]
+        if sec_lits:
+            model.Add(sum(t_map.values()) == 1).OnlyEnforceIf(sec_lits)
+            model.Add(sum(t_map.values()) <= 1)
+        else:
+            model.AddExactlyOne(list(t_map.values()))
+        time_vars.append(t_map)
+
+    for (sk, _d), bucket in sec_day_all.items():
+        if len(bucket) > 1:
+            model.Add(sum(bucket) <= 1)
+
+    if min_rest > 0 and data.settings.min_rest_days_hard:
+        for sk, av in rest_assump.items():
+            for d1 in range(len(days)):
+                b1 = sec_day_strict.get((sk, d1))
+                if not b1:
+                    continue
+                for d2 in range(d1 + 1, len(days)):
+                    b2 = sec_day_strict.get((sk, d2))
+                    if not b2:
+                        continue
+                    gap = abs(day_positions[d2] - day_positions[d1])
+                    if gap > 0 and (gap - 1) < min_rest:
+                        model.Add(sum(b1) + sum(b2) <= 1).OnlyEnforceIf(av)
+
+    cap_thresholds = sorted(set(exam_req_caps))
+    for d_idx in range(len(days)):
+        for clique in cliques:
+            for thresh in cap_thresholds:
+                avail_rooms = sum(1 for r in rooms if r.capacity >= thresh)
+                demanding = [
+                    time_vars[e_idx][(d_idx, s_idx)]
+                    for e_idx in range(len(data.exams))
+                    if exam_req_caps[e_idx] >= thresh
+                    for s_idx in clique
+                    if (d_idx, s_idx) in time_vars[e_idx]
+                ]
+                if len(demanding) > avail_rooms:
+                    model.Add(sum(demanding) <= avail_rooms).OnlyEnforceIf(room_tier_assump)
+
+    common_groups: dict[str, list[int]] = defaultdict(list)
+    for e_idx, exam in enumerate(data.exams):
+        if exam.common_group.strip():
+            common_groups[normalize_key(exam.common_group)].append(e_idx)
+    for members in common_groups.values():
+        if len(members) < 2:
+            continue
+        anchor = members[0]
+        for other in members[1:]:
+            for ds in set(time_vars[anchor].keys()) | set(time_vars[other].keys()):
+                a_var = time_vars[anchor].get(ds)
+                o_var = time_vars[other].get(ds)
+                if a_var is not None and o_var is not None:
+                    model.Add(a_var == o_var).OnlyEnforceIf(common_assump)
+                elif a_var is not None:
+                    model.Add(a_var == 0).OnlyEnforceIf(common_assump)
+                elif o_var is not None:
+                    model.Add(o_var == 0).OnlyEnforceIf(common_assump)
+
+    model.AddAssumptions(assumptions)
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = 2.0
+    solver.parameters.num_search_workers = 1
+    code = solver.Solve(model)
+    if solver.StatusName(code) != "INFEASIBLE":
+        return []
+
+    core_lits = list(solver.SufficientAssumptionsForInfeasibility())
+    core_sections: list[str] = []
+    core_rest_sections: list[str] = []
+    involves_rooms = False
+    involves_common = False
+    for lit in core_lits:
+        info = label_by_lit.get(lit)
+        if not info:
+            continue
+        kind, val = info
+        if kind == "section":
+            core_sections.append(val)
+        elif kind == "rest":
+            core_rest_sections.append(val)
+        elif kind == "rooms":
+            involves_rooms = True
+        elif kind == "common":
+            involves_common = True
+
+    lines: list[str] = []
+    affected = sorted(set(core_sections) | set(core_rest_sections))
+    if affected:
+        sec_list = ", ".join(affected[:12]) + (
+            f" (+{len(affected) - 12} more)" if len(affected) > 12 else ""
+        )
+        causes: list[str] = []
+        suggestions: list[str] = []
+        if core_rest_sections:
+            causes.append(f"the hard {min_rest}-free-day rest rule")
+            suggestions.append("add more exam days or approve a rest-day exception for a specific exam")
+        if involves_rooms:
+            causes.append("available exam hall count/capacity in their usual time slot")
+            suggestions.append("add exam halls or assign selected exams to an exception time (4:00)")
+        if involves_common:
+            causes.append("common-course synchronization across sections")
+            suggestions.append("check common-course groups and pinned dates/shifts")
+        cause_txt = " and ".join(causes) if causes else "combined date, shift, and room constraints"
+        sugg_txt = "; ".join(suggestions) if suggestions else "add more exam days or adjust room/shift constraints"
+        lines.append(
+            f"Sections that could not fit: {sec_list} — blocked by {cause_txt}. "
+            f"What you can change: {sugg_txt}."
+        )
+    return lines
+
+
+def diagnose_exam_infeasibility(
+    data: ExamImportData,
+    *,
+    run_assumption_core: bool = True,
+) -> tuple[str, ...]:
+    """Produce actionable diagnostics naming sections that cannot fit and what the officer can change.
+
+    Never relaxes any rule.
+    """
+    days = effective_exam_days(data)
+    slots = data.slots
+    rooms = sorted(data.rooms.values(), key=lambda r: r.code)
+    use_eth = bool(data.settings.use_ethiopian_clock)
+
+    allowed_days_all, allowed_slots_all, exam_req_caps, _fitting_all, domain_diags = (
+        _validate_exam_domains(data, days, slots, rooms)
+    )
+    notes: list[str] = list(domain_diags)
+
+    # 1. Section exam count vs available exam days (accounting for hard min_rest_days and early pinned days!)
+    normal_days = tuple(data.settings.exam_days)
+    sec_strict_count: dict[str, int] = defaultdict(int)
+    sec_total_count: dict[str, int] = defaultdict(int)
+    sec_early_days: dict[str, list[str]] = defaultdict(list)
+    for exam in data.exams:
+        fday = (exam.fixed_day or "").strip()
+        is_early = bool(fday and is_early_exam_date(fday, normal_days))
+        for sc in exam.section_codes:
+            sk = normalize_key(sc)
+            sec_total_count[sk] += 1
+            if not exam.rest_day_exception:
+                sec_strict_count[sk] += 1
+            if is_early and not any(same_exam_day(d, fday) for d in sec_early_days[sk]):
+                sec_early_days[sk].append(fday)
+
+    min_rest = max(0, int(data.settings.min_rest_days))
+    over_total: list[str] = []
+    over_spaced: list[str] = []
+    for sk, total in sorted(sec_total_count.items()):
+        sec_obj = data.sections.get(sk)
+        sec_disp = sec_obj.code if sec_obj is not None else sk
+        sec_days = tuple(sec_early_days.get(sk, [])) + normal_days
+        max_days_sec = len(sec_days)
+        max_spaced_sec = (
+            max_spaced_exams_in_days(sec_days, min_rest)
+            if (min_rest > 0 and data.settings.min_rest_days_hard)
+            else max_days_sec
+        )
+        if total > max_days_sec:
+            over_total.append(f"{sec_disp} ({total} exams)")
+        elif min_rest > 0 and data.settings.min_rest_days_hard and sec_strict_count[sk] > max_spaced_sec:
+            over_spaced.append(f"{sec_disp} ({sec_strict_count[sk]} exams)")
+
+    max_days_any = len(normal_days)
+    max_spaced = (
+        max_spaced_exams_in_days(normal_days, min_rest)
+        if (min_rest > 0 and data.settings.min_rest_days_hard)
+        else max_days_any
+    )
+
+    if over_total:
+        notes.append(
+            f"Too few exam days ({max_days_any} day(s)) for 1 exam/section/day — "
+            f"sections that don't fit: {', '.join(over_total)}. "
+            "What you can change: add more exam days in Days, Slots & Halls."
+        )
+    if over_spaced:
+        notes.append(
+            f"Not enough exam days for at least {min_rest} free day(s) between exams "
+            f"(current {max_days_any} exam days hold at most {max_spaced} spaced exams per section) — "
+            f"sections that don't fit: {', '.join(over_spaced)}. "
+            "What you can change: add more exam days, or explicitly approve a rest-day exception on specific exam(s)."
+        )
+
+    # 2. Pinned (fixed_day) conflicts on the same section or violating min_rest_days
+    pinned_by_sec: dict[str, list[tuple[int, str, str, bool]]] = defaultdict(list)
+    day_index = {normalize_key(d): idx for idx, d in enumerate(days)}
+    day_pos = exam_day_positions(days)
+    for exam in data.exams:
+        if exam.fixed_day and exam.fixed_day.strip():
+            dk = normalize_key(exam.fixed_day)
+            if dk in day_index:
+                for sc in exam.section_codes:
+                    pinned_by_sec[normalize_key(sc)].append(
+                        (day_index[dk], exam.fixed_day, exam.course_code or exam.code, exam.rest_day_exception)
+                    )
+    for sk, items in sorted(pinned_by_sec.items()):
+        sec_disp = data.sections[sk].code if sk in data.sections else sk
+        items_sorted = sorted(items, key=lambda x: day_pos[x[0]])
+        for i in range(len(items_sorted) - 1):
+            d1, lbl1, c1, exc1 = items_sorted[i]
+            d2, lbl2, c2, exc2 = items_sorted[i + 1]
+            if d1 == d2:
+                notes.append(
+                    f"Section {sec_disp} has two exams pinned to the same day {lbl1} ({c1} and {c2}). "
+                    "Unpin one of them or move it to another day."
+                )
+            elif min_rest > 0 and data.settings.min_rest_days_hard and not (exc1 or exc2):
+                rest = abs(day_pos[d2] - day_pos[d1]) - 1
+                if rest < min_rest:
+                    notes.append(
+                        f"Section {sec_disp} has pinned exams {c1} ({lbl1}) and {c2} ({lbl2}) with only "
+                        f"{rest} free day(s) between them (requires {min_rest}). "
+                        "Move one pinned date or approve a rest-day exception."
+                    )
+
+    # 3. Room capacity / hall count bottlenecks per single-slot group and per common group
+    slot_exams: dict[int, list[int]] = defaultdict(list)
+    for e_idx, s_list in enumerate(allowed_slots_all):
+        if len(s_list) == 1:
+            slot_exams[s_list[0]].append(e_idx)
+
+    for s_idx, e_indices in sorted(slot_exams.items()):
+        sl = slots[s_idx]
+        t_lbl = slot_display_clock(sl, use_ethiopian_clock=use_eth)
+        thresholds = sorted({exam_req_caps[i] for i in e_indices}, reverse=True)
+        for thresh in thresholds:
+            demanding_idxs = [i for i in e_indices if exam_req_caps[i] >= thresh]
+            supply = len(days) * sum(1 for r in rooms if r.capacity >= thresh)
+            if len(demanding_idxs) > supply:
+                secs = sorted(
+                    {sc for i in demanding_idxs for sc in data.exams[i].section_codes}
+                )
+                hall_cnt = sum(1 for r in rooms if r.capacity >= thresh)
+                notes.append(
+                    f"Time {t_lbl} needs {len(demanding_idxs)} exam hall-slot(s) of capacity >= {thresh} "
+                    f"(sections: {', '.join(secs[:10])}{'...' if len(secs) > 10 else ''}), "
+                    f"but only {hall_cnt} hall(s) x {len(days)} day(s) = {supply} hall-slot(s) exist. "
+                    "What you can change: add exam halls, add more exam days, or assign selected exams to 4:00."
+                )
+                break
+
+    # Common group simultaneous hall check
+    common_groups: dict[str, list[int]] = defaultdict(list)
+    for e_idx, exam in enumerate(data.exams):
+        if exam.common_group.strip():
+            common_groups[normalize_key(exam.common_group)].append(e_idx)
+    for gk, members in sorted(common_groups.items()):
+        if len(members) < 2:
+            continue
+        cg_name = data.exams[members[0]].common_group
+        # Check common slot intersection
+        common_slot_set = set(allowed_slots_all[members[0]])
+        for m in members[1:]:
+            common_slot_set &= set(allowed_slots_all[m])
+        if not common_slot_set and not domain_diags:
+            secs = sorted({sc for m in members for sc in data.exams[m].section_codes})
+            notes.append(
+                f"Common exam group '{cg_name}' (sections {', '.join(secs)}) has no shared legal time slot. "
+                "Assign one common time slot for all sections in this group."
+            )
+            continue
+        thresholds = sorted({exam_req_caps[m] for m in members}, reverse=True)
+        for thresh in thresholds:
+            need = sum(1 for m in members if exam_req_caps[m] >= thresh)
+            avail = sum(1 for r in rooms if r.capacity >= thresh)
+            if need > avail:
+                secs = sorted({sc for m in members if exam_req_caps[m] >= thresh for sc in data.exams[m].section_codes})
+                notes.append(
+                    f"Common exam group '{cg_name}' needs {need} simultaneous hall(s) of capacity >= {thresh} "
+                    f"(sections: {', '.join(secs)}), but only {avail} fitting hall(s) exist. "
+                    "Add more exam halls or adjust hall capacities."
+                )
+                break
+
+    # 4. External cross-faculty blockers
+    notes.extend(_exam_external_blocker_diagnostics(data))
+
+    # 5. If no specific analytical bottleneck was already identified, run CP-SAT assumption core
+    if run_assumption_core and not notes and not domain_diags:
+        notes.extend(
+            _diagnose_with_cpsat_assumptions(
+                data, days, slots, rooms, allowed_days_all, allowed_slots_all, exam_req_caps
+            )
+        )
+
+    if not notes:
+        notes.append(_INFEASIBLE_MSG)
+    return tuple(dict.fromkeys(notes))
+
+
 def _solve_rooms_for_schedule(
     data: ExamImportData,
     chosen_time: list[tuple[int, int]],
@@ -538,7 +927,7 @@ def _solve_rooms_for_schedule(
     cancel_event: threading.Event | None,
 ) -> tuple[str, list[str] | None, float]:
     """Stage B: assign optimal rooms given fixed (day_idx, slot_idx) per exam."""
-    days = data.settings.exam_days
+    days = effective_exam_days(data)
     slots = data.slots
     default_dur = int(data.settings.exam_duration_minutes)
     cliques = _overlapping_cliques(slots, default_dur)
@@ -592,29 +981,35 @@ def _solve_rooms_for_schedule(
                 if len(present) > 1:
                     model.AddAtMostOne(present)
 
-    # Soft objective: room stability per section (prefer ONE room across all exams)
+    # Objective: room stability per section (prefer ONE room across all exams) + tiny home-room tie-break
     terms: list[object] = []
     w_room = int(data.settings.w_exam_room_stability)
     if w_room > 0:
         for sec_k in sorted(sec_exam_indices):
             e_indices = sec_exam_indices[sec_k]
-            if len(e_indices) < 2:
-                continue
-            used_flags: list[cp_model.IntVar] = []
-            for room in rooms:
-                rvars = [
-                    room_vars[e_idx][room.code]
-                    for e_idx in e_indices
-                    if room.code in room_vars[e_idx]
-                ]
-                if not rvars:
-                    continue
-                flag = model.NewBoolVar(f"exroom_{sec_k}_{room.code}")
-                for rv in rvars:
-                    model.Add(rv <= flag)
-                used_flags.append(flag)
-            if len(used_flags) > 1:
-                terms.append(w_room * (sum(used_flags) - 1))
+            sec_obj = data.sections.get(sec_k)
+            home_k = normalize_key(sec_obj.home_room) if (sec_obj and sec_obj.home_room) else ""
+            if len(e_indices) >= 2:
+                used_flags: list[cp_model.IntVar] = []
+                for room in rooms:
+                    rvars = [
+                        room_vars[e_idx][room.code]
+                        for e_idx in e_indices
+                        if room.code in room_vars[e_idx]
+                    ]
+                    if not rvars:
+                        continue
+                    flag = model.NewBoolVar(f"exroom_{sec_k}_{room.code}")
+                    for rv in rvars:
+                        model.Add(rv <= flag)
+                    used_flags.append(flag)
+                if len(used_flags) > 1:
+                    terms.append(w_room * (sum(used_flags) - 1))
+            if home_k:
+                for e_idx in e_indices:
+                    for rc, rv in room_vars[e_idx].items():
+                        if normalize_key(rc) != home_k:
+                            terms.append(rv)
 
     if terms:
         model.Minimize(sum(terms))
@@ -655,7 +1050,7 @@ def solve_exams_joint(
         )
     )
 
-    days = data.settings.exam_days
+    days = effective_exam_days(data)
     slots = data.slots
     rooms = sorted(data.rooms.values(), key=lambda r: r.code)
     default_dur = int(data.settings.exam_duration_minutes)
@@ -682,7 +1077,8 @@ def solve_exams_joint(
     model = cp_model.CpModel()
     time_vars: list[dict[tuple[int, int], cp_model.IntVar]] = []
     assign_vars: list[dict[tuple[int, int, str], cp_model.IntVar]] = []
-    sec_day_vars: dict[tuple[str, int], list[cp_model.IntVar]] = defaultdict(list)
+    sec_day_all_vars: dict[tuple[str, int], list[cp_model.IntVar]] = defaultdict(list)
+    sec_day_strict_vars: dict[tuple[str, int], list[cp_model.IntVar]] = defaultdict(list)
     invig_slot_vars: dict[tuple[str, int, int], list[cp_model.IntVar]] = defaultdict(list)
     room_slot_vars: dict[tuple[str, int, int], list[cp_model.IntVar]] = defaultdict(list)
     sec_exam_room_vars: dict[tuple[str, str], list[cp_model.IntVar]] = defaultdict(list)
@@ -728,7 +1124,10 @@ def solve_exams_joint(
                         sec_exam_room_vars[(normalize_key(sec), room.code)].append(xv)
                 model.Add(sum(r_vars_here) == tv)
                 for sec in exam.section_codes:
-                    sec_day_vars[(normalize_key(sec), d_idx)].append(tv)
+                    sk = normalize_key(sec)
+                    sec_day_all_vars[(sk, d_idx)].append(tv)
+                    if not exam.rest_day_exception:
+                        sec_day_strict_vars[(sk, d_idx)].append(tv)
                 for inv_name in exam.invigilators:
                     invig_slot_vars[(normalize_key(inv_name), d_idx, s_idx)].append(tv)
         if not t_map:
@@ -753,7 +1152,7 @@ def solve_exams_joint(
         assign_vars.append(x_map)
 
     # 1. At most one exam per section per day
-    for bucket in sec_day_vars.values():
+    for bucket in sec_day_all_vars.values():
         if len(bucket) > 1:
             model.AddAtMostOne(bucket)
 
@@ -804,9 +1203,8 @@ def solve_exams_joint(
                 elif o_var is not None:
                     model.Add(o_var == 0)
 
-    # 5. Combined objective: rest-day spacing + slot balance + room stability
-    obj_terms = _add_spacing_terms(model, data, days, sec_day_vars)
-    obj_terms.extend(_add_slot_balance_terms(model, data, days, slots, time_vars))
+    # 5. Combined objective: rest-day spacing + room stability (NO slot balance preference)
+    obj_terms = _add_spacing_terms(model, data, days, sec_day_strict_vars, sec_day_all_vars)
     w_room = int(data.settings.w_exam_room_stability)
     if w_room > 0:
         sec_exam_counts: dict[str, int] = defaultdict(int)
@@ -867,7 +1265,7 @@ def solve_exams_joint(
             (),
             runtime_ms,
             None,
-            (_INFEASIBLE_MSG, *_exam_external_blocker_diagnostics(data)),
+            diagnose_exam_infeasibility(data),
             seed,
         )
     if status not in {"OPTIMAL", "FEASIBLE"}:
@@ -916,7 +1314,7 @@ def solve_exams(
         )
     )
 
-    days = data.settings.exam_days
+    days = effective_exam_days(data)
     slots = data.slots
     rooms = sorted(data.rooms.values(), key=lambda r: r.code)
     default_dur = int(data.settings.exam_duration_minutes)
@@ -942,7 +1340,8 @@ def solve_exams(
 
     model = cp_model.CpModel()
     time_vars: list[dict[tuple[int, int], cp_model.IntVar]] = []
-    sec_day_vars: dict[tuple[str, int], list[cp_model.IntVar]] = defaultdict(list)
+    sec_day_all_vars: dict[tuple[str, int], list[cp_model.IntVar]] = defaultdict(list)
+    sec_day_strict_vars: dict[tuple[str, int], list[cp_model.IntVar]] = defaultdict(list)
     invig_slot_vars: dict[tuple[str, int, int], list[cp_model.IntVar]] = defaultdict(list)
 
     for e_idx, exam in enumerate(data.exams):
@@ -979,7 +1378,10 @@ def solve_exams(
                 tv = model.NewBoolVar(f"et_{e_idx}_{d_idx}_{s_idx}")
                 t_map[(d_idx, s_idx)] = tv
                 for sec in exam.section_codes:
-                    sec_day_vars[(normalize_key(sec), d_idx)].append(tv)
+                    sk = normalize_key(sec)
+                    sec_day_all_vars[(sk, d_idx)].append(tv)
+                    if not exam.rest_day_exception:
+                        sec_day_strict_vars[(sk, d_idx)].append(tv)
                 for inv_name in exam.invigilators:
                     invig_slot_vars[(normalize_key(inv_name), d_idx, s_idx)].append(tv)
         if not t_map:
@@ -1003,7 +1405,7 @@ def solve_exams(
         time_vars.append(t_map)
 
     # 1. Hard: at most one exam per section per day
-    for bucket in sec_day_vars.values():
+    for bucket in sec_day_all_vars.values():
         if len(bucket) > 1:
             model.AddAtMostOne(bucket)
 
@@ -1028,7 +1430,6 @@ def solve_exams(
         for clique in cliques:
             for thresh in cap_thresholds:
                 if room_ext:
-                    # Necessary bound: count rooms available in at least one slot of the clique
                     avail_rooms = sum(
                         1
                         for r in rooms
@@ -1070,9 +1471,8 @@ def solve_exams(
                 elif o_var is not None:
                     model.Add(o_var == 0)
 
-    # 5. Calendar-aware rest-day spacing, soft slot balance & optional hard min_rest_days
-    time_terms = _add_spacing_terms(model, data, days, sec_day_vars)
-    time_terms.extend(_add_slot_balance_terms(model, data, days, slots, time_vars))
+    # 5. Calendar-aware rest-day spacing & hard min_rest_days (NO slot balance preference)
+    time_terms = _add_spacing_terms(model, data, days, sec_day_strict_vars, sec_day_all_vars)
     if time_terms:
         model.Minimize(sum(time_terms))
 
@@ -1113,7 +1513,7 @@ def solve_exams(
             (),
             int((monotonic() - started) * 1000),
             None,
-            (_INFEASIBLE_MSG, *_exam_external_blocker_diagnostics(data)),
+            diagnose_exam_infeasibility(data),
             seed,
         )
     if status_a not in {"OPTIMAL", "FEASIBLE"}:

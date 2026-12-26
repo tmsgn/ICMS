@@ -7,7 +7,7 @@ export function useDocumentTitle(title: string) {
   }, [title]);
 }
 
-export function BrandMark({ size = 28 }: { size?: number }) {
+export function BrandMark({ size = 30 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -15,15 +15,23 @@ export function BrandMark({ size = 28 }: { size?: number }) {
       viewBox="0 0 32 32"
       fill="none"
       aria-hidden="true"
-      style={{ flexShrink: 0 }}
+      className="brand-mark"
     >
-      <rect width="32" height="32" rx="7" fill="#11435e" />
+      <rect
+        x="0.5"
+        y="0.5"
+        width="31"
+        height="31"
+        rx="7.5"
+        fill="var(--brand-mark-bg, #0f4360)"
+        stroke="var(--brand-mark-ring, rgba(255, 255, 255, 0.2))"
+      />
       <path d="M7.5 10.5H24.5" stroke="#f8fafc" strokeWidth="1.75" strokeLinecap="round" />
-      <path d="M12.5 10.5V22.5" stroke="#f8fafc" strokeWidth="1.5" strokeOpacity="0.55" />
-      <rect x="7.5" y="13.5" width="3" height="2" rx="0.75" fill="#f8fafc" fillOpacity="0.7" />
-      <rect x="7.5" y="17.5" width="3" height="2" rx="0.75" fill="#f8fafc" fillOpacity="0.45" />
-      <rect x="15" y="13.5" width="9.5" height="3.5" rx="1.25" fill="#f8fafc" />
-      <rect x="15" y="19" width="6.25" height="3.25" rx="1.25" fill="#7cc0e6" />
+      <path d="M12.5 10.5V22.5" stroke="#f8fafc" strokeWidth="1.5" strokeOpacity="0.6" />
+      <rect x="7.5" y="13.5" width="3" height="2.2" rx="0.75" fill="#f8fafc" fillOpacity="0.78" />
+      <rect x="7.5" y="17.6" width="3" height="2.2" rx="0.75" fill="#f8fafc" fillOpacity="0.52" />
+      <rect x="15" y="13.5" width="9.5" height="3.6" rx="1.25" fill="#f8fafc" />
+      <rect x="15" y="19" width="6.5" height="3.25" rx="1.25" fill="#7ec5ec" />
     </svg>
   );
 }
@@ -45,7 +53,7 @@ export function HelpTip({ label, text }: { label: string; text: string }) {
         onClick={() => setOpen((v) => !v)}
         onBlur={() => setOpen(false)}
       >
-        <HelpCircle size={14} strokeWidth={1.5} aria-hidden="true" />
+        <HelpCircle size={15} strokeWidth={1.6} aria-hidden="true" />
       </button>
       {open && (
         <span id={tipId} role="tooltip" className="help-tip-popover">
@@ -132,8 +140,8 @@ export function FileDropzone({
         {file ? (
           <div className="dropzone-selected" onClick={(e) => e.stopPropagation()}>
             <FileSpreadsheet
-              size={18}
-              strokeWidth={1.5}
+              size={20}
+              strokeWidth={1.6}
               className="dropzone-icon-accent"
               aria-hidden="true"
             />
@@ -152,12 +160,12 @@ export function FileDropzone({
                 if (inputRef.current) inputRef.current.value = "";
               }}
             >
-              <X size={16} strokeWidth={1.5} aria-hidden="true" />
+              <X size={16} strokeWidth={1.6} aria-hidden="true" />
             </button>
           </div>
         ) : (
           <div className="dropzone-empty">
-            <Upload size={18} strokeWidth={1.5} className="dropzone-icon" aria-hidden="true" />
+            <Upload size={20} strokeWidth={1.6} className="dropzone-icon" aria-hidden="true" />
             <div className="dropzone-meta">
               <div className="dropzone-prompt">
                 <strong>Choose a workbook</strong> or drag and drop here

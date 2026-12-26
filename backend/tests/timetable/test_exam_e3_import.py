@@ -404,7 +404,9 @@ def test_derive_exams_from_class_offerings_preview_confirm_and_generate(api_env)
     assert conf.status_code == 200, conf.text
     assert conf.json()["counts"]["exams"] == 3
     assert db.scalars(select(TTExam).where(TTExam.term_id == term.id)).all() != []
-    assert len(db.scalars(select(TTExamSlot).where(TTExamSlot.term_id == term.id)).all()) == 2
+    seeded_slots = db.scalars(select(TTExamSlot).where(TTExamSlot.term_id == term.id)).all()
+    assert len(seeded_slots) == 3  # AM (2:30), EX4 (4:00 exception), PM (8:00)
+    assert any(s.is_exception_only and s.start_minute == 600 for s in seeded_slots)
 
     # 3. Generate exam schedule from the derived setup -> 0 violations
     gen = client.post(

@@ -116,11 +116,11 @@ export function MoveDestinationModal({
         data-testid="move-picker-modal"
       >
         <div className="modal-header">
-          <div>
+          <div style={{ minWidth: 0 }}>
             <h2 id="move-picker-title" className="card-title" style={{ marginBottom: 4 }}>
               Move {entry.course_name}
             </h2>
-            <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+            <div style={{ fontSize: "0.875rem", color: "var(--text-secondary)", lineHeight: 1.45 }}>
               {[
                 entry.session_type,
                 entry.group,
@@ -163,14 +163,14 @@ export function MoveDestinationModal({
 
           {error && (
             <div className="alert alert-error" role="alert" style={{ marginBottom: 0 }}>
-              <AlertCircle size={16} />
+              <AlertCircle size={16} aria-hidden="true" />
               <div className="alert-body">{error}</div>
             </div>
           )}
 
           {!loading && feasibility?.locked && (
             <div className="alert alert-warning" role="status" style={{ marginBottom: 0 }}>
-              <AlertCircle size={16} />
+              <AlertCircle size={16} aria-hidden="true" />
               <div className="alert-body">{feasibility.lock_reason}</div>
             </div>
           )}
@@ -178,16 +178,16 @@ export function MoveDestinationModal({
           {!loading && feasibility && !feasibility.locked && (
             <>
               <div>
-                <h3 style={{ margin: "0 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
+                <h3 style={{ margin: "0 0 10px", fontSize: "0.9375rem", fontWeight: 600, color: "var(--text)" }}>
                   Valid Destinations ({validDestinations.length})
                 </h3>
                 {validDestinations.length === 0 ? (
                   <div className="alert alert-warning" style={{ marginBottom: 0 }}>
-                    <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                    <AlertCircle size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
                     <div className="alert-body">
                       <strong>No valid direct destination available for this session.</strong>
                       {feasibility.blocking_summary.length > 0 && (
-                        <div style={{ marginTop: 6, display: "flex", flexWrap: "wrap", gap: 6 }}>
+                        <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 6 }}>
                           {feasibility.blocking_summary.map((b) => (
                             <span key={b.kind} className="badge badge-danger">
                               {b.rule_label} ({b.count})
@@ -214,9 +214,9 @@ export function MoveDestinationModal({
                       );
                       return (
                         <div key={k} className="picker-slot-row" data-testid={`picker-slot-${slot.day}-${slot.primary_start_block}`}>
-                          <div>
-                            <div style={{ fontWeight: 600, fontSize: "0.84rem" }}>
-                              {slot.day_name} · {slot.time_label}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600, fontSize: "0.9375rem", color: "var(--text)" }}>
+                              {slot.day_name} · <span className="mono">{slot.time_label}</span>
                               {slot.is_current && (
                                 <span
                                   className="badge badge-neutral"
@@ -230,8 +230,8 @@ export function MoveDestinationModal({
                               style={{
                                 display: "flex",
                                 flexWrap: "wrap",
-                                gap: 4,
-                                marginTop: 4,
+                                gap: 5,
+                                marginTop: 6,
                               }}
                             >
                               {(roomObj?.quality_delta.summary ?? []).map((item, i) => (
@@ -245,14 +245,14 @@ export function MoveDestinationModal({
                             </div>
                           </div>
 
-                          <div>
+                          <div style={{ minWidth: 0 }}>
                             <label htmlFor={`picker-room-${k}`} className="sr-only">
                               Room for {slot.day_name} {slot.time_label}
                             </label>
                             <select
                               id={`picker-room-${k}`}
                               className="select"
-                              style={{ width: "100%", height: 32, fontSize: "0.8125rem", padding: "0 10px" }}
+                              style={{ width: "100%", height: 36, fontSize: "0.875rem", padding: "0 10px" }}
                               value={selectedRoom}
                               onChange={(e) =>
                                 setChosenRooms((prev) => ({ ...prev, [k]: e.target.value }))
@@ -290,67 +290,77 @@ export function MoveDestinationModal({
               </div>
 
               {swapOptions.length > 0 && (
-                <div>
-                  <h3 style={{ margin: "4px 0 8px", fontSize: "0.875rem", fontWeight: 600 }}>
-                    Valid Swaps ({swapOptions.length})
-                  </h3>
-                  <div className="stack" style={{ gap: 8 }}>
-                    {swapOptions.map((sc) => (
-                      <div
-                        key={`${sc.session_code}:${sc.occurrence}`}
-                        className="picker-slot-row"
-                        style={{ gridTemplateColumns: "1fr auto" }}
-                        data-testid={`picker-swap-${sc.session_code}`}
-                      >
-                        <div>
-                          <div style={{ fontWeight: 600, fontSize: "0.84rem" }}>
-                            Swap with {sc.course_name || sc.session_code}
-                            {sc.session_type ? ` (${sc.session_type})` : ""}
-                          </div>
-                          <div style={{ fontSize: "0.77rem", color: "var(--text-muted)" }}>
-                            {[
-                              sc.sections?.join(", "),
-                              sc.day_name && sc.time_label
-                                ? `${sc.day_name}, ${sc.time_label}`
-                                : null,
-                              resolveRoomDisplayLabel(
-                                sc.room_code,
-                                sc.room_display,
-                                roomDisplayMap
-                              ),
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </div>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
-                            {sc.quality_delta.summary.map((item, i) => (
-                              <span key={i} className={`badge ${qualityBadgeTone(item)}`}>
-                                {item}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busy}
-                          onClick={() => onConfirmSwap(sc)}
+                <>
+                  <hr className="card-divider" style={{ margin: "2px 0" }} />
+                  <div>
+                    <h3 style={{ margin: "0 0 10px", fontSize: "0.9375rem", fontWeight: 600, color: "var(--text)" }}>
+                      Valid Swaps ({swapOptions.length})
+                    </h3>
+                    <div className="stack" style={{ gap: 8 }}>
+                      {swapOptions.map((sc) => (
+                        <div
+                          key={`${sc.session_code}:${sc.occurrence}`}
+                          className="picker-slot-row"
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 12,
+                          }}
+                          data-testid={`picker-swap-${sc.session_code}`}
                         >
-                          <ArrowLeftRight size={14} strokeWidth={1.5} aria-hidden="true" />
-                          <span>Swap</span>
-                        </button>
-                      </div>
-                    ))}
+                          <div style={{ minWidth: 0, flex: "1 1 220px" }}>
+                            <div style={{ fontWeight: 600, fontSize: "0.9375rem", color: "var(--text)" }}>
+                              Swap with {sc.course_name || sc.session_code}
+                              {sc.session_type ? ` (${sc.session_type})` : ""}
+                            </div>
+                            <div style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", marginTop: 2 }}>
+                              {[
+                                sc.sections?.join(", "),
+                                sc.day_name && sc.time_label
+                                  ? `${sc.day_name}, ${sc.time_label}`
+                                  : null,
+                                resolveRoomDisplayLabel(
+                                  sc.room_code,
+                                  sc.room_display,
+                                  roomDisplayMap
+                                ),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </div>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 6 }}>
+                              {sc.quality_delta.summary.map((item, i) => (
+                                <span key={i} className={`badge ${qualityBadgeTone(item)}`}>
+                                  {item}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={busy}
+                            onClick={() => onConfirmSwap(sc)}
+                          >
+                            <ArrowLeftRight size={14} strokeWidth={1.5} aria-hidden="true" />
+                            <span>Swap</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                </>
               )}
 
               {validDestinations.length > 0 && feasibility.blocking_summary.length > 0 && (
-                <div style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
+                <div className="inset-band" style={{ fontSize: "0.8125rem", color: "var(--text-secondary)" }}>
                   <CheckCircle2
-                    size={13}
-                    style={{ verticalAlign: "middle", marginRight: 4, color: "var(--success)" }}
+                    size={14}
+                    aria-hidden="true"
+                    style={{ verticalAlign: "middle", marginRight: 6, color: "var(--success)" }}
                   />
                   Other slots are blocked by:{" "}
                   {feasibility.blocking_summary

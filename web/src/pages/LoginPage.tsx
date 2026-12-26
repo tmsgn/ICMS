@@ -42,12 +42,12 @@ export function LoginPage() {
     <div className="auth-page">
       <aside className="auth-aside" aria-label="Bahir Dar University ICMS overview">
         <div className="row" style={{ gap: 12 }}>
-          <BrandMark size={30} />
+          <BrandMark size={32} />
           <div>
-            <div style={{ fontWeight: 600, fontSize: "0.9375rem" }} translate="no">
+            <div style={{ fontWeight: 600, fontSize: "1rem", color: "var(--aside-text)" }} translate="no">
               Bahir Dar University
             </div>
-            <div style={{ fontSize: "0.75rem", color: "var(--aside-muted)" }}>
+            <div style={{ fontSize: "0.8125rem", color: "var(--aside-muted)" }}>
               Integrated Campus Management System
             </div>
           </div>
@@ -58,33 +58,33 @@ export function LoginPage() {
             Operational scheduling for university staff offices
           </h2>
           <p className="auth-aside-copy">
-            Import term workbooks, generate clash-free class and exam timetables, verify every hard
-            constraint, and release official schedules to students.
+            Import term workbooks, generate clash-free class and exam timetables, verify hard
+            constraints, and publish official schedules to students.
           </p>
 
-          <div className="auth-aside-grid" aria-label="Scheduling workflow">
-            <div className="auth-aside-row">
-              <span className="auth-aside-time">01 Import</span>
-              <span className="auth-aside-desc">
-                Preview-then-commit Excel workbook validation before saving
+          <div className="auth-pillars" aria-label="Core scheduling capabilities">
+            <div className="auth-pillar-row">
+              <span className="auth-pillar-label">Workbook Import</span>
+              <span className="auth-pillar-desc">
+                Preview-then-commit Excel validation for sections, rooms, and course offerings
               </span>
             </div>
-            <div className="auth-aside-row">
-              <span className="auth-aside-time">02 Verify</span>
-              <span className="auth-aside-desc">
-                Automated room, instructor, and G1/G2 lab-group clash checks
+            <div className="auth-pillar-row">
+              <span className="auth-pillar-label">Constraint Check</span>
+              <span className="auth-pillar-desc">
+                Automated room, instructor, and lab-group verification before release
               </span>
             </div>
-            <div className="auth-aside-row">
-              <span className="auth-aside-time">03 Publish</span>
-              <span className="auth-aside-desc">
-                Instant release to the unauthenticated public student grid
+            <div className="auth-pillar-row">
+              <span className="auth-pillar-label">Official Release</span>
+              <span className="auth-pillar-desc">
+                Publish approved class grids and exam schedules to the public student portal
               </span>
             </div>
           </div>
         </div>
 
-        <div style={{ fontSize: "0.75rem", color: "var(--aside-muted)" }}>
+        <div style={{ fontSize: "0.8125rem", color: "var(--aside-muted)" }}>
           Bahir Dar University · Multi-Faculty Timetabling — Staff access only
         </div>
       </aside>
@@ -93,8 +93,8 @@ export function LoginPage() {
         <div className="auth-card">
           <div className="auth-topbar">
             <Link to="/" className="btn btn-ghost btn-sm" style={{ paddingLeft: 4 }}>
-              <ArrowLeft size={15} strokeWidth={1.5} aria-hidden="true" />
-              <span>Back to site</span>
+              <ArrowLeft size={16} strokeWidth={1.6} aria-hidden="true" />
+              <span>Back to portal</span>
             </Link>
             <button
               type="button"
@@ -103,40 +103,29 @@ export function LoginPage() {
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             >
               {theme === "dark" ? (
-                <Sun size={15} strokeWidth={1.5} aria-hidden="true" />
+                <Sun size={16} strokeWidth={1.6} aria-hidden="true" />
               ) : (
-                <Moon size={15} strokeWidth={1.5} aria-hidden="true" />
+                <Moon size={16} strokeWidth={1.6} aria-hidden="true" />
               )}
               <span>{theme === "dark" ? "Light" : "Dark"}</span>
             </button>
           </div>
 
           <div style={{ marginBottom: 24 }}>
-            <h1
-              style={{
-                margin: "0 0 6px",
-                fontSize: "1.5rem",
-                fontWeight: 500,
-                letterSpacing: "-0.02em",
-              }}
-            >
-              ICMS Staff Sign In
-            </h1>
-            <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "0.875rem" }}>
-              Bahir Dar University · Multi-Faculty Timetabling
-            </p>
+            <h1 className="auth-title">ICMS Staff Sign In</h1>
+            <p className="auth-subtitle">Bahir Dar University · Multi-Faculty Timetabling</p>
           </div>
 
           {expired && (
             <div className="alert alert-warning" role="status">
-              <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+              <AlertCircle size={18} strokeWidth={1.6} aria-hidden="true" />
               <div className="alert-body">Your session expired. Sign in again to continue.</div>
             </div>
           )}
 
           {error && (
             <div className="alert alert-error" role="alert">
-              <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
+              <AlertCircle size={18} strokeWidth={1.6} aria-hidden="true" />
               <div className="alert-body">{error}</div>
             </div>
           )}
@@ -150,6 +139,7 @@ export function LoginPage() {
                 className="input"
                 autoComplete="username"
                 spellCheck={false}
+                placeholder="e.g. timetable_officer…"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -164,6 +154,7 @@ export function LoginPage() {
                 type="password"
                 className="input"
                 autoComplete="current-password"
+                placeholder="Enter your staff password…"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
@@ -174,7 +165,7 @@ export function LoginPage() {
               type="submit"
               className="btn btn-primary"
               disabled={submitting}
-              style={{ width: "100%", height: 40, marginTop: 4 }}
+              style={{ width: "100%", height: 42, marginTop: 4 }}
             >
               {submitting ? "Signing in…" : "Sign in"}
             </button>
@@ -185,14 +176,20 @@ export function LoginPage() {
               marginTop: 24,
               paddingTop: 16,
               borderTop: "1px solid var(--border)",
-              fontSize: "0.8125rem",
+              fontSize: "0.875rem",
               color: "var(--text-muted)",
+              lineHeight: 1.5,
             }}
           >
-            Students do not need an account.{" "}
-            <Link to="/timetable" style={{ fontWeight: 500 }}>
-              View published class timetable
+            Students do not need an account. View the{" "}
+            <Link to="/timetable" style={{ fontWeight: 600 }}>
+              class timetable
+            </Link>{" "}
+            or{" "}
+            <Link to="/exams" style={{ fontWeight: 600 }}>
+              exam schedule
             </Link>
+            .
           </div>
         </div>
       </main>

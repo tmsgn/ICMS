@@ -62,7 +62,7 @@ export function ExamInvigilatorPicker({
     return (
       <div className="field">
         <label htmlFor={inputId}>Invigilators (optional)</label>
-        <p style={{ margin: 0, fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+        <p className="field-hint" style={{ margin: 0 }}>
           No invigilators configured yet. Add them under{" "}
           <strong>Days, Slots &amp; Halls</strong> if you want to assign invigilators.
         </p>
@@ -193,7 +193,7 @@ export function ExamInvigilatorPicker({
             }}
           >
             {suggestions.length === 0 ? (
-              <div style={{ padding: "10px 12px", fontSize: "0.8125rem", color: "var(--text-muted)" }}>
+              <div style={{ padding: "10px 12px", fontSize: "0.875rem", color: "var(--text-muted)" }}>
                 {query.trim()
                   ? `No unassigned invigilators match "${query.trim()}".`
                   : "All configured invigilators are already assigned."}
@@ -220,27 +220,27 @@ export function ExamInvigilatorPicker({
                         alignItems: "center",
                         justifyContent: "space-between",
                         gap: 8,
-                        padding: "8px 12px",
+                        padding: "9px 12px",
                         border: "none",
                         borderBottom: "1px solid var(--border)",
                         background: isActive ? "var(--bg-subtle)" : "transparent",
                         color: "var(--text)",
                         fontFamily: "inherit",
-                        fontSize: "0.8125rem",
+                        fontSize: "0.875rem",
                         textAlign: "left",
                         cursor: "pointer",
                       }}
                     >
                       <span>{name}</span>
-                      <Plus size={13} strokeWidth={1.75} aria-hidden="true" style={{ color: "var(--text-muted)" }} />
+                      <Plus size={14} strokeWidth={1.75} aria-hidden="true" style={{ color: "var(--text-muted)" }} />
                     </button>
                   );
                 })}
                 {totalMatching > maxSuggestions && (
                   <div
                     style={{
-                      padding: "6px 12px",
-                      fontSize: "0.75rem",
+                      padding: "8px 12px",
+                      fontSize: "0.8125rem",
                       color: "var(--text-muted)",
                       background: "var(--bg-canvas)",
                     }}

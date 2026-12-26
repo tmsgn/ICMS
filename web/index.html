@@ -5,11 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Bahir Dar University Integrated Campus Management System (ICMS) — Official published class timetables and academic scheduling portal."
+      content="Bahir Dar University Integrated Campus Management System (ICMS) — Official published class timetables, exam schedules, and academic scheduling portal."
     />
     <meta name="theme-color" content="#f8f9fa" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Bahir Dar University — ICMS</title>
+    <script>
+      (function () {
+        try {
+          var t = window.localStorage.getItem("icms_theme");
+          if (t === "dark") {
+            document.documentElement.setAttribute("data-theme", "dark");
+            var m = document.querySelector('meta[name="theme-color"]');
+            if (m) m.setAttribute("content", "#131519");
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

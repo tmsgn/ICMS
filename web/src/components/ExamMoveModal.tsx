@@ -102,6 +102,9 @@ export function ExamMoveModal({
   const [targetSlot, setTargetSlot] = useState<string>(exam.slot_code || examSlots[0]?.code || "");
   const [targetRoom, setTargetRoom] = useState<string>(exam.room_code || "");
   const [moveCommonGroup, setMoveCommonGroup] = useState<boolean>(hasCommonGroup);
+  const [allowRestDayException, setAllowRestDayException] = useState<boolean>(false);
+  const [allowTimeException, setAllowTimeException] = useState<boolean>(false);
+  const [exceptionReason, setExceptionReason] = useState<string>("");
 
   const [swapSearch, setSwapSearch] = useState<string>("");
   const [swapTargetCode, setSwapTargetCode] = useState<string>("");
@@ -224,6 +227,9 @@ export function ExamMoveModal({
         target_slot_code: targetSlot,
         target_room_code: targetRoom,
         ...(hasCommonGroup ? { move_common_group: moveCommonGroup } : {}),
+        ...(allowRestDayException ? { allow_rest_day_exception: true } : {}),
+        ...(allowTimeException ? { allow_time_exception: true } : {}),
+        ...(exceptionReason.trim() ? { exception_reason: exceptionReason.trim() } : {}),
       }),
     onSuccess: handleAdjustResponse,
     onError: (err) => setErrorState(extractApiError(err)),
@@ -234,6 +240,9 @@ export function ExamMoveModal({
       swapExamPlacements(versionId, {
         exam_code_a: exam.exam_code,
         exam_code_b: swapTargetCode,
+        ...(allowRestDayException ? { allow_rest_day_exception: true } : {}),
+        ...(allowTimeException ? { allow_time_exception: true } : {}),
+        ...(exceptionReason.trim() ? { exception_reason: exceptionReason.trim() } : {}),
       }),
     onSuccess: handleAdjustResponse,
     onError: (err) => setErrorState(extractApiError(err)),
@@ -299,18 +308,19 @@ export function ExamMoveModal({
                 flexWrap: "wrap",
                 alignItems: "center",
                 gap: 6,
-                fontSize: "0.8rem",
-                color: "var(--text-muted)",
+                fontSize: "0.875rem",
+                color: "var(--text-secondary)",
+                lineHeight: 1.45,
               }}
             >
               {exam.section_codes && exam.section_codes.length > 0 && (
                 <span>{exam.section_codes.join(", ")} ·</span>
               )}
               <span>
-                Currently {exam.day}, {currentSlotLabel} ·{" "}
+                Currently <span className="mono">{exam.day}</span>, {currentSlotLabel} ·{" "}
                 <strong
                   className="mono"
-                  style={{ color: "var(--text-secondary)" }}
+                  style={{ color: "var(--text)" }}
                   data-testid="exam-current-room"
                 >
                   {roomDisplayMap.get(exam.room_code) ?? exam.room_code}
@@ -325,12 +335,12 @@ export function ExamMoveModal({
           </div>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn-icon"
             onClick={onClose}
             disabled={busy}
             aria-label="Close move or swap dialog"
           >
-            <X size={15} strokeWidth={1.5} aria-hidden="true" />
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
 
@@ -406,6 +416,54 @@ export function ExamMoveModal({
               </div>
             )}
 
+            {errorState &&
+              errorState.violations.some((v) =>
+                ["min_rest_days", "year_usual_time", "exception_slot_unapproved"].includes(v.kind)
+              ) && (
+                <div className="inset-band stack" style={{ gap: 8 }} data-testid="exam-move-exception-box">
+                  <strong style={{ fontSize: "0.875rem" }}>
+                    Officer Exception Override (shown clearly before publishing)
+                  </strong>
+                  {errorState.violations.some((v) => v.kind === "min_rest_days") && (
+                    <label className="check-chip">
+                      <input
+                        type="checkbox"
+                        checked={allowRestDayException}
+                        disabled={busy}
+                        onChange={(e) => setAllowRestDayException(e.target.checked)}
+                      />
+                      <span>Approve rest-day exception for this exam</span>
+                    </label>
+                  )}
+                  {errorState.violations.some((v) =>
+                    ["year_usual_time", "exception_slot_unapproved"].includes(v.kind)
+                  ) && (
+                    <label className="check-chip">
+                      <input
+                        type="checkbox"
+                        checked={allowTimeException}
+                        disabled={busy}
+                        onChange={(e) => setAllowTimeException(e.target.checked)}
+                      />
+                      <span>Approve unusual exam time / 4:00 exception</span>
+                    </label>
+                  )}
+                  {(allowRestDayException || allowTimeException) && (
+                    <div className="field">
+                      <label htmlFor="exam-move-exc-reason">Reason (optional)</label>
+                      <input
+                        id="exam-move-exc-reason"
+                        className="input"
+                        value={exceptionReason}
+                        disabled={busy}
+                        onChange={(e) => setExceptionReason(e.target.value)}
+                        placeholder="e.g. Approved by department head"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
             {mode === "move" ? (
               <div
                 id="exam-adjust-panel-move"
@@ -468,7 +526,7 @@ export function ExamMoveModal({
                       ))}
                     </select>
                     {roomsQuery.isError && (
-                      <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                      <span className="field-hint">
                         Showing rooms currently used in this schedule version.
                       </span>
                     )}
@@ -477,14 +535,11 @@ export function ExamMoveModal({
 
                 {hasCommonGroup && (
                   <label
+                    className="inset-band"
                     style={{
                       display: "flex",
                       alignItems: "flex-start",
                       gap: 10,
-                      padding: "10px 12px",
-                      borderRadius: "var(--radius-md)",
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-subtle)",
                       cursor: busy ? "not-allowed" : "pointer",
                     }}
                   >
@@ -493,19 +548,19 @@ export function ExamMoveModal({
                       checked={moveCommonGroup}
                       disabled={busy}
                       onChange={(e) => setMoveCommonGroup(e.target.checked)}
-                      style={{ marginTop: 2, accentColor: "var(--brand)", flexShrink: 0 }}
+                      style={{ marginTop: 3, accentColor: "var(--brand)", flexShrink: 0 }}
                     />
-                    <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                    <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
                       <span
                         style={{
-                          fontSize: "0.84rem",
+                          fontSize: "0.9375rem",
                           fontWeight: 600,
                           color: "var(--text)",
                         }}
                       >
                         Move entire common group together
                       </span>
-                      <span style={{ fontSize: "0.76rem", color: "var(--text-secondary)" }}>
+                      <span style={{ fontSize: "0.8125rem", color: "var(--text-secondary)", lineHeight: 1.45 }}>
                         {commonGroupPartners.length > 0
                           ? `Moves ${exam.common_group} along with ${commonGroupPartners.length} partner exam${commonGroupPartners.length === 1 ? "" : "s"} to the same day and shift (each keeps its own room).`
                           : `Keeps common group ${exam.common_group} synchronized to the selected day and shift.`}
@@ -553,15 +608,12 @@ export function ExamMoveModal({
 
                 {swapCandidates.length === 0 ? (
                   <p
+                    className="inset-band"
                     style={{
                       margin: 0,
-                      padding: "16px 12px",
                       textAlign: "center",
                       color: "var(--text-muted)",
-                      background: "var(--bg-subtle)",
-                      borderRadius: "var(--radius-md)",
-                      border: "1px solid var(--border)",
-                      fontSize: "0.84rem",
+                      fontSize: "0.875rem",
                     }}
                   >
                     No other exams match &ldquo;{swapSearch}&rdquo;.
@@ -593,12 +645,12 @@ export function ExamMoveModal({
                             display: "flex",
                             alignItems: "flex-start",
                             gap: 10,
-                            padding: "10px 12px",
+                            padding: "11px 14px",
                             borderRadius: "var(--radius-md)",
                             border: `1px solid ${
                               selected ? "var(--brand-border)" : "var(--border)"
                             }`,
-                            background: selected ? "var(--brand-soft)" : "var(--bg-subtle)",
+                            background: selected ? "var(--brand-soft)" : "var(--bg-canvas)",
                             cursor: busy ? "not-allowed" : "pointer",
                           }}
                         >
@@ -610,7 +662,7 @@ export function ExamMoveModal({
                             disabled={busy}
                             onChange={() => setSwapTargetCode(cand.exam_code)}
                             style={{
-                              marginTop: 2,
+                              marginTop: 3,
                               accentColor: "var(--brand)",
                               flexShrink: 0,
                             }}
@@ -619,14 +671,14 @@ export function ExamMoveModal({
                             style={{
                               display: "flex",
                               flexDirection: "column",
-                              gap: 2,
+                              gap: 3,
                               minWidth: 0,
                               flex: 1,
                             }}
                           >
                             <span
                               style={{
-                                fontSize: "0.84rem",
+                                fontSize: "0.9375rem",
                                 fontWeight: 600,
                                 color: "var(--text)",
                               }}
@@ -635,7 +687,7 @@ export function ExamMoveModal({
                             </span>
                             <span
                               style={{
-                                fontSize: "0.76rem",
+                                fontSize: "0.8125rem",
                                 color: "var(--text-secondary)",
                               }}
                             >
@@ -651,7 +703,7 @@ export function ExamMoveModal({
                             </span>
                             {cand.common_group && (
                               <span
-                                style={{ marginTop: 2 }}
+                                style={{ marginTop: 2, alignSelf: "flex-start" }}
                                 className="badge badge-neutral"
                               >
                                 Common group: {cand.common_group}

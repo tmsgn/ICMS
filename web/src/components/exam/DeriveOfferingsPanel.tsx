@@ -6,31 +6,43 @@ import {
   ApiError,
   ConfirmExamsFromOfferingsPayload,
   ExamFromOfferingsPreviewResponse,
+  ExamKind,
 } from "../../api/client";
 import { EmptyState } from "../ui";
+import type { ExamSlotDraft } from "./types";
 
 interface DeriveOfferingsPanelProps {
   termId: number;
+  examKind?: ExamKind;
+  availableSlots?: ExamSlotDraft[];
   onBanner: (banner: { kind: "success" | "error"; text: string } | null) => void;
   onWarnings: (warnings: string[]) => void;
 }
 
 const PAGE_SIZE = 50;
 
-export function DeriveOfferingsPanel({ termId, onBanner, onWarnings }: DeriveOfferingsPanelProps) {
+export function DeriveOfferingsPanel({
+  termId,
+  examKind = "mid",
+  availableSlots = [],
+  onBanner,
+  onWarnings,
+}: DeriveOfferingsPanelProps) {
   const queryClient = useQueryClient();
   const [preview, setPreview] = useState<ExamFromOfferingsPreviewResponse | null>(null);
   const [excludedCodes, setExcludedCodes] = useState<Set<string>>(() => new Set());
   const [groupOverrides, setGroupOverrides] = useState<Record<string, string>>({});
+  const [groupSlotChoices, setGroupSlotChoices] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
 
   const previewMutation = useMutation({
-    mutationFn: () => api.previewExamsFromOfferings(termId),
+    mutationFn: () => api.previewExamsFromOfferings(termId, examKind),
     onSuccess: (res) => {
       setPreview(res);
       setExcludedCodes(new Set());
       setGroupOverrides({});
+      setGroupSlotChoices({});
       setSearch("");
       setPage(0);
       onBanner(null);
@@ -45,15 +57,16 @@ export function DeriveOfferingsPanel({ termId, onBanner, onWarnings }: DeriveOff
 
   const confirmMutation = useMutation({
     mutationFn: (payload: ConfirmExamsFromOfferingsPayload) =>
-      api.confirmExamsFromOfferings(termId, payload),
+      api.confirmExamsFromOfferings(termId, payload, false, examKind),
     onSuccess: (res) => {
       setPreview(null);
       setExcludedCodes(new Set());
       setGroupOverrides({});
+      setGroupSlotChoices({});
       onWarnings(res.warnings ?? []);
       onBanner({
         kind: "success",
-        text: `Saved ${res.counts.exams ?? 0} exam(s) derived from class offerings (${res.counts.common_groups ?? 0} common course group(s)).`,
+        text: `Saved ${res.counts.exams ?? 0} ${examKind === "final" ? "final" : "mid"} exam(s) derived from class offerings (${res.counts.common_groups ?? 0} common course group(s)).`,
       });
       queryClient.invalidateQueries({ queryKey: ["timetable", "exams", "setup", termId] });
     },
@@ -116,6 +129,26 @@ export function DeriveOfferingsPanel({ termId, onBanner, onWarnings }: DeriveOff
     setExcludedCodes(new Set());
   };
 
+  const slotChoicesList = useMemo(() => {
+    if (availableSlots.length > 0) {
+      return availableSlots.filter((s) => s.code.trim()).map((s) => ({
+        code: s.code.trim(),
+        label: s.label.trim() || s.code.trim(),
+      }));
+    }
+    return examKind === "final"
+      ? [
+          { code: "AM", label: "Morning (2:30-5:30 EC)" },
+          { code: "EX4", label: "Late Morning Exception (4:00-7:00 EC)" },
+          { code: "PM", label: "Afternoon (8:00-11:00 EC)" },
+        ]
+      : [
+          { code: "AM", label: "Morning (2:30-4:00 EC)" },
+          { code: "EX4", label: "Late Morning Exception (4:00-5:30 EC)" },
+          { code: "PM", label: "Afternoon (8:00-9:30 EC)" },
+        ];
+  }, [availableSlots, examKind]);
+
   const handleConfirm = () => {
     const changedGroups: Record<string, string> = {};
     for (const ex of exams) {
@@ -126,15 +159,23 @@ export function DeriveOfferingsPanel({ termId, onBanner, onWarnings }: DeriveOff
         }
       }
     }
+    const cleanSlotChoices: Record<string, string> = {};
+    for (const [cg, sc] of Object.entries(groupSlotChoices)) {
+      if (cg.trim() && sc.trim()) {
+        cleanSlotChoices[cg.trim()] = sc.trim();
+      }
+    }
     confirmMutation.mutate({
       excluded_codes: Array.from(excludedCodes),
       common_group_overrides: Object.keys(changedGroups).length > 0 ? changedGroups : undefined,
+      common_group_slot_choices:
+        Object.keys(cleanSlotChoices).length > 0 ? cleanSlotChoices : undefined,
     });
   };
 
   return (
     <div className="stack" style={{ gap: 16 }} data-testid="exam-offerings-panel">
-      <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--text-secondary)" }}>
+      <p style={{ margin: 0, fontSize: "0.9375rem", color: "var(--text-secondary)", lineHeight: 1.5 }}>
         Build the exam list directly from this term&apos;s imported class lecture offerings. Courses
         shared by two or more sections are automatically grouped into common exams — including
         cross-department courses with the same title.
@@ -174,24 +215,80 @@ export function DeriveOfferingsPanel({ termId, onBanner, onWarnings }: DeriveOff
 
       {preview && (
         <div data-testid="exam-offerings-preview">
-          <div className="stat-grid">
-            <div className="stat-box">
-              <div className="stat-label">Exams Included</div>
-              <div className="stat-value">{selectedCount}</div>
+          <div className="summary-ribbon" style={{ marginBottom: 16 }}>
+            <div className="summary-ribbon-item">
+              <span className="summary-ribbon-label">Exams Included</span>
+              <span className="summary-ribbon-value">{selectedCount}</span>
             </div>
-            <div className="stat-box">
-              <div className="stat-label">Excluded</div>
-              <div className="stat-value">{excludedCodes.size}</div>
+            <div className="summary-ribbon-item">
+              <span className="summary-ribbon-label">Excluded</span>
+              <span className="summary-ribbon-value">{excludedCodes.size}</span>
             </div>
-            <div className="stat-box">
-              <div className="stat-label">Sections</div>
-              <div className="stat-value">{preview.counts.sections}</div>
+            <div className="summary-ribbon-item">
+              <span className="summary-ribbon-label">Sections</span>
+              <span className="summary-ribbon-value">{preview.counts.sections}</span>
             </div>
-            <div className="stat-box">
-              <div className="stat-label">Common Course Groups</div>
-              <div className="stat-value">{preview.counts.common_groups}</div>
+            <div className="summary-ribbon-item">
+              <span className="summary-ribbon-label">Common Course Groups</span>
+              <span className="summary-ribbon-value">{preview.counts.common_groups}</span>
             </div>
           </div>
+
+          {(preview.cross_year_common_groups ?? []).filter((g) => g.has_time_conflict).length > 0 && (
+            <div className="alert alert-warning" style={{ marginBottom: 16 }} data-testid="derive-cross-year-prompt">
+              <div className="alert-body" style={{ width: "100%" }}>
+                <strong>Cross-year common exams — choose which time to use:</strong>
+                <div className="stack" style={{ gap: 10, marginTop: 10 }}>
+                  {(preview.cross_year_common_groups ?? [])
+                    .filter((g) => g.has_time_conflict)
+                    .map((g) => (
+                      <div
+                        key={g.common_group}
+                        className="row"
+                        style={{ justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 600 }}>
+                            {g.course_names.join(" / ")} <span className="mono">({g.common_group})</span>
+                          </div>
+                          <div style={{ fontSize: "0.8125rem", color: "var(--text-secondary)" }}>
+                            {g.years
+                              .map(
+                                (yr) =>
+                                  `Year ${yr} (usual ${g.usual_times_by_year[String(yr)] ?? "any"}): ${(g.sections_by_year[String(yr)] ?? []).join(", ")}`
+                              )
+                              .join(" · ")}
+                          </div>
+                        </div>
+                        <div className="field" style={{ minWidth: 230 }}>
+                          <label htmlFor={`derive-cg-slot-${g.common_group}`} className="sr-only">
+                            Time slot for {g.common_group}
+                          </label>
+                          <select
+                            id={`derive-cg-slot-${g.common_group}`}
+                            className="select"
+                            value={groupSlotChoices[g.common_group] ?? ""}
+                            onChange={(e) =>
+                              setGroupSlotChoices((prev) => ({
+                                ...prev,
+                                [g.common_group]: e.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">Choose time later…</option>
+                            {slotChoicesList.map((sl) => (
+                              <option key={sl.code} value={sl.code}>
+                                {sl.code} — {sl.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            </div>
+          )}
 
           {exams.length === 0 ? (
             <EmptyState
@@ -309,7 +406,7 @@ export function DeriveOfferingsPanel({ termId, onBanner, onWarnings }: DeriveOff
                             <input
                               type="text"
                               className="input mono"
-                              style={{ height: 30, fontSize: "0.78rem", minWidth: 210 }}
+                              style={{ height: 34, fontSize: "0.8125rem", minWidth: 210 }}
                               aria-label={`Common group for ${ex.course_code} (${ex.section_codes.join(", ")})`}
                               title={groupValue || undefined}
                               placeholder="None"

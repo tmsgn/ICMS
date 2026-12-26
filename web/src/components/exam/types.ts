@@ -1,4 +1,4 @@
-import type { ExamSetupResponse } from "../../api/client";
+import type { ExamKind, ExamSetupResponse } from "../../api/client";
 
 export interface ExamSlotDraft {
   code: string;
@@ -6,6 +6,7 @@ export interface ExamSlotDraft {
   sort_order: number;
   start_time: string;
   duration_minutes: string;
+  is_exception_only: boolean;
 }
 
 export interface InvigilatorDraft {
@@ -24,36 +25,73 @@ export interface ExamItemDraft {
   allowed_slots: string[];
   fixed_day: string;
   fixed_slot_code: string;
+  rest_day_exception: boolean;
+  rest_day_exception_reason: string;
 }
 
 export interface ExamSetupDraft {
+  exam_kind: ExamKind;
   exam_days: string[];
+  exam_duration_minutes: number;
+  min_rest_days: number;
+  min_rest_days_hard: boolean;
+  year_usual_slots: Record<string, string>;
   slots: ExamSlotDraft[];
   invigilators: InvigilatorDraft[];
   exams: ExamItemDraft[];
 }
 
+export const DEFAULT_YEAR_USUAL_SLOTS: Record<string, string> = {
+  "2": "8:00",
+  "3+": "2:30",
+};
+
 export const MID_EXAM_PRESET_SLOTS: ExamSlotDraft[] = [
-  { code: "S1", label: "Morning 1 (2:30-4:00 EC)", sort_order: 1, start_time: "2:30", duration_minutes: "90" },
-  { code: "S2", label: "Morning 2 (4:00-5:30 EC)", sort_order: 2, start_time: "4:00", duration_minutes: "90" },
-  { code: "S3", label: "Afternoon (8:00-9:30 EC)", sort_order: 3, start_time: "8:00", duration_minutes: "90" },
+  { code: "AM", label: "Morning (2:30-4:00 EC)", sort_order: 1, start_time: "2:30", duration_minutes: "90", is_exception_only: false },
+  { code: "EX4", label: "Late Morning Exception (4:00-5:30 EC)", sort_order: 2, start_time: "4:00", duration_minutes: "90", is_exception_only: true },
+  { code: "PM", label: "Afternoon (8:00-9:30 EC)", sort_order: 3, start_time: "8:00", duration_minutes: "90", is_exception_only: false },
 ];
 
 export const FINAL_EXAM_PRESET_SLOTS: ExamSlotDraft[] = [
-  { code: "AM", label: "Morning (2:30-5:30 EC)", sort_order: 1, start_time: "2:30", duration_minutes: "180" },
-  { code: "PM", label: "Afternoon (8:00-11:00 EC)", sort_order: 2, start_time: "8:00", duration_minutes: "180" },
+  { code: "AM", label: "Morning (2:30-5:30 EC)", sort_order: 1, start_time: "2:30", duration_minutes: "180", is_exception_only: false },
+  { code: "EX4", label: "Late Morning Exception (4:00-7:00 EC)", sort_order: 2, start_time: "4:00", duration_minutes: "180", is_exception_only: true },
+  { code: "PM", label: "Afternoon (8:00-11:00 EC)", sort_order: 3, start_time: "8:00", duration_minutes: "180", is_exception_only: false },
 ];
 
-export const EMPTY_DRAFT: ExamSetupDraft = {
-  exam_days: [],
-  slots: MID_EXAM_PRESET_SLOTS.map((s) => ({ ...s })),
-  invigilators: [],
-  exams: [],
-};
-
-export function setupResponseToDraft(res: ExamSetupResponse): ExamSetupDraft {
+export function emptyDraftForKind(kind: ExamKind = "mid"): ExamSetupDraft {
+  const isFinal = kind === "final";
   return {
+    exam_kind: kind,
+    exam_days: [],
+    exam_duration_minutes: isFinal ? 180 : 90,
+    min_rest_days: isFinal ? 1 : 0,
+    min_rest_days_hard: isFinal,
+    year_usual_slots: { ...DEFAULT_YEAR_USUAL_SLOTS },
+    slots: (isFinal ? FINAL_EXAM_PRESET_SLOTS : MID_EXAM_PRESET_SLOTS).map((s) => ({ ...s })),
+    invigilators: [],
+    exams: [],
+  };
+}
+
+export const EMPTY_DRAFT: ExamSetupDraft = emptyDraftForKind("mid");
+
+export function setupResponseToDraft(
+  res: ExamSetupResponse,
+  fallbackKind: ExamKind = "mid"
+): ExamSetupDraft {
+  const kind: ExamKind = res.exam_kind ?? fallbackKind;
+  const isFinal = kind === "final";
+  const presetSlots = isFinal ? FINAL_EXAM_PRESET_SLOTS : MID_EXAM_PRESET_SLOTS;
+  return {
+    exam_kind: kind,
     exam_days: res.exam_days.length > 0 ? [...res.exam_days] : [],
+    exam_duration_minutes: res.exam_duration_minutes ?? (isFinal ? 180 : 90),
+    min_rest_days: res.min_rest_days ?? (isFinal ? 1 : 0),
+    min_rest_days_hard: res.min_rest_days_hard ?? isFinal,
+    year_usual_slots:
+      res.year_usual_slots && Object.keys(res.year_usual_slots).length > 0
+        ? { ...res.year_usual_slots }
+        : { ...DEFAULT_YEAR_USUAL_SLOTS },
     slots:
       res.slots.length > 0
         ? res.slots.map((s) => ({
@@ -62,8 +100,9 @@ export function setupResponseToDraft(res: ExamSetupResponse): ExamSetupDraft {
             sort_order: s.sort_order,
             start_time: s.start_time ?? "",
             duration_minutes: s.duration_minutes != null ? String(s.duration_minutes) : "",
+            is_exception_only: Boolean(s.is_exception_only ?? s.start_time === "4:00"),
           }))
-        : MID_EXAM_PRESET_SLOTS.map((s) => ({ ...s })),
+        : presetSlots.map((s) => ({ ...s })),
     invigilators: res.invigilators.map((i) => ({
       name: i.name,
       available_days: [...i.available_days],
@@ -79,6 +118,8 @@ export function setupResponseToDraft(res: ExamSetupResponse): ExamSetupDraft {
       allowed_slots: [...(ex.allowed_slots ?? [])],
       fixed_day: ex.fixed_day ?? "",
       fixed_slot_code: ex.fixed_slot_code ?? "",
+      rest_day_exception: Boolean(ex.rest_day_exception),
+      rest_day_exception_reason: ex.rest_day_exception_reason ?? "",
     })),
   };
 }
@@ -86,14 +127,26 @@ export function setupResponseToDraft(res: ExamSetupResponse): ExamSetupDraft {
 export function draftToPayload(draft: ExamSetupDraft) {
   const validDays = draft.exam_days.map((d) => d.trim()).filter(Boolean);
   const validSlotCodes = new Set(draft.slots.map((s) => s.code.trim()).filter(Boolean));
+  const cleanYearSlots: Record<string, string> = {};
+  for (const [k, v] of Object.entries(draft.year_usual_slots || {})) {
+    if (k.trim() && v.trim()) {
+      cleanYearSlots[k.trim()] = v.trim();
+    }
+  }
   return {
+    exam_kind: draft.exam_kind,
     exam_days: validDays,
+    exam_duration_minutes: draft.exam_duration_minutes,
+    min_rest_days: draft.min_rest_days,
+    min_rest_days_hard: draft.min_rest_days_hard,
+    year_usual_slots: cleanYearSlots,
     slots: draft.slots.map((s, idx) => ({
       code: s.code.trim(),
       label: s.label.trim(),
       sort_order: Number.isFinite(Number(s.sort_order)) ? Number(s.sort_order) : idx,
       start_time: s.start_time.trim() || null,
       duration_minutes: s.duration_minutes.trim() ? Number(s.duration_minutes.trim()) : null,
+      is_exception_only: Boolean(s.is_exception_only),
     })),
     invigilators: draft.invigilators
       .filter((inv) => inv.name.trim())
@@ -118,6 +171,8 @@ export function draftToPayload(draft: ExamSetupDraft) {
         allowed_slots: ex.allowed_slots.filter((c) => validSlotCodes.has(c)),
         fixed_day: fixedDay || null,
         fixed_slot_code: fixedSlot || null,
+        rest_day_exception: Boolean(ex.rest_day_exception),
+        rest_day_exception_reason: ex.rest_day_exception_reason.trim(),
       };
     }),
   };

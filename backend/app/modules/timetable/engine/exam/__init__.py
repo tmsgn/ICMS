@@ -1,7 +1,10 @@
-"""Pure-Python exam scheduling engine (no importer, export, web, or DB imports)."""
+"""Pure-Python exam scheduling engine (no DB, no web, no openpyxl/reportlab)."""
 
 from .adjust import ExamAdjustResult, move_exam, swap_exams
+from .analytics import analyze_exam_schedule
 from .models import (
+    DEFAULT_BDU_YEAR_USUAL_SLOTS,
+    EXCEPTION_ONLY_START_MINUTE,
     ExamExternalBooking,
     ExamImportData,
     ExamImportResult,
@@ -13,16 +16,34 @@ from .models import (
     ExamSettings,
     ExamSlot,
     ExamSolveResult,
+    earliest_normal_exam_day,
     effective_exam_capacity,
+    effective_exam_days,
     exam_day_positions,
+    exam_section_years,
     exam_summary,
+    find_cross_year_common_groups,
+    is_early_exam_date,
+    max_spaced_exams_in_days,
+    normalize_exam_kind,
+    normalize_year_usual_slots,
+    parse_clock_spec,
+    resolve_exam_slot_policy,
+    same_exam_day,
+    slot_display_clock,
+    slot_is_exception_only,
+    slot_matches_spec,
     slot_time_window,
     slots_overlap,
+    usual_time_for_year,
+    year_usual_slots_dict,
 )
-from .solver import solve_exams, solve_exams_joint
+from .solver import diagnose_exam_infeasibility, solve_exams, solve_exams_joint
 from .validator import EXAM_VALIDATOR_KINDS, validate_exams
 
 __all__ = [
+    "DEFAULT_BDU_YEAR_USUAL_SLOTS",
+    "EXCEPTION_ONLY_START_MINUTE",
     "EXAM_VALIDATOR_KINDS",
     "ExamAdjustResult",
     "ExamExternalBooking",
@@ -36,10 +57,32 @@ __all__ = [
     "ExamSettings",
     "ExamSlot",
     "ExamSolveResult",
+    "analyze_exam_schedule",
+    "diagnose_exam_infeasibility",
+    "earliest_normal_exam_day",
+    "effective_exam_capacity",
+    "effective_exam_days",
+    "exam_day_positions",
+    "exam_section_years",
+    "is_early_exam_date",
+    "same_exam_day",
     "exam_summary",
+    "find_cross_year_common_groups",
+    "max_spaced_exams_in_days",
     "move_exam",
+    "normalize_exam_kind",
+    "normalize_year_usual_slots",
+    "parse_clock_spec",
+    "resolve_exam_slot_policy",
+    "slot_display_clock",
+    "slot_is_exception_only",
+    "slot_matches_spec",
+    "slot_time_window",
+    "slots_overlap",
     "solve_exams",
     "solve_exams_joint",
     "swap_exams",
+    "usual_time_for_year",
     "validate_exams",
+    "year_usual_slots_dict",
 ]
