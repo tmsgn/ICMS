@@ -1029,3 +1029,250 @@ def test_migration_0010_to_0011_preserves_published_mid_exams_postgres() -> None
     if not pg_url.startswith("postgresql"):
         pytest.skip("Set TEST_DATABASE_URL to PostgreSQL 16 to verify PG16 0010->0011 upgrade.")
     _verify_migration_0010_to_0011_preserves_published_mid(pg_url, is_postgres=True)
+
+
+def test_program_year_usual_slots_override_year_default_and_persist(env) -> None:
+    """Scope #1: Usual exam time per (program, year) overrides year default, keeping year as fallback."""
+    db, client, hdr, fac = env
+    rooms = {
+        "ndd-3": ExamRoom("NDD-3", "ND", 80, 2),
+        "glr-103": ExamRoom("GLR-103", "G", 80, 3),
+        "hall-1a": ExamRoom("Hall-1A", "H", 80, 4),
+    }
+    sections = {
+        "ee-3a": ExamSection("EE-3A", "EE", 3, 40, "EE 3rd A", 2, department="EE"),
+        "ce-3a": ExamSection("CE-3A", "CE", 3, 40, "CE 3rd A", 3, department="CE"),
+        "cs-3a": ExamSection("CS-3A", "CS", 3, 40, "CS 3rd A", 4, department="CS"),
+        "ce-2a": ExamSection("CE-2A", "CE", 2, 40, "CE 2nd A", 5, department="CE"),
+    }
+    exams = (
+        ExamItem("EX-EE3", "EE301", "EM Fields", ("EE-3A",), "", (), 40, 2),
+        ExamItem("EX-CE3", "CE301", "Data Structures", ("CE-3A",), "", (), 40, 3),
+        ExamItem("EX-CS3", "CS301", "Algorithms", ("CS-3A",), "", (), 40, 4),
+        ExamItem("EX-CE2", "CE201", "Circuits", ("CE-2A",), "", (), 40, 5),
+    )
+    overrides = (("CE:3", "8:00"), ("EE:3", "2:30"))
+    data = ExamImportData(
+        settings=ExamSettings(
+            title="Synthetic Program-Year Final",
+            exam_kind="final",
+            exam_days=FINAL_DAYS_12[:6],
+            exam_duration_minutes=180,
+            min_rest_days=1,
+            min_rest_days_hard=True,
+            year_usual_slots=DEFAULT_BDU_YEAR_USUAL_SLOTS,
+            program_year_usual_slots=overrides,
+        ),
+        slots=BDU_FINAL_SLOTS,
+        rooms=rooms,
+        sections=sections,
+        invigilators={},
+        exams=exams,
+    )
+    res = solve_exams(data, time_limit_seconds=10, random_seed=11)
+    assert res.status in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"}, res.diagnostics
+    assert validate_exams(data, res.placements).ok
+    by_code = {p.exam_code: p for p in res.placements}
+    assert by_code["EX-EE3"].slot_code == "AM"  # EE:3 override -> 2:30
+    assert by_code["EX-CE3"].slot_code == "PM"  # CE:3 override -> 8:00
+    assert by_code["EX-CS3"].slot_code == "AM"  # no override -> fallback 3+ -> 2:30
+    assert by_code["EX-CE2"].slot_code == "PM"  # no override -> fallback 2 -> 8:00
+
+    analytics = analyze_exam_schedule(data, res.placements)
+    assert analytics["exceptions"]["unusual_time_exceptions"] == []
+
+    # Same-year cross-program common exam (3rd EE 2:30 vs 3rd CE 8:00) asks officer
+    conflict_data = ExamImportData(
+        settings=data.settings,
+        slots=BDU_FINAL_SLOTS,
+        rooms=rooms,
+        sections=sections,
+        invigilators={},
+        exams=(
+            ExamItem("EX-SIG-EE3", "ECE310", "Signals", ("EE-3A",), "CMN-SIG", (), 40, 2),
+            ExamItem("EX-SIG-CE3", "ECE310", "Signals", ("CE-3A",), "CMN-SIG", (), 40, 3),
+        ),
+    )
+    groups = find_cross_year_common_groups(conflict_data)
+    assert len(groups) == 1
+    assert groups[0]["common_group"] == "CMN-SIG"
+    assert groups[0]["years"] == [3]
+    assert groups[0]["needs_officer_choice"] is True
+
+    blocked = solve_exams(conflict_data, time_limit_seconds=5, random_seed=3)
+    assert blocked.status == "INFEASIBLE"
+    assert any("CMN-SIG" in d and "different usual times" in d for d in blocked.diagnostics)
+
+    # Once officer chooses PM (8:00), it solves cleanly
+    resolved_data = ExamImportData(
+        settings=data.settings,
+        slots=BDU_FINAL_SLOTS,
+        rooms=rooms,
+        sections=sections,
+        invigilators={},
+        exams=(
+            ExamItem("EX-SIG-EE3", "ECE310", "Signals", ("EE-3A",), "CMN-SIG", (), 40, 2, allowed_slot_codes=("PM",)),
+            ExamItem("EX-SIG-CE3", "ECE310", "Signals", ("CE-3A",), "CMN-SIG", (), 40, 3, allowed_slot_codes=("PM",)),
+        ),
+    )
+    ok_res = solve_exams(resolved_data, time_limit_seconds=10, random_seed=3)
+    assert ok_res.status in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"}, ok_res.diagnostics
+    assert all(p.slot_code == "PM" for p in ok_res.placements)
+
+    # API persistence via POST/GET /terms/{id}/exams/setup
+    term = TTTerm(name="Synth ProgYear", academic_year="2019", semester="I", faculty_id=fac.id)
+    db.add(term)
+    db.flush()
+    dept_ee = TTDepartment(faculty_id=fac.id, code="EE", name="Electrical")
+    dept_ce = TTDepartment(faculty_id=fac.id, code="CE", name="Computer")
+    db.add_all([dept_ee, dept_ce])
+    db.flush()
+    db.add_all(
+        [
+            TTSection(term_id=term.id, department_id=dept_ee.id, code="EE-3A", program="EE", year=3, enrollment=40, display_name="EE 3A"),
+            TTSection(term_id=term.id, department_id=dept_ce.id, code="CE-3A", program="CE", year=3, enrollment=40, display_name="CE 3A"),
+            TTRoom(term_id=term.id, code="NDD-3", building="ND", capacity=80, room_type="lecture"),
+        ]
+    )
+    db.commit()
+
+    setup_resp = client.post(
+        f"/timetable/terms/{term.id}/exams/setup?exam_kind=mid",
+        headers=hdr,
+        json={
+            "exam_kind": "mid",
+            "exam_days": ["7/3/2019", "8/3/2019"],
+            "year_usual_slots": {"2": "8:00", "3+": "2:30"},
+            "program_year_usual_slots": {"EE:3": "2:30", "CE:3": "8:00"},
+            "slots": [
+                {"code": "AM", "label": "Morning", "sort_order": 0, "start_time": "2:30", "duration_minutes": 90},
+                {"code": "PM", "label": "Afternoon", "sort_order": 1, "start_time": "8:00", "duration_minutes": 90},
+            ],
+            "invigilators": [],
+            "exams": [
+                {"code": "EX-1", "course_code": "EE301", "course_name": "EM", "section_codes": ["EE-3A"], "common_group": "", "invigilators": [], "min_capacity": 40},
+                {"code": "EX-2", "course_code": "CE301", "course_name": "DS", "section_codes": ["CE-3A"], "common_group": "", "invigilators": [], "min_capacity": 40},
+            ],
+        },
+    )
+    assert setup_resp.status_code == 200, setup_resp.text
+    get_resp = client.get(f"/timetable/terms/{term.id}/exams/setup?exam_kind=mid", headers=hdr)
+    assert get_resp.status_code == 200
+    body = get_resp.json()
+    assert body["program_year_usual_slots"] == {"CE:3": "8:00", "EE:3": "2:30"}
+    assert body["programs"] == ["CE", "EE"]
+
+
+def test_bdu_sheet_validator_honors_program_year_usual_slots() -> None:
+    """3rd CE at 8:00 is normal when CE:3=8:00; 3rd EE at 8:00 is flagged unusual when EE:3=2:30."""
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Department", "Year", "Sem", "Sec", "Course Code", "Course Title", "Date", "Time", "Room"])
+    ws.append(["CE", 3, 1, "A", "CE301", "Data Structures", "04/05/2019", "8:00", "GLR-103"])
+    ws.append(["EE", 3, 1, "A", "EE301", "EM Fields", "06/05/2019", "8:00", "NDD-3"])
+    buf = BytesIO()
+    wb.save(buf)
+
+    term = TTTerm(id=1, name="T", academic_year="2019", semester="I")
+    dept_ce = TTDepartment(id=1, code="CE", name="CE")
+    dept_ee = TTDepartment(id=2, code="EE", name="EE")
+    sec_ce = TTSection(id=1, term_id=1, department_id=1, code="CE-3A", program="CE", year=3, enrollment=40, display_name="CE 3A", department=dept_ce)
+    sec_ee = TTSection(id=2, term_id=1, department_id=2, code="EE-3A", program="EE", year=3, enrollment=40, display_name="EE 3A", department=dept_ee)
+    rooms = [
+        TTRoom(id=1, term_id=1, code="GLR-103", building="G", capacity=80),
+        TTRoom(id=2, term_id=1, code="NDD-3", building="ND", capacity=80),
+    ]
+    res = analyze_bdu_flat_exam_sheet(
+        buf.getvalue(),
+        term_sections=[sec_ce, sec_ee],
+        term_rooms=rooms,
+        exam_kind="final",
+        year_usual_slots=DEFAULT_BDU_YEAR_USUAL_SLOTS,
+        program_year_usual_slots=(("CE:3", "8:00"), ("EE:3", "2:30")),
+    )
+    unusual = [i for i in res["issues"] if i["kind"] == "unusual_time"]
+    assert len(unusual) == 1
+    assert unusual[0]["row"] == 3  # EE row flagged; CE row accepted as usual
+    assert "EE301" in unusual[0]["message"]
+
+
+def test_two_different_exams_never_share_a_room_automatically() -> None:
+    """Scope #2: Two different exams cannot share a room in either solver or validator."""
+    rooms = {"ndb-3": ExamRoom("NDB-3", "NB", 200, 2)}
+    sections = {
+        "pwr-5": ExamSection("PWR-5", "Power", 5, 30, "5th Power", 2),
+        "ctl-5": ExamSection("CTL-5", "Control", 5, 30, "5th Control", 3),
+    }
+    exams = (
+        ExamItem("EX-PWR", "EE501", "Power Systems", ("PWR-5",), "", (), 30, 2),
+        ExamItem("EX-CTL", "EE502", "Artificial Intelligence", ("CTL-5",), "", (), 30, 3),
+    )
+    one_slot = (
+        ExamSlot("PM", "Afternoon (8:00 EC)", 0, 2, start_minute=840, duration_minutes=90),
+    )
+    tight_data = ExamImportData(
+        settings=ExamSettings(
+            title="Room Share Block Test",
+            exam_kind="mid",
+            exam_days=("10/3/2019",),
+            exam_duration_minutes=90,
+            year_usual_slots=(),
+        ),
+        slots=one_slot,
+        rooms=rooms,
+        sections=sections,
+        invigilators={},
+        exams=exams,
+    )
+    # Only 1 room, 1 day, 1 slot: solver MUST report INFEASIBLE rather than sharing NDB-3
+    infeas = solve_exams(tight_data, time_limit_seconds=5, random_seed=1)
+    assert infeas.status == "INFEASIBLE"
+    assert not infeas.placements
+
+    # Validator rejects two different exams sharing NDB-3 in the same slot
+    bad_same = (
+        ExamPlacement("EX-PWR", "10/3/2019", "PM", "NDB-3"),
+        ExamPlacement("EX-CTL", "10/3/2019", "PM", "NDB-3"),
+    )
+    rep_same = validate_exams(tight_data, bad_same)
+    assert not rep_same.ok
+    assert any(v.kind == "room_clash" for v in rep_same.violations)
+
+    # Validator also rejects overlapping start times in the same room
+    overlap_slots = (
+        ExamSlot("S1", "7:45 EC", 0, 2, start_minute=825, duration_minutes=90),
+        ExamSlot("S2", "8:00 EC", 1, 3, start_minute=840, duration_minutes=90),
+    )
+    overlap_data = ExamImportData(
+        settings=tight_data.settings,
+        slots=overlap_slots,
+        rooms=rooms,
+        sections=sections,
+        invigilators={},
+        exams=exams,
+    )
+    bad_ov = (
+        ExamPlacement("EX-PWR", "10/3/2019", "S1", "NDB-3"),
+        ExamPlacement("EX-CTL", "10/3/2019", "S2", "NDB-3"),
+    )
+    rep_ov = validate_exams(overlap_data, bad_ov)
+    assert not rep_ov.ok
+    assert any(v.kind == "room_time_overlap" for v in rep_ov.violations)
+
+    # With 2 slots available on the same day, solver separates them into distinct slots
+    two_slots = (
+        ExamSlot("AM", "Morning (2:30 EC)", 0, 2, start_minute=510, duration_minutes=90),
+        ExamSlot("PM", "Afternoon (8:00 EC)", 1, 3, start_minute=840, duration_minutes=90),
+    )
+    ok_data = ExamImportData(
+        settings=tight_data.settings,
+        slots=two_slots,
+        rooms=rooms,
+        sections=sections,
+        invigilators={},
+        exams=exams,
+    )
+    solved = solve_exams(ok_data, time_limit_seconds=10, random_seed=1)
+    assert solved.status in {"OPTIMAL", "STAGE_OPTIMAL", "FEASIBLE"}
+    assert len({p.slot_code for p in solved.placements}) == 2
+    assert validate_exams(ok_data, solved.placements).ok

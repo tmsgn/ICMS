@@ -22,7 +22,7 @@ from .models import (
     slot_is_exception_only,
     slot_matches_spec,
     slots_overlap,
-    usual_time_for_year,
+    usual_time_for_section,
 )
 from .validator import _booking_overlaps_slot, _canonical_exam_day_key
 
@@ -333,9 +333,14 @@ def analyze_exam_schedule(
         if sl is None:
             continue
         years = exam_section_years(ex, data)
-        usual_specs = []
-        for yr in years:
-            u = usual_time_for_year(yr, data.settings.year_usual_slots)
+        usual_specs: list[str] = []
+        for sc in ex.section_codes:
+            sec_obj = data.sections.get(normalize_key(sc))
+            u = usual_time_for_section(
+                sec_obj,
+                data.settings.year_usual_slots,
+                data.settings.program_year_usual_slots,
+            )
             if u and u not in usual_specs:
                 usual_specs.append(u)
 
@@ -347,13 +352,25 @@ def analyze_exam_schedule(
         if is_exc_slot or outside_usual:
             if is_exc_slot:
                 reason = f"Placed in exception-only slot {t_key}"
-            elif len(usual_specs) > 1:
+            elif len(usual_specs) > 1 and len(years) > 1:
                 reason = (
                     f"Cross-year common exam (years {', '.join(str(y) for y in years)}) "
                     f"assigned to {t_key}"
                 )
+            elif len(usual_specs) > 1:
+                reason = (
+                    f"Common exam across programs with different usual times "
+                    f"({', '.join(usual_specs)}) assigned to {t_key}"
+                )
             else:
-                reason = f"Usual time for Year {years[0]} is {usual_specs[0]}, placed at {t_key}"
+                sec_labels = ", ".join(ex.section_codes)
+                if len(years) == 1:
+                    reason = (
+                        f"Usual time for {sec_labels} (Year {years[0]}) is {usual_specs[0]}, "
+                        f"placed at {t_key}"
+                    )
+                else:
+                    reason = f"Usual time is {usual_specs[0]}, placed at {t_key}"
             unusual_time_exceptions.append(
                 {
                     "exam_code": ex.code,

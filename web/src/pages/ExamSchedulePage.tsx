@@ -830,7 +830,7 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                         Cross-Year Common Exams ({crossYearGroups.length})
                       </h2>
                       <p className="card-desc">
-                        Common exams spanning years with different usual times need an officer-chosen time before generating.
+                        Common exams spanning years or programs with different usual times need an officer-chosen time before generating.
                       </p>
                     </div>
                     {unresolvedCrossYearGroups.length > 0 ? (
@@ -1715,6 +1715,156 @@ export function ExamSchedulePage({ pollIntervalMs = 1000 }: { pollIntervalMs?: n
                     />
                     <span className="field-hint">Default 2:30 EC (morning). Editable per faculty and term.</span>
                   </div>
+                </div>
+
+                {/* Usual Time Overrides by Program & Year */}
+                <div
+                  className="inset-band"
+                  style={{ marginBottom: 18 }}
+                  data-testid="program-year-usual-panel"
+                >
+                  <div
+                    className="row"
+                    style={{ justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8, flexWrap: "wrap" }}
+                  >
+                    <div>
+                      <strong style={{ fontSize: "0.9375rem" }}>
+                        Usual Time Overrides by Program &amp; Year
+                      </strong>
+                      <p style={{ margin: "2px 0 0", fontSize: "0.875rem", color: "var(--text-secondary)" }}>
+                        Optional overrides when programs in the same year use different times (e.g. 3rd EE at 2:30, 3rd CE at 8:00). Year defaults apply to all other programs.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        updateDraft((d) => ({
+                          ...d,
+                          program_year_overrides: [
+                            ...d.program_year_overrides,
+                            { program: "", year: "3", time: "8:00" },
+                          ],
+                        }))
+                      }
+                    >
+                      <Plus size={13} strokeWidth={1.5} aria-hidden="true" />
+                      Add Program Override
+                    </button>
+                  </div>
+
+                  <datalist id="program-override-options">
+                    {Array.from(
+                      new Set([...(setupQuery.data?.programs ?? []), ...deptOptions])
+                    )
+                      .sort()
+                      .map((prog) => (
+                        <option key={prog} value={prog} />
+                      ))}
+                  </datalist>
+
+                  {draft.program_year_overrides.length === 0 ? (
+                    <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--text-muted)" }}>
+                      No program overrides set. Every program uses the year defaults above.
+                    </p>
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Program</th>
+                            <th style={{ width: 120 }}>Year</th>
+                            <th style={{ width: 140 }}>Usual Time (EC)</th>
+                            <th style={{ width: 52 }}>
+                              <span className="sr-only">Remove override</span>
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {draft.program_year_overrides.map((ov, idx) => (
+                            <tr key={idx}>
+                              <td>
+                                <input
+                                  aria-label={`Override ${idx + 1} program`}
+                                  list="program-override-options"
+                                  className="input"
+                                  placeholder="e.g. EE or CE"
+                                  value={ov.program}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    updateDraft((d) => ({
+                                      ...d,
+                                      program_year_overrides: d.program_year_overrides.map((r, i) =>
+                                        i === idx ? { ...r, program: val } : r
+                                      ),
+                                    }));
+                                  }}
+                                />
+                              </td>
+                              <td>
+                                <select
+                                  aria-label={`Override ${idx + 1} year`}
+                                  className="select mono"
+                                  value={ov.year}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    updateDraft((d) => ({
+                                      ...d,
+                                      program_year_overrides: d.program_year_overrides.map((r, i) =>
+                                        i === idx ? { ...r, year: val } : r
+                                      ),
+                                    }));
+                                  }}
+                                >
+                                  <option value="1">1</option>
+                                  <option value="2">2</option>
+                                  <option value="3">3</option>
+                                  <option value="4">4</option>
+                                  <option value="5">5</option>
+                                  <option value="6">6</option>
+                                  <option value="3+">3+</option>
+                                </select>
+                              </td>
+                              <td>
+                                <input
+                                  aria-label={`Override ${idx + 1} usual time`}
+                                  className="input mono"
+                                  placeholder="8:00"
+                                  value={ov.time}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    updateDraft((d) => ({
+                                      ...d,
+                                      program_year_overrides: d.program_year_overrides.map((r, i) =>
+                                        i === idx ? { ...r, time: val } : r
+                                      ),
+                                    }));
+                                  }}
+                                />
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="btn-icon"
+                                  aria-label={`Remove program override ${idx + 1}`}
+                                  onClick={() =>
+                                    updateDraft((d) => ({
+                                      ...d,
+                                      program_year_overrides: d.program_year_overrides.filter(
+                                        (_, i) => i !== idx
+                                      ),
+                                    }))
+                                  }
+                                >
+                                  <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
 
                 {/* Exam Days */}

@@ -701,6 +701,8 @@ export interface ExamSetupResponse {
   min_rest_days?: number;
   min_rest_days_hard?: boolean;
   year_usual_slots?: Record<string, string>;
+  program_year_usual_slots?: Record<string, string>;
+  programs?: string[];
   cross_year_common_groups?: CrossYearCommonGroup[];
   slots: Array<{
     code: string;
@@ -765,6 +767,7 @@ export interface VersionDetail extends VersionSummary {
   min_rest_days?: number;
   min_rest_days_hard?: boolean;
   year_usual_slots?: Record<string, string>;
+  program_year_usual_slots?: Record<string, string>;
   exam_days?: string[];
   normal_exam_days?: string[];
   exam_slots?: ExamSlotSummary[];
@@ -1336,6 +1339,7 @@ export const api = {
       min_rest_days?: number;
       min_rest_days_hard?: boolean;
       year_usual_slots?: Record<string, string>;
+      program_year_usual_slots?: Record<string, string>;
       slots: Array<{
         code: string;
         label: string;
