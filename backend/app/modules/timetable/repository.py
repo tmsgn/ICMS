@@ -28,7 +28,9 @@ from .engine.exam import (
     ExamSlot,
     ExamSolveResult,
     normalize_exam_kind,
+    normalize_program_year_usual_slots,
     normalize_year_usual_slots,
+    program_year_usual_slots_dict,
     validate_exams,
     year_usual_slots_dict,
 )
@@ -641,6 +643,7 @@ def default_exam_kind_settings(exam_kind: str) -> dict[str, Any]:
             "seating_ratio": 1.0,
             "use_ethiopian_clock": True,
             "year_usual_slots": year_usual_slots_dict(DEFAULT_BDU_YEAR_USUAL_SLOTS),
+            "program_year_usual_slots": {},
         }
     return {
         "exam_duration_minutes": 90,
@@ -650,6 +653,7 @@ def default_exam_kind_settings(exam_kind: str) -> dict[str, Any]:
         "seating_ratio": 1.0,
         "use_ethiopian_clock": True,
         "year_usual_slots": year_usual_slots_dict(DEFAULT_BDU_YEAR_USUAL_SLOTS),
+        "program_year_usual_slots": {},
     }
 
 
@@ -661,8 +665,14 @@ def get_exam_kind_config(term: TTTerm, exam_kind: str = "mid") -> dict[str, Any]
     per_kind_all = cfg.get("exam_configs")
     per_kind = dict(per_kind_all.get(kind) or {}) if isinstance(per_kind_all, dict) else {}
 
-    # Shared term-level defaults (seating_ratio, use_ethiopian_clock, year_usual_slots)
-    for shared_k in ("seating_ratio", "use_ethiopian_clock", "w_exam_room_stability", "year_usual_slots"):
+    # Shared term-level defaults (seating_ratio, use_ethiopian_clock, year/program usual slots)
+    for shared_k in (
+        "seating_ratio",
+        "use_ethiopian_clock",
+        "w_exam_room_stability",
+        "year_usual_slots",
+        "program_year_usual_slots",
+    ):
         if shared_k in cfg and cfg[shared_k] is not None and shared_k not in per_kind:
             base[shared_k] = cfg[shared_k]
 
@@ -703,11 +713,14 @@ def update_exam_kind_config(
             "seating_ratio",
             "use_ethiopian_clock",
             "year_usual_slots",
+            "program_year_usual_slots",
         ):
             if mirror_k in updates and updates[mirror_k] is not None:
                 cfg[mirror_k] = updates[mirror_k]
-    elif "year_usual_slots" in updates and updates["year_usual_slots"] is not None:
-        cfg["year_usual_slots"] = updates["year_usual_slots"]
+    else:
+        for shared_k in ("year_usual_slots", "program_year_usual_slots"):
+            if shared_k in updates and updates[shared_k] is not None:
+                cfg[shared_k] = updates[shared_k]
 
     term.default_settings = cfg
     return get_exam_kind_config(term, kind)
@@ -736,6 +749,9 @@ def load_term_exam_data(
         if raw_year_slots is not None
         else DEFAULT_BDU_YEAR_USUAL_SLOTS
     )
+    program_year_usual_slots = normalize_program_year_usual_slots(
+        cfg.get("program_year_usual_slots")
+    )
     kind_title = "Final Exam Schedule" if kind == "final" else "Mid-Exam Schedule"
     settings = ExamSettings(
         title=f"{term.name} - {kind_title}",
@@ -751,6 +767,7 @@ def load_term_exam_data(
         semester=term.semester or "",
         exam_kind=kind,
         year_usual_slots=year_usual_slots,
+        program_year_usual_slots=program_year_usual_slots,
     )
 
     slot_rows = list(
@@ -885,6 +902,9 @@ def serialize_exam_import_data(data: ExamImportData) -> dict[str, Any]:
             "use_ethiopian_clock": data.settings.use_ethiopian_clock,
             "semester": data.settings.semester,
             "year_usual_slots": year_usual_slots_dict(data.settings.year_usual_slots),
+            "program_year_usual_slots": program_year_usual_slots_dict(
+                data.settings.program_year_usual_slots
+            ),
         },
         "slots": [
             {
@@ -962,6 +982,9 @@ def deserialize_exam_import_data(snapshot: dict[str, Any]) -> ExamImportData:
         use_ethiopian_clock=bool(raw_settings.get("use_ethiopian_clock", True)),
         semester=str(raw_settings.get("semester") or ""),
         year_usual_slots=normalize_year_usual_slots(raw_settings.get("year_usual_slots")),
+        program_year_usual_slots=normalize_program_year_usual_slots(
+            raw_settings.get("program_year_usual_slots")
+        ),
     )
     slots = tuple(
         ExamSlot(

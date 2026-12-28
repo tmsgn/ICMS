@@ -213,24 +213,35 @@ def _validate_exam_domains(
                 "(Saturday is allowed). Remove Sunday dates from Exam Days."
             )
 
-    # 1. Unresolved cross-year common exams must be decided by the officer first
+    # 1. Unresolved common exams with conflicting usual times must be decided by the officer first
     for group in find_cross_year_common_groups(data):
         if group["needs_officer_choice"]:
-            yrs_desc = ", ".join(
-                f"Year {yr} (usual {group['usual_times_by_year'].get(str(yr)) or 'any'})"
-                for yr in group["years"]
-            )
             all_secs = [
                 sc
                 for yr in group["years"]
                 for sc in group["sections_by_year"].get(str(yr), ())
             ]
             titles = ", ".join(group["course_names"][:2]) or group["common_group"]
-            diagnostics.append(
-                f"Common exam '{titles}' ({group['common_group']}) spans multiple years with "
-                f"different usual times ({yrs_desc}) for sections {', '.join(all_secs)}. "
-                "Choose a single time (for example 4:00, 2:30, or 8:00) for this common exam."
-            )
+            if len(group["years"]) > 1:
+                yrs_desc = ", ".join(
+                    f"Year {yr} (usual {group['usual_times_by_year'].get(str(yr)) or 'any'})"
+                    for yr in group["years"]
+                )
+                diagnostics.append(
+                    f"Common exam '{titles}' ({group['common_group']}) spans multiple years with "
+                    f"different usual times ({yrs_desc}) for sections {', '.join(all_secs)}. "
+                    "Choose a single time (for example 4:00, 2:30, or 8:00) for this common exam."
+                )
+            else:
+                sec_times = group.get("usual_times_by_section") or {}
+                secs_desc = ", ".join(
+                    f"{sc} (usual {sec_times.get(sc) or 'any'})" for sc in sorted(sec_times)
+                ) or ", ".join(all_secs)
+                diagnostics.append(
+                    f"Common exam '{titles}' ({group['common_group']}) combines sections with "
+                    f"different usual times ({secs_desc}). "
+                    "Choose a single time (for example 4:00, 2:30, or 8:00) for this common exam."
+                )
 
     normal_day_keys = {normalize_key(d) for d in data.settings.exam_days}
     normal_day_indices = [
@@ -291,11 +302,18 @@ def _validate_exam_domains(
 
         if policy["has_year_conflict"]:
             secs_txt = ", ".join(exam.section_codes)
-            diagnostics.append(
-                f"Exam '{exam.code}' ({exam.course_name}, sections {secs_txt}) spans multiple "
-                f"years with different usual times ({', '.join(policy['usual_specs'])}). "
-                "Choose a specific time slot for this exam."
-            )
+            if len(policy["years"]) > 1:
+                diagnostics.append(
+                    f"Exam '{exam.code}' ({exam.course_name}, sections {secs_txt}) spans multiple "
+                    f"years with different usual times ({', '.join(policy['usual_specs'])}). "
+                    "Choose a specific time slot for this exam."
+                )
+            else:
+                diagnostics.append(
+                    f"Exam '{exam.code}' ({exam.course_name}, sections {secs_txt}) spans sections "
+                    f"with different usual times ({', '.join(policy['usual_specs'])}). "
+                    "Choose a specific time slot for this exam."
+                )
             exam_diag_added = True
         elif policy["missing_usual_slot"]:
             secs_txt = ", ".join(exam.section_codes)

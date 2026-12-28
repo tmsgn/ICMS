@@ -29,6 +29,12 @@ export interface ExamItemDraft {
   rest_day_exception_reason: string;
 }
 
+export interface ProgramYearOverrideDraft {
+  program: string;
+  year: string;
+  time: string;
+}
+
 export interface ExamSetupDraft {
   exam_kind: ExamKind;
   exam_days: string[];
@@ -36,6 +42,7 @@ export interface ExamSetupDraft {
   min_rest_days: number;
   min_rest_days_hard: boolean;
   year_usual_slots: Record<string, string>;
+  program_year_overrides: ProgramYearOverrideDraft[];
   slots: ExamSlotDraft[];
   invigilators: InvigilatorDraft[];
   exams: ExamItemDraft[];
@@ -67,6 +74,7 @@ export function emptyDraftForKind(kind: ExamKind = "mid"): ExamSetupDraft {
     min_rest_days: isFinal ? 1 : 0,
     min_rest_days_hard: isFinal,
     year_usual_slots: { ...DEFAULT_YEAR_USUAL_SLOTS },
+    program_year_overrides: [],
     slots: (isFinal ? FINAL_EXAM_PRESET_SLOTS : MID_EXAM_PRESET_SLOTS).map((s) => ({ ...s })),
     invigilators: [],
     exams: [],
@@ -92,6 +100,16 @@ export function setupResponseToDraft(
       res.year_usual_slots && Object.keys(res.year_usual_slots).length > 0
         ? { ...res.year_usual_slots }
         : { ...DEFAULT_YEAR_USUAL_SLOTS },
+    program_year_overrides: Object.entries(res.program_year_usual_slots ?? {})
+      .filter(([k, v]) => k.includes(":") && v.trim())
+      .map(([k, v]) => {
+        const idx = k.lastIndexOf(":");
+        return {
+          program: k.slice(0, idx).trim(),
+          year: k.slice(idx + 1).trim(),
+          time: v.trim(),
+        };
+      }),
     slots:
       res.slots.length > 0
         ? res.slots.map((s) => ({
@@ -133,6 +151,15 @@ export function draftToPayload(draft: ExamSetupDraft) {
       cleanYearSlots[k.trim()] = v.trim();
     }
   }
+  const cleanProgramYearSlots: Record<string, string> = {};
+  for (const row of draft.program_year_overrides || []) {
+    const prog = row.program.trim();
+    const yr = row.year.trim();
+    const tm = row.time.trim();
+    if (prog && yr && tm) {
+      cleanProgramYearSlots[`${prog}:${yr}`] = tm;
+    }
+  }
   return {
     exam_kind: draft.exam_kind,
     exam_days: validDays,
@@ -140,6 +167,7 @@ export function draftToPayload(draft: ExamSetupDraft) {
     min_rest_days: draft.min_rest_days,
     min_rest_days_hard: draft.min_rest_days_hard,
     year_usual_slots: cleanYearSlots,
+    program_year_usual_slots: cleanProgramYearSlots,
     slots: draft.slots.map((s, idx) => ({
       code: s.code.trim(),
       label: s.label.trim(),
@@ -183,6 +211,14 @@ export function validateDraft(draft: ExamSetupDraft): string[] {
   const days = draft.exam_days.map((d) => d.trim()).filter(Boolean);
   if (days.length === 0) issues.push("Add at least one exam day.");
   if (draft.slots.length === 0) issues.push("Add at least one exam slot.");
+  (draft.program_year_overrides || []).forEach((ov, i) => {
+    const hasAny = ov.program.trim() || ov.year.trim() || ov.time.trim();
+    if (hasAny && (!ov.program.trim() || !ov.year.trim() || !ov.time.trim())) {
+      issues.push(
+        `Program override #${i + 1} needs Program, Year, and Usual Time (or remove the row).`
+      );
+    }
+  });
   draft.slots.forEach((s, i) => {
     if (!s.code.trim() || !s.label.trim()) {
       issues.push(`Slot #${i + 1} needs both a code and a time label.`);

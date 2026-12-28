@@ -43,8 +43,10 @@ from .engine.exam import (
     ExamSettings,
     ExamSlot,
     normalize_exam_kind,
+    normalize_program_year_usual_slots,
     normalize_year_usual_slots,
     parse_clock_spec,
+    usual_time_for_section,
     usual_time_for_year,
     validate_exams,
 )
@@ -1098,6 +1100,9 @@ def derive_exams_from_offerings(
         if kind_cfg.get("year_usual_slots") is not None
         else DEFAULT_BDU_YEAR_USUAL_SLOTS
     )
+    program_year_usual_slots = normalize_program_year_usual_slots(
+        kind_cfg.get("program_year_usual_slots")
+    )
     offerings = list(
         db.scalars(
             select(TTOffering)
@@ -1223,7 +1228,7 @@ def derive_exams_from_offerings(
             }
         )
 
-    # Detect cross-year common exam groups so the officer can pick their time right away
+    # Detect cross-year and cross-program common exam groups with conflicting usual times
     cg_buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for it in items:
         if it["common_group"]:
@@ -1232,23 +1237,51 @@ def derive_exams_from_offerings(
     for gk in sorted(cg_buckets):
         members = cg_buckets[gk]
         secs_by_year: dict[int, list[str]] = defaultdict(list)
+        usual_by_section: dict[str, str | None] = {}
+        usual_by_year_sets: dict[int, list[str]] = defaultdict(list)
+        distinct_usual: list[str] = []
         for m in members:
             yr = int(m["year"] or 0)
-            if yr > 0:
-                for sc in m["section_codes"]:
-                    if sc not in secs_by_year[yr]:
-                        secs_by_year[yr].append(sc)
+            dept_label = str(m.get("department") or "").strip()
+            for sc in m["section_codes"]:
+                if yr > 0 and sc not in secs_by_year[yr]:
+                    secs_by_year[yr].append(sc)
+                sec_obj = pairs.get((sc, m["course_code"]))
+                prog_label = (
+                    (sec_obj[0].program or "").strip() if sec_obj is not None else ""
+                ) or dept_label
+                u = usual_time_for_section(
+                    ExamSection(
+                        code=sc,
+                        program=prog_label,
+                        year=yr,
+                        enrollment=1,
+                        display_name=sc,
+                        row=1,
+                        department=dept_label,
+                    ),
+                    year_usual_slots,
+                    program_year_usual_slots,
+                )
+                usual_by_section[sc] = u
+                if u:
+                    if u not in distinct_usual:
+                        distinct_usual.append(u)
+                    if yr > 0 and u not in usual_by_year_sets[yr]:
+                        usual_by_year_sets[yr].append(u)
         years = sorted(secs_by_year)
-        if len(years) <= 1:
+        has_conflict = len(distinct_usual) > 1
+        if len(years) <= 1 and not has_conflict:
             continue
         usual_by_year: dict[str, str | None] = {}
-        distinct_usual: list[str] = []
         for yr in years:
-            u = usual_time_for_year(yr, year_usual_slots)
-            usual_by_year[str(yr)] = u
-            if u and u not in distinct_usual:
-                distinct_usual.append(u)
-        has_conflict = len(distinct_usual) > 1
+            u_list = usual_by_year_sets.get(yr, [])
+            if len(u_list) == 1:
+                usual_by_year[str(yr)] = u_list[0]
+            elif len(u_list) > 1:
+                usual_by_year[str(yr)] = " / ".join(u_list)
+            else:
+                usual_by_year[str(yr)] = usual_time_for_year(yr, year_usual_slots)
         cross_year_common_groups.append(
             {
                 "common_group": members[0]["common_group"],
@@ -1258,6 +1291,7 @@ def derive_exams_from_offerings(
                 "years": years,
                 "sections_by_year": {str(yr): sorted(secs) for yr, secs in sorted(secs_by_year.items())},
                 "usual_times_by_year": usual_by_year,
+                "usual_times_by_section": dict(sorted(usual_by_section.items())),
                 "distinct_usual_times": distinct_usual,
                 "has_time_conflict": has_conflict,
                 "chosen_slot_codes": [],
@@ -1385,6 +1419,7 @@ def analyze_bdu_flat_exam_sheet(
     expected_year: int | None = None,
     exam_kind: str = "mid",
     year_usual_slots: tuple[tuple[str, str], ...] = DEFAULT_BDU_YEAR_USUAL_SLOTS,
+    program_year_usual_slots: tuple[tuple[str, str], ...] = (),
     period_start: str | None = None,
     period_end: str | None = None,
 ) -> dict[str, Any]:
@@ -1830,22 +1865,42 @@ def analyze_bdu_flat_exam_sheet(
                             f"Date '{item['day_label']}' is more than 3 weeks away from the main exam window.",
                         )
 
-        # Unusual exam time per year (Year 2 = 8:00, Year 3+ = 2:30, 4:00 exception-only)
-        if kind == "final" and year_usual_slots:
+        # Unusual exam time per program+year (with year default; 4:00 exception-only)
+        if (kind == "final" or bool(program_year_usual_slots)) and (
+            year_usual_slots or program_year_usual_slots
+        ):
             for item in parsed_rows:
                 if item["start_minute"] is None:
                     continue
                 yr = item["year"]
+                dept_name = str(item.get("department") or "").strip()
                 t_disp = item["time_display"]
                 is_exc_4 = int(item["start_minute"]) == EXCEPTION_ONLY_START_MINUTE
-                usual_spec = usual_time_for_year(yr, year_usual_slots) if yr is not None else None
+                sec_stub = ExamSection(
+                    code=item["sec_code"],
+                    program=dept_name,
+                    year=int(yr) if yr is not None else 0,
+                    enrollment=1,
+                    display_name=item["sec_display"],
+                    row=item["row"],
+                    department=dept_name,
+                )
+                usual_spec = usual_time_for_section(
+                    sec_stub,
+                    year_usual_slots,
+                    program_year_usual_slots,
+                )
                 usual_min = (
                     parse_clock_spec(usual_spec, use_ethiopian_clock=use_ethiopian_clock)
                     if usual_spec
                     else None
                 )
                 if is_exc_4:
-                    usual_note = f" (usual for {_ordinal(yr)} year is {usual_spec})" if (yr and usual_spec) else ""
+                    usual_note = (
+                        f" (usual for {item['human_section']} is {usual_spec})"
+                        if usual_spec
+                        else ""
+                    )
                     add_issue(
                         "warning",
                         item["row"],
@@ -1861,6 +1916,10 @@ def analyze_bdu_flat_exam_sheet(
                         "Time",
                         "unusual_time",
                         f"Row {item['row']} ({item['human_section']}, {item['course_code']}): "
+                        f"Unusual time {t_disp} for {_ordinal(yr)} year {dept_name} "
+                        f"(usual time is {usual_spec})."
+                        if dept_name
+                        else f"Row {item['row']} ({item['human_section']}, {item['course_code']}): "
                         f"Unusual time {t_disp} for {_ordinal(yr)} year (usual time is {usual_spec}).",
                     )
 

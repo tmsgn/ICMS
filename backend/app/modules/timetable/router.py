@@ -75,7 +75,9 @@ from .engine.exam import (
     is_early_exam_date,
     move_exam,
     normalize_exam_kind,
+    normalize_program_year_usual_slots,
     normalize_year_usual_slots,
+    program_year_usual_slots_dict,
     same_exam_day,
     solve_exams,
     swap_exams,
@@ -279,6 +281,7 @@ DEFAULT_TERM_SETTINGS: dict[str, Any] = {
     "seating_ratio": 1.0,
     "use_ethiopian_clock": True,
     "year_usual_slots": {"2": "8:00", "3+": "2:30"},
+    "program_year_usual_slots": {},
 }
 
 
@@ -371,6 +374,7 @@ class TermSettingsPayload(BaseModel):
     year_usual_slots: dict[str, str] = Field(
         default_factory=lambda: {"2": "8:00", "3+": "2:30"}
     )
+    program_year_usual_slots: dict[str, str] = Field(default_factory=dict)
 
 
 class TermSettingsUpdateRequest(BaseModel):
@@ -395,6 +399,7 @@ class TermSettingsUpdateRequest(BaseModel):
     seating_ratio: float | None = Field(default=None, ge=0.25, le=2.0)
     use_ethiopian_clock: bool | None = None
     year_usual_slots: dict[str, str] | None = None
+    program_year_usual_slots: dict[str, str] | None = None
 
 
 class TermSettingsResponse(BaseModel):
@@ -463,6 +468,7 @@ class ExamSetupRequest(BaseModel):
     min_rest_days: int | None = Field(default=None, ge=0, le=7)
     min_rest_days_hard: bool | None = None
     year_usual_slots: dict[str, str] | None = None
+    program_year_usual_slots: dict[str, str] | None = None
     slots: list[ExamSlotIn]
     invigilators: list[ExamInvigilatorIn] = Field(default_factory=list)
     exams: list[ExamItemIn]
@@ -766,6 +772,10 @@ def update_term_settings(
         if field_name == "working_days":
             value = _validate_working_days(list(value))
             term.working_days = value
+        elif field_name == "year_usual_slots":
+            value = year_usual_slots_dict(normalize_year_usual_slots(value))
+        elif field_name == "program_year_usual_slots":
+            value = program_year_usual_slots_dict(normalize_program_year_usual_slots(value))
         current_cfg[field_name] = value
         updates[field_name] = value
     term.default_settings = current_cfg
@@ -1657,6 +1667,9 @@ def get_version(
             "min_rest_days": exam_data.settings.min_rest_days,
             "min_rest_days_hard": exam_data.settings.min_rest_days_hard,
             "year_usual_slots": year_usual_slots_dict(exam_data.settings.year_usual_slots),
+            "program_year_usual_slots": program_year_usual_slots_dict(
+                exam_data.settings.program_year_usual_slots
+            ),
             "normal_exam_days": list(normal_exam_days),
         }
     else:
@@ -3390,6 +3403,9 @@ async def validate_bdu_exam_sheet(
         if kind_cfg.get("year_usual_slots") is not None
         else DEFAULT_BDU_YEAR_USUAL_SLOTS
     )
+    program_year_usual_slots = normalize_program_year_usual_slots(
+        kind_cfg.get("program_year_usual_slots")
+    )
     result = analyze_bdu_flat_exam_sheet(
         raw,
         term_sections=term_sections,
@@ -3399,6 +3415,7 @@ async def validate_bdu_exam_sheet(
         expected_year=expected_year,
         exam_kind=kind,
         year_usual_slots=year_usual_slots,
+        program_year_usual_slots=program_year_usual_slots,
         period_start=period_start,
         period_end=period_end,
     )
@@ -3501,6 +3518,13 @@ def get_term_exams_setup(
     has_setup = bool(saved_days is not None or slots or invigs or exams)
     exam_data_for_check = load_term_exam_data(db, term_id, exam_kind=kind, include_external=False)
     cross_year_groups = find_cross_year_common_groups(exam_data_for_check)
+    term_programs = sorted(
+        {
+            (s.program or "").strip()
+            for s in exam_data_for_check.sections.values()
+            if (s.program or "").strip()
+        }
+    )
 
     return {
         "term_id": term_id,
@@ -3517,6 +3541,10 @@ def get_term_exams_setup(
                 else DEFAULT_BDU_YEAR_USUAL_SLOTS
             )
         ),
+        "program_year_usual_slots": program_year_usual_slots_dict(
+            normalize_program_year_usual_slots(kind_cfg.get("program_year_usual_slots"))
+        ),
+        "programs": term_programs,
         "cross_year_common_groups": cross_year_groups,
         "slots": [
             {
@@ -3597,6 +3625,10 @@ def setup_term_exams(
     if payload.year_usual_slots is not None:
         cfg_updates["year_usual_slots"] = year_usual_slots_dict(
             normalize_year_usual_slots(payload.year_usual_slots)
+        )
+    if payload.program_year_usual_slots is not None:
+        cfg_updates["program_year_usual_slots"] = program_year_usual_slots_dict(
+            normalize_program_year_usual_slots(payload.program_year_usual_slots)
         )
     updated_cfg = update_exam_kind_config(term, kind, cfg_updates)
     use_eth_clock = bool(updated_cfg.get("use_ethiopian_clock", True))

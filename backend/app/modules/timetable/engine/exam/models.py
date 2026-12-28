@@ -47,6 +47,7 @@ class ExamSettings:
     semester: str = ""
     exam_kind: str = "mid"
     year_usual_slots: tuple[tuple[str, str], ...] = ()
+    program_year_usual_slots: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -189,18 +190,56 @@ def year_usual_slots_dict(
     return {k: v for k, v in pairs}
 
 
-def usual_time_for_year(
-    year: int | None,
-    year_usual_slots: tuple[tuple[str, str], ...],
-) -> str | None:
-    """Resolve the configured usual time/slot for an academic ``year``.
+def normalize_program_year_usual_slots(
+    raw: dict[str, Any]
+    | list[dict[str, Any]]
+    | tuple[tuple[str, str], ...]
+    | list[tuple[str, str]]
+    | None,
+) -> tuple[tuple[str, str], ...]:
+    """Normalize per-(program, year) usual exam times into sorted ``('Program:Year', 'H:MM')`` pairs.
 
-    Checks exact year match first (e.g. ``'2'``), then the highest matching
-    ``'N+'`` rule with ``year >= N`` (e.g. ``'3+'`` for years 3, 4, 5).
+    Accepts:
+      - dict mapping ``'Program:Year'`` -> time string (e.g. ``{'EE:3': '2:30', 'CE:3': '8:00'}``)
+      - list of dicts ``{'program': 'EE', 'year': '3', 'time': '2:30'}``
+      - list/tuple of ``('EE:3', '2:30')`` pairs
     """
-    if year is None or not year_usual_slots:
-        return None
-    mapping = {str(k).strip(): str(v).strip() for k, v in year_usual_slots if str(v).strip()}
+    if not raw:
+        return ()
+    cleaned: dict[str, str] = {}
+    if isinstance(raw, dict):
+        items = list(raw.items())
+    elif isinstance(raw, list) and raw and isinstance(raw[0], dict):
+        items = []
+        for entry in raw:
+            prog = str(entry.get("program") or "").strip()
+            yr = str(entry.get("year") or "").strip()
+            tm = str(entry.get("time") or entry.get("slot") or "").strip()
+            if prog and yr and tm:
+                items.append((f"{prog}:{yr}", tm))
+    else:
+        items = list(raw)  # type: ignore[arg-type]
+
+    for k, v in items:
+        ks = str(k).strip()
+        vs = str(v or "").strip()
+        if not ks or not vs or ":" not in ks:
+            continue
+        prog_part, yr_part = ks.rsplit(":", 1)
+        prog_clean = " ".join(prog_part.split())
+        yr_clean = yr_part.strip()
+        if prog_clean and yr_clean:
+            cleaned[f"{prog_clean}:{yr_clean}"] = vs
+    return tuple(sorted(cleaned.items(), key=lambda kv: kv[0].casefold()))
+
+
+def program_year_usual_slots_dict(
+    pairs: tuple[tuple[str, str], ...],
+) -> dict[str, str]:
+    return {k: v for k, v in pairs}
+
+
+def _match_year_rule(year: int, mapping: dict[str, str]) -> str | None:
     exact = mapping.get(str(int(year)))
     if exact:
         return exact
@@ -214,6 +253,49 @@ def usual_time_for_year(
                 best_threshold = thresh
                 best_val = v
     return best_val
+
+
+def usual_time_for_year(
+    year: int | None,
+    year_usual_slots: tuple[tuple[str, str], ...],
+) -> str | None:
+    """Resolve the configured usual time/slot for an academic ``year``.
+
+    Checks exact year match first (e.g. ``'2'``), then the highest matching
+    ``'N+'`` rule with ``year >= N`` (e.g. ``'3+'`` for years 3, 4, 5).
+    """
+    if year is None or not year_usual_slots:
+        return None
+    mapping = {str(k).strip(): str(v).strip() for k, v in year_usual_slots if str(v).strip()}
+    return _match_year_rule(int(year), mapping)
+
+
+def usual_time_for_section(
+    section: ExamSection | None,
+    year_usual_slots: tuple[tuple[str, str], ...],
+    program_year_usual_slots: tuple[tuple[str, str], ...] = (),
+) -> str | None:
+    """Resolve the usual exam time for ``section``: program+year override first, year default second."""
+    if section is None:
+        return None
+    yr = int(section.year) if section.year and section.year > 0 else None
+    if yr is not None and program_year_usual_slots:
+        by_prog: dict[str, dict[str, str]] = defaultdict(dict)
+        for k, v in program_year_usual_slots:
+            if ":" not in k or not str(v).strip():
+                continue
+            prog_part, yr_part = k.rsplit(":", 1)
+            pk = normalize_key(prog_part)
+            yk = yr_part.strip()
+            if pk and yk:
+                by_prog[pk][yk] = str(v).strip()
+        for candidate in (section.program, section.department):
+            ck = normalize_key(candidate)
+            if ck and ck in by_prog:
+                matched = _match_year_rule(yr, by_prog[ck])
+                if matched:
+                    return matched
+    return usual_time_for_year(yr, year_usual_slots)
 
 
 def parse_clock_spec(spec: str, *, use_ethiopian_clock: bool = True) -> int | None:
@@ -285,8 +367,13 @@ def resolve_exam_slot_policy(
     use_eth = bool(data.settings.use_ethiopian_clock)
     years = exam_section_years(exam, data)
     usual_specs: list[str] = []
-    for yr in years:
-        spec = usual_time_for_year(yr, data.settings.year_usual_slots)
+    for sc in exam.section_codes:
+        sec = data.sections.get(normalize_key(sc))
+        spec = usual_time_for_section(
+            sec,
+            data.settings.year_usual_slots,
+            data.settings.program_year_usual_slots,
+        )
         if spec and spec not in usual_specs:
             usual_specs.append(spec)
 
@@ -381,11 +468,13 @@ def resolve_exam_slot_policy(
 
 
 def find_cross_year_common_groups(data: ExamImportData) -> list[dict[str, Any]]:
-    """Detect common exam groups (and multi-section exams) spanning more than one academic year.
+    """Detect common exam groups (and multi-section exams) with multiple years OR conflicting usual times.
 
-    Marks ``needs_officer_choice=True`` when member years have conflicting usual times
-    (e.g. Year 2 at 8:00 vs Year 3 at 2:30) and the officer has not yet chosen a common
-    slot via ``allowed_slot_codes`` or ``fixed_slot_code``.
+    Covers both cross-year groups (e.g. Year 2 at 8:00 vs Year 3 at 2:30) and same-year
+    cross-program groups (e.g. 3rd EE at 2:30 vs 3rd CE at 8:00). Marks
+    ``needs_officer_choice=True`` when member sections have conflicting usual times and
+    the officer has not yet chosen a common slot via ``allowed_slot_codes`` or
+    ``fixed_slot_code``.
     """
     use_eth = bool(data.settings.use_ethiopian_clock)
     groups: dict[str, list[ExamItem]] = defaultdict(list)
@@ -399,7 +488,16 @@ def find_cross_year_common_groups(data: ExamImportData) -> list[dict[str, Any]]:
             group_display.setdefault(k, cg)
         elif len(ex.section_codes) > 1:
             yrs = exam_section_years(ex, data)
-            if len(yrs) > 1:
+            sec_usuals = {
+                usual_time_for_section(
+                    data.sections.get(normalize_key(sc)),
+                    data.settings.year_usual_slots,
+                    data.settings.program_year_usual_slots,
+                )
+                for sc in ex.section_codes
+            }
+            sec_usuals.discard(None)
+            if len(yrs) > 1 or len(sec_usuals) > 1:
                 k = f"__single__:{normalize_key(ex.code)}"
                 groups[k].append(ex)
                 group_display[k] = ex.course_code or ex.code
@@ -408,25 +506,42 @@ def find_cross_year_common_groups(data: ExamImportData) -> list[dict[str, Any]]:
     for g_key in sorted(groups):
         members = groups[g_key]
         sections_by_year: dict[int, list[str]] = defaultdict(list)
+        usual_by_section: dict[str, str | None] = {}
+        distinct_usual: list[str] = []
+        usual_by_year_sets: dict[int, list[str]] = defaultdict(list)
+
         for ex in members:
             for sc in ex.section_codes:
                 sec = data.sections.get(normalize_key(sc))
                 yr = int(sec.year) if (sec is not None and sec.year > 0) else 0
                 if yr > 0 and sc not in sections_by_year[yr]:
                     sections_by_year[yr].append(sc)
+                u = usual_time_for_section(
+                    sec,
+                    data.settings.year_usual_slots,
+                    data.settings.program_year_usual_slots,
+                )
+                usual_by_section[sc] = u
+                if u:
+                    if u not in distinct_usual:
+                        distinct_usual.append(u)
+                    if yr > 0 and u not in usual_by_year_sets[yr]:
+                        usual_by_year_sets[yr].append(u)
+
         years = sorted(sections_by_year)
-        if len(years) <= 1:
+        has_time_conflict = len(distinct_usual) > 1
+        if len(years) <= 1 and not has_time_conflict:
             continue
 
         usual_by_year: dict[str, str | None] = {}
-        distinct_usual: list[str] = []
         for yr in years:
-            u = usual_time_for_year(yr, data.settings.year_usual_slots)
-            usual_by_year[str(yr)] = u
-            if u and u not in distinct_usual:
-                distinct_usual.append(u)
-
-        has_time_conflict = len(distinct_usual) > 1
+            u_list = usual_by_year_sets.get(yr, [])
+            if len(u_list) == 1:
+                usual_by_year[str(yr)] = u_list[0]
+            elif len(u_list) > 1:
+                usual_by_year[str(yr)] = " / ".join(u_list)
+            else:
+                usual_by_year[str(yr)] = usual_time_for_year(yr, data.settings.year_usual_slots)
 
         # Determine if officer already chose a shared explicit slot for all members
         member_explicit_sets: list[set[str]] = []
@@ -468,6 +583,7 @@ def find_cross_year_common_groups(data: ExamImportData) -> list[dict[str, Any]]:
                 "years": years,
                 "sections_by_year": {str(yr): sorted(secs) for yr, secs in sorted(sections_by_year.items())},
                 "usual_times_by_year": usual_by_year,
+                "usual_times_by_section": dict(sorted(usual_by_section.items())),
                 "distinct_usual_times": distinct_usual,
                 "has_time_conflict": has_time_conflict,
                 "chosen_slot_codes": chosen_slot_codes,

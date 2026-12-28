@@ -516,4 +516,119 @@ describe("W16: BDU Mid & Final Exam Scheduling UI", () => {
     await user.click(screen.getByRole("button", { name: /Apply Changes/i }));
     expect(savedFixedDay).toBe("3/5/2019");
   });
+
+  it("lets officer add and save program+year usual exam time overrides", async () => {
+    setToken("officer-token");
+    let savedBody: Record<string, unknown> | null = null;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return new Response(
+          JSON.stringify({ id: 1, username: "tt", role: "timetable_officer" }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/timetable/terms")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              name: "2019 Sem I",
+              academic_year: "2019",
+              semester: "I",
+              working_days: [1, 2, 3, 4, 5],
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/1/versions?schedule_type=exam")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes("/timetable/terms/1/exams/setup") && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            term_id: 1,
+            exam_kind: "mid",
+            has_setup: true,
+            exam_days: ["7/3/2019", "8/3/2019"],
+            exam_duration_minutes: 90,
+            min_rest_days: 0,
+            min_rest_days_hard: false,
+            year_usual_slots: { "2": "8:00", "3+": "2:30" },
+            program_year_usual_slots: {},
+            programs: ["CE", "EE"],
+            slots: [
+              { code: "AM", label: "Morning (2:30 EC)", sort_order: 0, start_time: "2:30", duration_minutes: 90, is_exception_only: false },
+              { code: "PM", label: "Afternoon (8:00 EC)", sort_order: 1, start_time: "8:00", duration_minutes: 90, is_exception_only: false },
+            ],
+            invigilators: [],
+            exams: [
+              {
+                code: "EX-1",
+                course_code: "EE301",
+                course_name: "EM Fields",
+                section_codes: ["EE-3A"],
+                common_group: "",
+                invigilators: [],
+                min_capacity: 40,
+                allowed_slots: [],
+                rest_day_exception: false,
+                rest_day_exception_reason: "",
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/1/exams/setup") && init?.method === "POST") {
+        savedBody = JSON.parse(String(init.body || "{}"));
+        return new Response(
+          JSON.stringify({
+            term_id: 1,
+            exam_kind: "mid",
+            slots: 2,
+            invigilators: 0,
+            exams: 1,
+            warnings: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/timetable/terms/1/rooms")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    const user = userEvent.setup();
+    wrap(<ExamSchedulePage pollIntervalMs={50} />, ["/exams?tab=calendar"]);
+
+    const panel = await screen.findByTestId("program-year-usual-panel");
+    const addBtn = within(panel).getByRole("button", { name: /Add Program Override/i });
+    await user.click(addBtn);
+    await user.click(addBtn);
+
+    await user.type(screen.getByLabelText("Override 1 program"), "EE");
+    await user.selectOptions(screen.getByLabelText("Override 1 year"), "3");
+    const time1 = screen.getByLabelText("Override 1 usual time");
+    await user.clear(time1);
+    await user.type(time1, "2:30");
+
+    await user.type(screen.getByLabelText("Override 2 program"), "CE");
+    await user.selectOptions(screen.getByLabelText("Override 2 year"), "3");
+    const time2 = screen.getByLabelText("Override 2 usual time");
+    await user.clear(time2);
+    await user.type(time2, "8:00");
+
+    await user.click(screen.getAllByRole("button", { name: /Save Changes/i })[0]);
+    await waitFor(() => {
+      expect(savedBody).not.toBeNull();
+    });
+    expect((savedBody as unknown as Record<string, unknown>).program_year_usual_slots).toEqual({
+      "EE:3": "2:30",
+      "CE:3": "8:00",
+    });
+  });
 });
