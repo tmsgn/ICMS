@@ -2,7 +2,7 @@
 
 Source: `AGENTS.md` and `docs/decisions/0001-stack-and-scope.md`.
 
-- **Staff-only accounts**: Students do not have accounts. Staff roles are fixed: `admin`, `timetable_officer`, `dorm_officer`, `cafeteria_officer`, `cafeteria_gate`.
+- **Staff-only accounts**: Students do not have accounts. Staff roles are fixed: `admin`, `timetable_officer`, `dorm_officer`, `cafeteria_officer`, `cafeteria_gate`, `dorm_proctor` (created per building by the dorm officer, never seeded).
 - **Explicit RBAC**: Every protected route uses `require_roles(...)`. `admin` passes only where `"admin"` is explicitly listed. Missing/invalid/expired tokens return `401`; disallowed roles return `403`.
 - **Canonical student ID**: `BDU` + 7 digits, uppercase, no spaces or slashes (e.g., `BDU1602534`). Normalised through `app.core.student_id.normalise()`. Student IDs do not encode year of study.
 - **Shared table**: Modules never import each other; they share only the `students` table through `core`.

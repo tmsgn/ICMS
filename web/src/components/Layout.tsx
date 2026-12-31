@@ -36,6 +36,7 @@ const ROLE_LABELS: Record<string, string> = {
   dorm_officer: "Dormitory Officer",
   cafeteria_officer: "Cafeteria Officer",
   cafeteria_gate: "Cafeteria Gate",
+  dorm_proctor: "Dormitory Proctor",
 };
 
 function getWorkspaceBreadcrumb(pathname: string): { section: string; page: string } {

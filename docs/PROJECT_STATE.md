@@ -87,5 +87,5 @@ $env:VITE_API_URL = "http://127.0.0.1:8000"
 npm install
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
-- **Seeded demo usernames** (created by `python -m app.core.seed`; passwords are generated or read from `SEED_PASSWORD_*` env vars and printed once at seed time): `admin`, `timetable_officer`, `dorm_officer`, `cafeteria_officer`, `cafeteria_gate`.
+- **Seeded demo usernames** (created by `python -m app.core.seed`; passwords are generated or read from `SEED_PASSWORD_*` env vars and printed once at seed time): `admin`, `timetable_officer`, `dorm_officer`, `cafeteria_officer`, `cafeteria_gate`. `dorm_proctor` accounts are not seeded.
 - **Credential check:** Confirmed via `git grep` that no `.env` file and no real or seeded passwords are tracked in the repository (`.env.example` contains only commented placeholder keys; only throwaway local test strings exist inside ephemeral temp-SQLite test scripts).

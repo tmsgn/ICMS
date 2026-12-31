@@ -53,7 +53,7 @@ python -m alembic upgrade head
 python -m app.core.seed
 python -m uvicorn app.main:app --reload --port 8000
 ```
-- `python -m app.core.seed` creates one staff user per role (`admin`, `timetable_officer`, `dorm_officer`, `cafeteria_officer`, `cafeteria_gate`) and prints strong one-time generated passwords (or reads `SEED_PASSWORD_<ROLE_UPPER>` if set).
+- `python -m app.core.seed` creates one staff user per role (`admin`, `timetable_officer`, `dorm_officer`, `cafeteria_officer`, `cafeteria_gate`; dorm proctors are created later by the dorm officer, not seeded) and prints strong one-time generated passwords (or reads `SEED_PASSWORD_<ROLE_UPPER>` if set).
 - **Important `.env` note:** `app.core.config.Settings` reads `.env` from the current working directory (`backend/`) and defaults to `sqlite:///./icms.db` when unset. Do **not** copy the repo-root Docker `.env.example` directly into `backend/.env` unless you replace the Docker hostname `db` with `localhost` (or `sqlite:///./icms.db`), because `db` only resolves inside Docker Compose.
 - Verify health: `http://localhost:8000/health` → `{"status":"ok"}`.
 

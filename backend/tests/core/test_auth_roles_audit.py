@@ -9,6 +9,7 @@ from app.core.audit import AuditLog
 from app.core.faculties import DEFAULT_FACULTY_CODE, Faculty
 from app.core.roles import (
     ALL_ROLES,
+    SEEDED_ROLES,
     ROLE_ADMIN,
     ROLE_TIMETABLE_OFFICER,
     require_roles,
@@ -152,7 +153,7 @@ def test_expired_invalid_and_inactive_token_rejected_with_401(sqlite_db, test_ap
     assert client.get("/auth/me", headers={"Authorization": f"Bearer {valid}"}).status_code == 401
 
 
-def test_permission_matrix_across_all_five_roles(sqlite_db, test_app) -> None:
+def test_permission_matrix_across_all_roles(sqlite_db, test_app) -> None:
     """Every role hits one dummy route per role; admin passes ONLY where listed."""
     db, _LocalSession, _eng = sqlite_db
     application, client = test_app
@@ -183,7 +184,7 @@ def test_permission_matrix_across_all_five_roles(sqlite_db, test_app) -> None:
         assert client.get(f"/dummy/{role}").status_code == 401
     assert client.get("/dummy/timetable_or_admin").status_code == 401
 
-    # Role matrix: each role gets 200 ONLY on its own route, 403 on all other 4 routes
+    # Role matrix: each role gets 200 ONLY on its own route, 403 on every other route
     for caller_role, token in tokens.items():
         headers = {"Authorization": f"Bearer {token}"}
         for route_role in ALL_ROLES:
@@ -203,7 +204,7 @@ def test_seed_users_creates_all_roles_and_is_idempotent(sqlite_db, monkeypatch) 
     monkeypatch.setenv("SEED_PASSWORD_ADMIN", "FixedAdminPass!99")
 
     first = seed_users(db)
-    assert len(first) == len(ALL_ROLES)
+    assert len(first) == len(SEEDED_ROLES)
     by_role = {role: pwd for _u, role, pwd in first}
     assert by_role["admin"] == "FixedAdminPass!99"
     assert all(pwd is not None and len(pwd) >= 12 for pwd in by_role.values())
@@ -216,6 +217,6 @@ def test_seed_users_creates_all_roles_and_is_idempotent(sqlite_db, monkeypatch) 
     assert computing is not None
     users_by_role = {u.role: u for u in db.scalars(select(User))}
     assert users_by_role[ROLE_TIMETABLE_OFFICER].faculty_id == computing.id
-    for role in ALL_ROLES:
+    for role in SEEDED_ROLES:
         if role != ROLE_TIMETABLE_OFFICER:
             assert users_by_role[role].faculty_id is None
