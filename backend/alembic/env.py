@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.core.db import Base
 import app.core.models  # noqa: F401 — register all core ORM models on Base.metadata
 import app.modules.timetable.models  # noqa: F401 — register timetable ORM models
+import app.modules.dorm.models  # noqa: F401 — register dorm ORM models
 
 config = context.config
 
