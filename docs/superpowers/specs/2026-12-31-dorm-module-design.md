@@ -2,7 +2,7 @@
 
 Date: 2026-12-31
 Owner: Estifanos Besfat (dorm module)
-Status: draft for owner approval
+Status: approved by owner 2026-12-31 (with proctor account management added)
 
 ## 1. Intent
 
@@ -65,6 +65,8 @@ From the RAD:
 - FR-D08: review with manual move, swap, assign and unassign, then approve and publish.
 - FR-D09 (as decided): portal export file and printable notice-board list.
 - FR-D10 and FR-D11: proctor occupancy verification and bed statuses.
+- Proctor account management by the dorm administrator: create, edit, assign blocks, reset the
+  password, deactivate (owner requirement).
 - Audit log entries for import commits, allocation runs, manual changes, approval, publication and
   verification.
 
@@ -108,8 +110,35 @@ the allocator is a pure function behind one interface and can be swapped for a s
   change and needs a teammate's review (CONTRIBUTING.md).
 - Which blocks a proctor covers is stored in the dorm module (`dorm_proctor_blocks`), not in core.
 - The existing seed script creates one user per role, so a `dorm_proctor` demo account appears
-  automatically. More proctor accounts are created with a dorm CLI command that uses core's
-  password hashing. A user-management screen is out of scope.
+  automatically.
+
+### Proctor account management (owner requirement, 2026-12-31)
+
+The dorm administrator (`dorm_officer`, and `admin`) manages proctor accounts from the dashboard:
+
+- **Create** a proctor: username, full name (stored in the dorm module's `dorm_proctors` profile
+  table), optional phone, and the blocks they cover. The system generates a temporary password and
+  shows it **once**, for the administrator to hand to the proctor. It is never stored in plain text
+  or shown again.
+- **List** proctors with their blocks, active state and last verification time.
+- **Edit** a proctor's full name, phone and **block assignment**. A proctor may cover several
+  blocks, and a block may have more than one proctor. A block with no proctor is flagged in the
+  inventory view.
+- **Reset password**: generates a new temporary password and shows it once.
+- **Deactivate or reactivate**. Core already refuses login and existing tokens for inactive users.
+  Accounts are never deleted, so their verification history keeps its author.
+
+Safety rules:
+
+- These routes create and change **only users with role `dorm_proctor`**. The dorm administrator
+  can't create, edit or see accounts with any other role. Tests prove this.
+- Usernames must be unique across all users.
+- Every create, edit, reset, deactivate and reactivate is written to the audit log (without the
+  password).
+- Passwords are hashed with core's `hash_password()`. The dorm module writes to the core `users`
+  table only through a small helper that forces `role = dorm_proctor`.
+- Proctors changing their own password is a core login feature and is out of scope here. Until it
+  exists, the administrator resets the password.
 
 ## 6. Data model
 
@@ -125,6 +154,8 @@ currently `0011`). Students are rows in the shared `students` table, upserted th
   `is_available`, `sort_order`. Unique (`block_id`, `code`).
 - `dorm_beds`: `id`, `room_id`, `label` (`1`..`n`), `is_available`. Unique (`room_id`, `label`).
   Beds are created from `capacity` when rooms are imported.
+- `dorm_proctors`: `user_id` (unique FK `users.id`), `full_name`, `phone`, timestamps. This is the
+  proctor profile. The login itself is the core `users` row.
 - `dorm_proctor_blocks`: `user_id`, `block_id`. Unique pair.
 
 **Per cycle**
@@ -313,7 +344,9 @@ All routes are under `/dorm`. Officer routes allow `dorm_officer` and `admin`. P
 `dorm_proctor` only.
 
 - Inventory: `GET /dorm/blocks` (with rooms, beds and status counts), inventory import
-  preview/confirm/cancel, `PATCH` room or bed availability, `GET/PUT /dorm/blocks/{id}/proctors`.
+  preview/confirm/cancel, `PATCH` room or bed availability.
+- Proctor accounts: `GET/POST /dorm/proctors`, `PATCH /dorm/proctors/{user_id}` (name, phone,
+  blocks), `POST /dorm/proctors/{user_id}/reset-password`, `/deactivate`, `/reactivate`.
 - Cycles: `GET/POST /dorm/cycles`, `GET /dorm/cycles/{id}`, `PATCH /dorm/cycles/{id}/settings`,
   student import preview/confirm/cancel.
 - Allocation: `POST /dorm/cycles/{id}/generate`, `GET /dorm/cycles/{id}/allocation` (per room, with
@@ -333,13 +366,16 @@ New pages live in `web/src/pages/dorm/`. They follow the existing design system 
 API client (`npm run gen:api` after the backend routes exist).
 
 1. **Dorm inventory**: import blocks and rooms with a preview, view blocks, rooms and beds, toggle
-   availability, assign proctors.
-2. **Allocation cycles**: create a cycle, import students with a preview, edit settings, generate.
-3. **Allocation review** (follows RAD figure 2.10): a summary line ("0 hard-rule violations,
+   availability. Blocks without a proctor are flagged.
+2. **Proctors**: list proctors, create one (with a show-once temporary password dialog), edit name,
+   phone and blocks (a multi-select of blocks), reset the
+   password, deactivate and reactivate.
+3. **Allocation cycles**: create a cycle, import students with a preview, edit settings, generate.
+4. **Allocation review** (follows RAD figure 2.10): a summary line ("0 hard-rule violations,
    4 warnings, 12 unplaced"), then a table per block with columns Room, Sex, Department(s), Batch,
    Assigned/Capacity and Status. A room detail panel offers move, swap, unassign and assign. Below
    are the unplaced list and buttons for approve, reopen, publish and export.
-4. **Proctor**: a phone-friendly list of my blocks, then rooms, then beds, with Present, Absent and
+5. **Proctor**: a phone-friendly list of my blocks, then rooms, then beds, with Present, Absent and
    Discrepancy buttons and a note field.
 
 The "Dormitory" item in the staff sidebar (currently "coming soon") becomes active for dorm roles.
@@ -361,6 +397,13 @@ review.
   refused, capacity reduction rules.
 - **API tests:** every route, role and permission failure, plus the lifecycle rules (no approve with
   violations, no edits after approval).
+- **Proctor account tests:**
+  - the dorm administrator creates, edits, resets and deactivates proctors,
+  - the temporary password is returned once and only its hash is stored,
+  - a deactivated proctor can't log in,
+  - the dorm administrator can't create or change users of any other role,
+  - a duplicate username is refused,
+  - audit entries contain no password.
 - **One end-to-end test:** import inventory → create cycle → import students → generate → manual
   move → approve → publish → proctor verify → export.
 - **Web:** Vitest tests per page, like the existing `w*.test.tsx` files.
