@@ -8,6 +8,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -21,14 +23,34 @@ from app.core.imports import (
 from app.core.imports import ImportBatch
 from app.core.roles import ROLE_ADMIN, ROLE_DORM_OFFICER, require_roles
 from app.core.security import CurrentUser
+from app.core.students import Student
 
-from . import inventory, proctors
-from .importers import INVENTORY_COLUMNS, DormInventoryImporter, inventory_conflicts
-from .schemas import AvailabilityPatch, DormNotFound, DormStateError, ProctorCreate, ProctorUpdate, raise_http
+from . import cycles, inventory, proctors, service
+from .importers import (
+    INVENTORY_COLUMNS,
+    STUDENT_COLUMNS,
+    DormInventoryImporter,
+    DormStudentsImporter,
+    inventory_conflicts,
+)
+from .models import EDITABLE_STATUSES, DormCycleStudent
+from .schemas import (
+    AvailabilityPatch,
+    CycleCreate,
+    DormNotFound,
+    DormStateError,
+    ProctorCreate,
+    ProctorUpdate,
+    StudentBed,
+    StudentRef,
+    SwapBody,
+    raise_http,
+)
 
 router = APIRouter(prefix="/dorm", tags=["dorm"])
 officer = require_roles(ROLE_ADMIN, ROLE_DORM_OFFICER)
 INVENTORY_KIND = DormInventoryImporter.kind
+STUDENTS_KIND = DormStudentsImporter.kind
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
@@ -211,3 +233,220 @@ def reactivate_proctor(user_id: int, user: CurrentUser = Depends(officer),
                        db: Session = Depends(get_db)) -> dict[str, Any]:
     _proctor_call(proctors.set_proctor_active, db, user_id, active=True, actor_id=user.id)
     return _proctor_out(db, user_id)
+
+
+# ------------------------------------------------------------------ cycles and the student list
+
+
+def _cycle(db: Session, cycle_id: int):
+    try:
+        return cycles.get_cycle(db, cycle_id)
+    except DormNotFound as exc:
+        raise_http(exc)
+
+
+def _dorm_call(db: Session, fn, *args, **kwargs):
+    """Run a service call, mapping dorm errors to 404/409 and rolling back on refusal."""
+    try:
+        return fn(*args, **kwargs)
+    except (DormNotFound, DormStateError) as exc:
+        db.rollback()
+        raise_http(exc)
+    except IntegrityError as exc:  # another officer changed the same rows at the same moment
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "Someone else changed this at the same time; reload and try again.") from exc
+
+
+@router.get("/cycles")
+def get_cycles(_user: CurrentUser = Depends(officer), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    return cycles.list_cycles(db)
+
+
+@router.post("/cycles", status_code=status.HTTP_201_CREATED)
+def post_cycle(body: CycleCreate, user: CurrentUser = Depends(officer),
+               db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        cycle = cycles.create_cycle(db, name=body.name, academic_year=body.academic_year,
+                                    semester=body.semester, actor_id=user.id)
+    except DormStateError as exc:
+        raise_http(exc)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    return cycles.serialize_cycle(db, cycle)
+
+
+@router.get("/cycles/{cycle_id}")
+def get_one_cycle(cycle_id: int, _user: CurrentUser = Depends(officer),
+                  db: Session = Depends(get_db)) -> dict[str, Any]:
+    return cycles.serialize_cycle(db, _cycle(db, cycle_id))
+
+
+@router.patch("/cycles/{cycle_id}/settings")
+def patch_cycle_settings(cycle_id: int, body: cycles.CycleSettings, user: CurrentUser = Depends(officer),
+                         db: Session = Depends(get_db)) -> dict[str, Any]:
+    cycle = _cycle(db, cycle_id)
+    changes = body.model_dump(include=body.model_fields_set)
+    _dorm_call(db, cycles.update_settings, db, cycle, changes, actor_id=user.id)
+    return cycles.serialize_cycle(db, cycle)
+
+
+@router.get("/cycles/{cycle_id}/students")
+def get_cycle_students(cycle_id: int, _user: CurrentUser = Depends(officer),
+                       db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    cycle = _cycle(db, cycle_id)
+    rows = db.execute(select(DormCycleStudent, Student).join(Student, Student.id == DormCycleStudent.student_pk)
+                      .where(DormCycleStudent.cycle_id == cycle.id)).all()
+    out = [{"cycle_student_id": cs.id, "student_id": st.student_id, "full_name": st.full_name, "sex": cs.sex,
+            "batch": cs.batch, "department": cs.department, "status": cs.status} for cs, st in rows]
+    return sorted(out, key=lambda s: s["student_id"])
+
+
+@router.get("/students/template")
+def students_template(_user: CurrentUser = Depends(officer)) -> StreamingResponse:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "students"
+    ws.append(list(STUDENT_COLUMNS))
+    ws.append(["BDU1601234", "Abebe Kebede", "M", "2016", "Software Engineering", "regular"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type=XLSX,
+                             headers={"Content-Disposition": 'attachment; filename="dorm_students_template.xlsx"'})
+
+
+def _cycle_batch(db: Session, cycle_id: int, batch_id: int) -> ImportBatch:
+    batch = db.get(ImportBatch, batch_id)
+    if (batch is None or batch.kind != STUDENTS_KIND
+            or int((batch.preview_payload or {}).get("cycle_id", -1)) != cycle_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Import batch {batch_id} not found for this cycle.")
+    return batch
+
+
+@router.post("/cycles/{cycle_id}/students/import/preview")
+async def students_preview(cycle_id: int, file: UploadFile = File(...), user: CurrentUser = Depends(officer),
+                           db: Session = Depends(get_db)) -> dict[str, Any]:
+    cycle = _cycle(db, cycle_id)
+    if cycle.status not in EDITABLE_STATUSES:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"This cycle is {cycle.status}; its student list can't change.")
+    raw = await file.read()
+    try:
+        result = create_preview(db, kind=STUDENTS_KIND, file_bytes=raw,
+                                filename=file.filename or "", uploaded_by=user.id)
+    except UploadLimitError as exc:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    batch = db.get(ImportBatch, result["batch_id"])
+    batch.preview_payload = {**(batch.preview_payload or {}), "cycle_id": cycle.id, "preview_status": cycle.status}
+    db.commit()
+    return {**result, "cycle_id": cycle.id, "resets_allocation": cycle.status == "generated"}
+
+
+@router.post("/cycles/{cycle_id}/students/import/{batch_id}/confirm")
+def students_confirm(cycle_id: int, batch_id: int, user: CurrentUser = Depends(officer),
+                     db: Session = Depends(get_db)) -> dict[str, Any]:
+    _cycle(db, cycle_id)
+    batch = db.get(ImportBatch, batch_id)
+    if batch is not None and batch.kind == STUDENTS_KIND and batch.status != "preview":
+        # committed/cancelled/expired batches no longer carry their cycle; core answers 409/410
+        pass
+    else:
+        _cycle_batch(db, cycle_id, batch_id)
+    try:
+        return confirm_preview(db, batch_id=batch_id, actor_id=user.id, expected_kind=STUDENTS_KIND)
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except PreviewExpiredError as exc:
+        raise HTTPException(status.HTTP_410_GONE, str(exc)) from exc
+    except ValueError as exc:  # includes DormStateError
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
+@router.post("/cycles/{cycle_id}/students/import/{batch_id}/cancel")
+def students_cancel(cycle_id: int, batch_id: int, user: CurrentUser = Depends(officer),
+                    db: Session = Depends(get_db)) -> dict[str, Any]:
+    _cycle(db, cycle_id)
+    batch = db.get(ImportBatch, batch_id)
+    if not (batch is not None and batch.kind == STUDENTS_KIND and batch.status != "preview"):
+        _cycle_batch(db, cycle_id, batch_id)
+    try:
+        return cancel_preview(db, batch_id=batch_id, actor_id=user.id, expected_kind=STUDENTS_KIND)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
+# ------------------------------------------------------------------ allocation runs and review
+
+
+@router.post("/cycles/{cycle_id}/generate")
+def generate(cycle_id: int, user: CurrentUser = Depends(officer), db: Session = Depends(get_db)) -> dict[str, Any]:
+    cycle = _cycle(db, cycle_id)
+    return _dorm_call(db, service.run_generation, db, cycle, actor_id=user.id)
+
+
+@router.get("/cycles/{cycle_id}/allocation")
+def allocation_view(cycle_id: int, _user: CurrentUser = Depends(officer),
+                    db: Session = Depends(get_db)) -> dict[str, Any]:
+    return service.build_allocation_view(db, _cycle(db, cycle_id))
+
+
+@router.get("/cycles/{cycle_id}/unplaced")
+def unplaced(cycle_id: int, _user: CurrentUser = Depends(officer),
+             db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    return service.list_unplaced(db, _cycle(db, cycle_id))
+
+
+@router.post("/cycles/{cycle_id}/move")
+def move(cycle_id: int, body: StudentBed, user: CurrentUser = Depends(officer),
+         db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _dorm_call(db, service.move_student, db, _cycle(db, cycle_id), cycle_student_id=body.cycle_student_id,
+                      bed_id=body.bed_id, actor_id=user.id)
+
+
+@router.post("/cycles/{cycle_id}/swap")
+def swap(cycle_id: int, body: SwapBody, user: CurrentUser = Depends(officer),
+         db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _dorm_call(db, service.swap_students, db, _cycle(db, cycle_id), first_id=body.first_id,
+                      second_id=body.second_id, actor_id=user.id)
+
+
+@router.post("/cycles/{cycle_id}/unassign")
+def unassign(cycle_id: int, body: StudentRef, user: CurrentUser = Depends(officer),
+             db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _dorm_call(db, service.unassign_student, db, _cycle(db, cycle_id),
+                      cycle_student_id=body.cycle_student_id, actor_id=user.id)
+
+
+@router.post("/cycles/{cycle_id}/assign")
+def assign(cycle_id: int, body: StudentBed, user: CurrentUser = Depends(officer),
+           db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _dorm_call(db, service.assign_student, db, _cycle(db, cycle_id), cycle_student_id=body.cycle_student_id,
+                      bed_id=body.bed_id, actor_id=user.id)
+
+
+# ------------------------------------------------------------------ lifecycle
+
+
+@router.post("/cycles/{cycle_id}/approve")
+def approve(cycle_id: int, user: CurrentUser = Depends(officer), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _dorm_call(db, service.approve_cycle, db, _cycle(db, cycle_id), actor_id=user.id)
+
+
+@router.post("/cycles/{cycle_id}/reopen")
+def reopen(cycle_id: int, user: CurrentUser = Depends(officer), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _dorm_call(db, service.reopen_cycle, db, _cycle(db, cycle_id), actor_id=user.id)
+
+
+@router.post("/cycles/{cycle_id}/publish")
+def publish(cycle_id: int, close_previous: bool = Query(default=False), user: CurrentUser = Depends(officer),
+            db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _dorm_call(db, service.publish_cycle, db, _cycle(db, cycle_id), actor_id=user.id,
+                      close_previous=close_previous)
+
+
+@router.post("/cycles/{cycle_id}/close")
+def close(cycle_id: int, user: CurrentUser = Depends(officer), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _dorm_call(db, service.close_cycle, db, _cycle(db, cycle_id), actor_id=user.id)

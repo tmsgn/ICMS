@@ -93,3 +93,57 @@ def allocate_bed(db: Session, bed_id: int, *, status: str = "draft", sex: str = 
     db.add(DormAllocation(cycle_id=cycle.id, cycle_student_id=cs.id, bed_id=bed_id, basis="grouped"))
     db.commit()
     return cycle.id
+
+
+INVENTORY_HEADER = ["block_code", "block_name", "sex", "room", "floor", "capacity", "available"]
+STUDENT_HEADER = ["student_id", "full_name", "sex", "batch", "department", "status"]
+_student_ids = count(1)
+
+
+def upload(client, url: str, header: list, rows: list, headers: dict):
+    files = {"file": ("upload.xlsx", xlsx_bytes([header, *rows]), "application/octet-stream")}
+    return client.post(url, files=files, headers=headers)
+
+
+def import_inventory(client, headers: dict, rows: list) -> None:
+    prev = upload(client, "/dorm/inventory/import/preview", INVENTORY_HEADER, rows, headers)
+    assert prev.status_code == 200, prev.text
+    conf = client.post(f"/dorm/inventory/import/{prev.json()['batch_id']}/confirm", headers=headers)
+    assert conf.status_code == 200, conf.text
+
+
+def import_students(client, headers: dict, cycle_id: int, rows: list):
+    prev = upload(client, f"/dorm/cycles/{cycle_id}/students/import/preview", STUDENT_HEADER, rows, headers)
+    assert prev.status_code == 200, prev.text
+    conf = client.post(f"/dorm/cycles/{cycle_id}/students/import/{prev.json()['batch_id']}/confirm",
+                       headers=headers)
+    return prev.json(), conf
+
+
+def students(n: int, sex: str, batch: str, dept: str, *, status: str | None = None) -> list[list]:
+    """``n`` student rows with fresh, increasing IDs."""
+    out = []
+    for _ in range(n):
+        i = next(_student_ids)
+        out.append([f"BDU16{i:05d}", f"{dept} Student {i}", sex, batch, dept, status])
+    return out
+
+
+def new_cycle(client, headers: dict, name: str | None = None) -> int:
+    resp = client.post("/dorm/cycles", json={"name": name or f"Cycle {next(_cycle_names)}",
+                                             "academic_year": "2019", "semester": "1"}, headers=headers)
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+def seeded_cycle(client, headers: dict, inventory_rows: list, student_rows: list, *,
+                 generate: bool = False) -> int:
+    """Inventory + a cycle with its student list, built through the routes; optionally generated."""
+    import_inventory(client, headers, inventory_rows)
+    cycle_id = new_cycle(client, headers)
+    _prev, conf = import_students(client, headers, cycle_id, student_rows)
+    assert conf.status_code == 200, conf.text
+    if generate:
+        resp = client.post(f"/dorm/cycles/{cycle_id}/generate", headers=headers)
+        assert resp.status_code == 200, resp.text
+    return cycle_id

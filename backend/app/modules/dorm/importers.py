@@ -4,15 +4,27 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.imports import ImportBatch, ImportIssue, register_importer
 from app.core.roles import ROLE_ADMIN, ROLE_DORM_OFFICER
+from app.core.student_id import normalise as normalise_student_id
+from app.core.students import StudentRepository
 
 from .allocator import natural_key
 from .inventory import LOCKED_STATUSES, active_allocation_bed_ids, allocated_bed_ids, history_bed_ids
-from .models import DEFAULT_ROOM_CAPACITY, DormBed, DormBlock, DormProctorBlock, DormRoom
+from .models import (
+    DEFAULT_ROOM_CAPACITY,
+    EDITABLE_STATUSES,
+    DormAllocation,
+    DormBed,
+    DormBlock,
+    DormCycle,
+    DormCycleStudent,
+    DormProctorBlock,
+    DormRoom,
+)
 from .parsing import cell_text, parse_positive_int, parse_sex, parse_yes_no, read_sheet
 
 INVENTORY_COLUMNS = ("block_code", "block_name", "sex", "room", "floor", "capacity", "available")
@@ -278,3 +290,91 @@ class DormInventoryImporter:
 
 
 register_importer(DormInventoryImporter())
+
+
+# ------------------------------------------------------------------ per-cycle student list
+
+STUDENT_COLUMNS = ("student_id", "full_name", "sex", "batch", "department", "status")
+STUDENT_REQUIRED = ("student_id", "full_name", "sex", "batch", "department")
+_STATUSES = {"regular": "regular", "excluded": "excluded"}
+
+
+class DormStudentsImporter:
+    """A cycle's student list. Uploaded through ``/dorm/cycles/{id}/students/import``."""
+
+    kind = "dorm_students"
+    allowed_roles: tuple[str, ...] = (ROLE_ADMIN, ROLE_DORM_OFFICER)
+
+    def parse(self, file_bytes: bytes, filename: str) -> list[dict[str, Any]]:
+        return read_sheet(file_bytes, filename, STUDENT_REQUIRED)
+
+    def validate(self, row: dict[str, Any]) -> list[ImportIssue]:
+        num = int(row.get("_row", 0))
+        issues: list[ImportIssue] = []
+        clean: dict[str, Any] = {"_row": num}
+        try:
+            clean["student_id"] = normalise_student_id(row.get("student_id"))
+        except ValueError as exc:
+            clean["student_id"] = None
+            issues.append(ImportIssue(num, "student_id", str(exc)))
+        # limits follow the shared students table (name 200, department 150) and dorm batch (32)
+        for column, limit in (("full_name", 200), ("batch", 32), ("department", 150)):
+            clean[column] = cell_text(row.get(column))
+            if clean[column] is None:
+                issues.append(ImportIssue(num, column, f"{column.replace('_', ' ').capitalize()} is required."))
+            elif len(clean[column]) > limit:
+                issues.append(ImportIssue(num, column, f"Too long ({limit} characters at most)."))
+        try:
+            clean["sex"] = parse_sex(row.get("sex"))
+        except ValueError as exc:
+            issues.append(ImportIssue(num, "sex", str(exc)))
+        status = (cell_text(row.get("status")) or "regular").casefold()
+        if status not in _STATUSES:
+            issues.append(ImportIssue(num, "status", "Status must be regular or excluded."))
+        clean["status"] = _STATUSES.get(status, "regular")
+        row.clear()
+        row.update(clean)
+        return issues
+
+    def row_key(self, row: dict[str, Any]) -> str | None:
+        return row.get("student_id")
+
+    def apply(self, db: Session, rows: list[dict[str, Any]], batch: ImportBatch, *,
+              allow_delete: bool = False) -> dict[str, Any]:
+        del allow_delete
+        from .schemas import DormStateError
+
+        cycle_id = (batch.preview_payload or {}).get("cycle_id")
+        if cycle_id is None:
+            raise ValueError("Student lists must be uploaded from a dorm cycle.")
+        cycle = db.get(DormCycle, int(cycle_id))
+        if cycle is None:
+            raise ValueError("The cycle for this upload no longer exists.")
+        if cycle.status not in EDITABLE_STATUSES:
+            raise DormStateError(f"This cycle is {cycle.status}; its student list can't change.")
+        if (batch.preview_payload or {}).get("preview_status") == "draft" and cycle.status == "generated":
+            raise DormStateError("The cycle was generated after this preview, so confirming would clear that "
+                                 "allocation. Upload the file again to see the warning first.")
+        cleared = cycle.status == "generated"
+        if cleared:
+            db.execute(delete(DormAllocation).where(DormAllocation.cycle_id == cycle.id))
+            cycle.status = "draft"
+            cycle.last_run = None
+        db.execute(delete(DormCycleStudent).where(DormCycleStudent.cycle_id == cycle.id))
+        db.flush()
+        regular = excluded = 0
+        for row in rows:
+            student, _outcome = StudentRepository.upsert(db, student_id=row["student_id"],
+                                                         full_name=row["full_name"], department=row["department"])
+            db.add(DormCycleStudent(cycle_id=cycle.id, student_pk=student.id, sex=row["sex"],
+                                    batch=row["batch"], department=row["department"], status=row["status"]))
+            if row["status"] == "excluded":
+                excluded += 1
+            else:
+                regular += 1
+        db.flush()
+        return {"students": regular + excluded, "regular": regular, "excluded": excluded,
+                "allocation_cleared": cleared}
+
+
+register_importer(DormStudentsImporter())
