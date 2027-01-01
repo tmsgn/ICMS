@@ -1,7 +1,7 @@
 """add dorm module tables (dorm_*)
 
-Revision ID: 0011_dorm_tables
-Revises: 0010_class_engine_gaps
+Revision ID: 0012_dorm_tables
+Revises: 0011_mid_final_exam_schedules
 Create Date: 2026-12-31
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0011_dorm_tables"
-down_revision: Union[str, None] = "0010_class_engine_gaps"
+revision: str = "0012_dorm_tables"
+down_revision: Union[str, None] = "0011_mid_final_exam_schedules"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

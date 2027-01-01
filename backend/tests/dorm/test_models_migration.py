@@ -56,7 +56,7 @@ def test_alembic_upgrade_creates_dorm_tables_and_downgrade_removes_them(tmp_path
         assert {"uq_dorm_alloc_cycle_bed", "uq_dorm_alloc_cycle_student"} <= uniques
     finally:
         engine.dispose()
-    _alembic(db_file, "downgrade", "0010_class_engine_gaps")
+    _alembic(db_file, "downgrade", "0011_mid_final_exam_schedules")
     engine = create_engine(f"sqlite:///{db_file.as_posix()}")
     try:
         assert not DORM_TABLES & set(inspect(engine).get_table_names())
