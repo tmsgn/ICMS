@@ -26,7 +26,15 @@ export function LoginPage() {
     try {
       const user = await login(username.trim(), password);
       const canTimetable = user.role === "admin" || user.role === "timetable_officer";
-      navigate(canTimetable ? "/staff/timetable/terms" : "/staff/home", { replace: true });
+      const home =
+        user.role === "dorm_officer"
+          ? "/staff/dorm/cycles"
+          : user.role === "dorm_proctor"
+            ? "/staff/dorm/proctor"
+            : canTimetable
+              ? "/staff/timetable/terms"
+              : "/staff/home";
+      navigate(home, { replace: true });
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);

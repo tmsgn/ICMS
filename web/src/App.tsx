@@ -15,8 +15,15 @@ import { TermsImportsPage } from "./pages/TermsImportsPage";
 import { TimetableSettingsPage } from "./pages/TimetableSettingsPage";
 import { VersionViewerPage } from "./pages/VersionViewerPage";
 import { UserRole } from "./api/client";
+import { DormCyclesPage } from "./pages/dorm/DormCyclesPage";
+import { DormInventoryPage } from "./pages/dorm/DormInventoryPage";
+import { DormProctorPage } from "./pages/dorm/DormProctorPage";
+import { DormProctorsPage } from "./pages/dorm/DormProctorsPage";
+import { DormReviewPage } from "./pages/dorm/DormReviewPage";
 
 const TIMETABLE_ROLES: UserRole[] = ["admin", "timetable_officer"];
+const DORM_ROLES: UserRole[] = ["admin", "dorm_officer"];
+const DORM_PROCTOR_ROLES: UserRole[] = ["dorm_proctor"];
 
 export function AppRoutes() {
   return (
@@ -74,6 +81,46 @@ export function AppRoutes() {
           element={
             <ProtectedRoute allowedRoles={TIMETABLE_ROLES}>
               <TimetableSettingsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="dorm/inventory"
+          element={
+            <ProtectedRoute allowedRoles={DORM_ROLES}>
+              <DormInventoryPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="dorm/proctors"
+          element={
+            <ProtectedRoute allowedRoles={DORM_ROLES}>
+              <DormProctorsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="dorm/cycles"
+          element={
+            <ProtectedRoute allowedRoles={DORM_ROLES}>
+              <DormCyclesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="dorm/cycles/:cycleId"
+          element={
+            <ProtectedRoute allowedRoles={DORM_ROLES}>
+              <DormReviewPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="dorm/proctor"
+          element={
+            <ProtectedRoute allowedRoles={DORM_PROCTOR_ROLES}>
+              <DormProctorPage />
             </ProtectedRoute>
           }
         />

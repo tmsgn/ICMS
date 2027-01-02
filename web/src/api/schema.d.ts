@@ -732,7 +732,7 @@ export interface paths {
         put?: never;
         /**
          * Validate Bdu Exam Sheet
-         * @description Validate a BDU flat mid-exam Excel sheet (read-only by default; optionally saves as a draft version).
+         * @description Validate a BDU flat mid/final exam Excel sheet (read-only by default; optionally saves as a draft version).
          */
         post: operations["validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post"];
         delete?: never;
@@ -750,12 +750,32 @@ export interface paths {
         };
         /**
          * Get Term Exams Setup
-         * @description Return the saved exam setup (days, slots, invigilators, exams) for a term.
+         * @description Return the saved exam setup (days, slots, invigilators, exams, policy) for ``exam_kind``.
          */
         get: operations["get_term_exams_setup_timetable_terms__term_id__exams_setup_get"];
         put?: never;
         /** Setup Term Exams */
         post: operations["setup_term_exams_timetable_terms__term_id__exams_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/timetable/terms/{term_id}/exams/common-group-time": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Common Group Exam Time
+         * @description Assign one officer-chosen exam time slot to every exam in a cross-year common group.
+         */
+        post: operations["set_common_group_exam_time_timetable_terms__term_id__exams_common_group_time_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1017,6 +1037,671 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dorm/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Blocks */
+        get: operations["get_blocks_dorm_blocks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/inventory/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inventory Template */
+        get: operations["inventory_template_dorm_inventory_template_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/inventory/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inventory Preview */
+        post: operations["inventory_preview_dorm_inventory_import_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/inventory/import/{batch_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inventory Confirm */
+        post: operations["inventory_confirm_dorm_inventory_import__batch_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/inventory/import/{batch_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inventory Cancel */
+        post: operations["inventory_cancel_dorm_inventory_import__batch_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/rooms/{room_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Room */
+        patch: operations["patch_room_dorm_rooms__room_id__patch"];
+        trace?: never;
+    };
+    "/dorm/beds/{bed_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Bed */
+        patch: operations["patch_bed_dorm_beds__bed_id__patch"];
+        trace?: never;
+    };
+    "/dorm/proctors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Proctors */
+        get: operations["get_proctors_dorm_proctors_get"];
+        put?: never;
+        /** Post Proctor */
+        post: operations["post_proctor_dorm_proctors_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/proctors/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Proctor */
+        patch: operations["patch_proctor_dorm_proctors__user_id__patch"];
+        trace?: never;
+    };
+    "/dorm/proctors/{user_id}/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Proctor */
+        post: operations["reset_proctor_dorm_proctors__user_id__reset_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/proctors/{user_id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deactivate Proctor */
+        post: operations["deactivate_proctor_dorm_proctors__user_id__deactivate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/proctors/{user_id}/reactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reactivate Proctor */
+        post: operations["reactivate_proctor_dorm_proctors__user_id__reactivate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cycles */
+        get: operations["get_cycles_dorm_cycles_get"];
+        put?: never;
+        /** Post Cycle */
+        post: operations["post_cycle_dorm_cycles_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get One Cycle */
+        get: operations["get_one_cycle_dorm_cycles__cycle_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Cycle Settings */
+        patch: operations["patch_cycle_settings_dorm_cycles__cycle_id__settings_patch"];
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/students": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cycle Students */
+        get: operations["get_cycle_students_dorm_cycles__cycle_id__students_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/students/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Students Template */
+        get: operations["students_template_dorm_students_template_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/students/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Students Preview */
+        post: operations["students_preview_dorm_cycles__cycle_id__students_import_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/students/import/{batch_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Students Confirm */
+        post: operations["students_confirm_dorm_cycles__cycle_id__students_import__batch_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/students/import/{batch_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Students Cancel */
+        post: operations["students_cancel_dorm_cycles__cycle_id__students_import__batch_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate */
+        post: operations["generate_dorm_cycles__cycle_id__generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/allocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Allocation View */
+        get: operations["allocation_view_dorm_cycles__cycle_id__allocation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/unplaced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Unplaced */
+        get: operations["unplaced_dorm_cycles__cycle_id__unplaced_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move */
+        post: operations["move_dorm_cycles__cycle_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/swap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Swap */
+        post: operations["swap_dorm_cycles__cycle_id__swap_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/unassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unassign */
+        post: operations["unassign_dorm_cycles__cycle_id__unassign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Assign */
+        post: operations["assign_dorm_cycles__cycle_id__assign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve */
+        post: operations["approve_dorm_cycles__cycle_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen */
+        post: operations["reopen_dorm_cycles__cycle_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish */
+        post: operations["publish_dorm_cycles__cycle_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close */
+        post: operations["close_dorm_cycles__cycle_id__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/verification-progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verification Progress */
+        get: operations["verification_progress_dorm_cycles__cycle_id__verification_progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/export/portal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Portal */
+        get: operations["export_portal_dorm_cycles__cycle_id__export_portal_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/export/unplaced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Unplaced */
+        get: operations["export_unplaced_dorm_cycles__cycle_id__export_unplaced_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/cycles/{cycle_id}/export/notice-board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Notice Board */
+        get: operations["export_notice_board_dorm_cycles__cycle_id__export_notice_board_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/proctor/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Blocks */
+        get: operations["my_blocks_dorm_proctor_blocks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/proctor/blocks/{block_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Block */
+        get: operations["my_block_dorm_proctor_blocks__block_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/proctor/beds/{bed_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Bed */
+        post: operations["verify_bed_dorm_proctor_beds__bed_id__verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dorm/proctor/notice-board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Notice Board */
+        get: operations["my_notice_board_dorm_proctor_notice_board_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -1038,6 +1723,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AvailabilityPatch */
+        AvailabilityPatch: {
+            /** Is Available */
+            is_available: boolean;
+        };
+        /** Body_inventory_preview_dorm_inventory_import_preview_post */
+        Body_inventory_preview_dorm_inventory_import_preview_post: {
+            /** File */
+            file: string;
+        };
         /** Body_preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post */
         Body_preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post: {
             /** File */
@@ -1053,10 +1748,24 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_students_preview_dorm_cycles__cycle_id__students_import_preview_post */
+        Body_students_preview_dorm_cycles__cycle_id__students_import_preview_post: {
+            /** File */
+            file: string;
+        };
         /** Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post */
         Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post: {
             /** File */
             file: string;
+        };
+        /** CommonGroupTimeRequest */
+        CommonGroupTimeRequest: {
+            /** Common Group */
+            common_group: string;
+            /** Slot Code */
+            slot_code: string;
+            /** Exam Kind */
+            exam_kind?: ("mid" | "final") | null;
         };
         /** ConfirmImportRequest */
         ConfirmImportRequest: {
@@ -1102,6 +1811,38 @@ export interface components {
             /** Faculty Id */
             faculty_id?: number | null;
         };
+        /** CycleCreate */
+        CycleCreate: {
+            /** Name */
+            name: string;
+            /** Academic Year */
+            academic_year: string;
+            /** Semester */
+            semester: string;
+        };
+        /** CycleSettings */
+        CycleSettings: {
+            /**
+             * Batch Order
+             * @default []
+             */
+            batch_order: string[];
+            /**
+             * Department Order
+             * @default []
+             */
+            department_order: string[];
+            /**
+             * Fresh Block Per Batch
+             * @default true
+             */
+            fresh_block_per_batch: boolean;
+            /**
+             * Allow Batch Overflow
+             * @default true
+             */
+            allow_batch_overflow: boolean;
+        };
         /** ExamInvigilatorIn */
         ExamInvigilatorIn: {
             /** Name */
@@ -1137,6 +1878,16 @@ export interface components {
             fixed_day?: string | null;
             /** Fixed Slot Code */
             fixed_slot_code?: string | null;
+            /**
+             * Rest Day Exception
+             * @default false
+             */
+            rest_day_exception: boolean;
+            /**
+             * Rest Day Exception Reason
+             * @default
+             */
+            rest_day_exception_reason: string;
         };
         /** ExamMoveRequest */
         ExamMoveRequest: {
@@ -1153,11 +1904,42 @@ export interface components {
              * @default false
              */
             move_common_group: boolean;
+            /**
+             * Allow Rest Day Exception
+             * @default false
+             */
+            allow_rest_day_exception: boolean;
+            /**
+             * Allow Time Exception
+             * @default false
+             */
+            allow_time_exception: boolean;
+            /**
+             * Exception Reason
+             * @default
+             */
+            exception_reason: string;
         };
         /** ExamSetupRequest */
         ExamSetupRequest: {
+            /** Exam Kind */
+            exam_kind?: ("mid" | "final") | null;
             /** Exam Days */
             exam_days?: string[];
+            /** Exam Duration Minutes */
+            exam_duration_minutes?: number | null;
+            /** Min Rest Days */
+            min_rest_days?: number | null;
+            /** Min Rest Days Hard */
+            min_rest_days_hard?: boolean | null;
+            /** Year Usual Slots */
+            year_usual_slots?: {
+                [key: string]: string;
+            } | null;
+            /** Program Year Usual Slots */
+            program_year_usual_slots?: {
+                [key: string]: string;
+            } | null;
             /** Slots */
             slots: components["schemas"]["ExamSlotIn"][];
             /** Invigilators */
@@ -1179,6 +1961,8 @@ export interface components {
             start_minute?: number | null;
             /** Duration Minutes */
             duration_minutes?: number | null;
+            /** Is Exception Only */
+            is_exception_only?: boolean | null;
         };
         /** ExamSwapRequest */
         ExamSwapRequest: {
@@ -1186,9 +1970,26 @@ export interface components {
             exam_code_a: string;
             /** Exam Code B */
             exam_code_b: string;
+            /**
+             * Allow Rest Day Exception
+             * @default false
+             */
+            allow_rest_day_exception: boolean;
+            /**
+             * Allow Time Exception
+             * @default false
+             */
+            allow_time_exception: boolean;
+            /**
+             * Exception Reason
+             * @default
+             */
+            exception_reason: string;
         };
         /** FromOfferingsConfirmRequest */
         FromOfferingsConfirmRequest: {
+            /** Exam Kind */
+            exam_kind?: ("mid" | "final") | null;
             /** Excluded Codes */
             excluded_codes?: string[];
             /** Common Group Overrides */
@@ -1207,6 +2008,10 @@ export interface components {
             fixed_slot_overrides?: {
                 [key: string]: string | null;
             };
+            /** Common Group Slot Choices */
+            common_group_slot_choices?: {
+                [key: string]: string;
+            };
         };
         /** GenerateRequest */
         GenerateRequest: {
@@ -1214,6 +2019,8 @@ export interface components {
             time_limit_seconds?: number | null;
             /** Random Seed */
             random_seed?: number | null;
+            /** Exam Kind */
+            exam_kind?: ("mid" | "final") | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1290,6 +2097,51 @@ export interface components {
             partner_start_block?: string | null;
             /** Expected Last Modified */
             expected_last_modified?: string | null;
+        };
+        /** ProctorCreate */
+        ProctorCreate: {
+            /** Username */
+            username: string;
+            /** Full Name */
+            full_name: string;
+            /** Phone */
+            phone?: string | null;
+            /**
+             * Block Ids
+             * @default []
+             */
+            block_ids: number[];
+        };
+        /**
+         * ProctorUpdate
+         * @description Only the fields sent change; send ``phone: null`` to clear the phone.
+         */
+        ProctorUpdate: {
+            /** Full Name */
+            full_name?: string | null;
+            /** Phone */
+            phone?: string | null;
+            /** Block Ids */
+            block_ids?: number[] | null;
+        };
+        /** StudentBed */
+        StudentBed: {
+            /** Cycle Student Id */
+            cycle_student_id: number;
+            /** Bed Id */
+            bed_id: number;
+        };
+        /** StudentRef */
+        StudentRef: {
+            /** Cycle Student Id */
+            cycle_student_id: number;
+        };
+        /** SwapBody */
+        SwapBody: {
+            /** First Id */
+            first_id: number;
+            /** Second Id */
+            second_id: number;
         };
         /** SwapRequest */
         SwapRequest: {
@@ -1407,7 +2259,7 @@ export interface components {
             exam_duration_minutes: number;
             /**
              * W Exam Room Stability
-             * @default 30
+             * @default 100
              */
             w_exam_room_stability: number;
             /**
@@ -1430,6 +2282,14 @@ export interface components {
              * @default true
              */
             use_ethiopian_clock: boolean;
+            /** Year Usual Slots */
+            year_usual_slots?: {
+                [key: string]: string;
+            };
+            /** Program Year Usual Slots */
+            program_year_usual_slots?: {
+                [key: string]: string;
+            };
         };
         /** TermSettingsResponse */
         TermSettingsResponse: {
@@ -1480,6 +2340,14 @@ export interface components {
             seating_ratio?: number | null;
             /** Use Ethiopian Clock */
             use_ethiopian_clock?: boolean | null;
+            /** Year Usual Slots */
+            year_usual_slots?: {
+                [key: string]: string;
+            } | null;
+            /** Program Year Usual Slots */
+            program_year_usual_slots?: {
+                [key: string]: string;
+            } | null;
         };
         /** UndoRedoRequest */
         UndoRedoRequest: {
@@ -1498,6 +2366,16 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** VerifyBody */
+        VerifyBody: {
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "present" | "absent" | "discrepancy";
+            /** Note */
+            note?: string | null;
         };
     };
     responses: never;
@@ -2200,6 +3078,7 @@ export interface operations {
         parameters: {
             query?: {
                 schedule_type?: string;
+                exam_kind?: ("mid" | "final") | null;
             };
             header?: never;
             path: {
@@ -2736,7 +3615,9 @@ export interface operations {
     };
     preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post: {
         parameters: {
-            query?: never;
+            query?: {
+                exam_kind?: "mid" | "final";
+            };
             header?: never;
             path: {
                 term_id: number;
@@ -2775,6 +3656,7 @@ export interface operations {
         parameters: {
             query?: {
                 allow_delete?: boolean;
+                exam_kind?: ("mid" | "final") | null;
             };
             header?: never;
             path: {
@@ -2843,7 +3725,9 @@ export interface operations {
     };
     preview_exams_from_offerings_timetable_terms__term_id__exams_from_offerings_preview_post: {
         parameters: {
-            query?: never;
+            query?: {
+                exam_kind?: "mid" | "final";
+            };
             header?: never;
             path: {
                 term_id: number;
@@ -2878,6 +3762,7 @@ export interface operations {
         parameters: {
             query?: {
                 allow_delete?: boolean;
+                exam_kind?: "mid" | "final";
             };
             header?: never;
             path: {
@@ -2918,6 +3803,9 @@ export interface operations {
             query?: {
                 save_as_draft?: boolean;
                 duration_minutes?: number | null;
+                exam_kind?: "mid" | "final";
+                period_start?: string | null;
+                period_end?: string | null;
             };
             header?: never;
             path: {
@@ -2955,7 +3843,9 @@ export interface operations {
     };
     get_term_exams_setup_timetable_terms__term_id__exams_setup_get: {
         parameters: {
-            query?: never;
+            query?: {
+                exam_kind?: "mid" | "final";
+            };
             header?: never;
             path: {
                 term_id: number;
@@ -2988,7 +3878,9 @@ export interface operations {
     };
     setup_term_exams_timetable_terms__term_id__exams_setup_post: {
         parameters: {
-            query?: never;
+            query?: {
+                exam_kind?: ("mid" | "final") | null;
+            };
             header?: never;
             path: {
                 term_id: number;
@@ -3023,9 +3915,50 @@ export interface operations {
             };
         };
     };
+    set_common_group_exam_time_timetable_terms__term_id__exams_common_group_time_post: {
+        parameters: {
+            query?: {
+                exam_kind?: ("mid" | "final") | null;
+            };
+            header?: never;
+            path: {
+                term_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommonGroupTimeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     start_exam_generation_timetable_terms__term_id__exams_generate_post: {
         parameters: {
-            query?: never;
+            query?: {
+                exam_kind?: ("mid" | "final") | null;
+            };
             header?: never;
             path: {
                 term_id: number;
@@ -3328,7 +4261,9 @@ export interface operations {
     };
     list_public_exam_faculties_public_timetable_exams_faculties_get: {
         parameters: {
-            query?: never;
+            query?: {
+                exam_kind?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3344,6 +4279,15 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3424,6 +4368,7 @@ export interface operations {
             query?: {
                 term_id?: number | null;
                 faculty_code?: string | null;
+                exam_kind?: string | null;
             };
             header?: never;
             path?: never;
@@ -3458,6 +4403,7 @@ export interface operations {
             query?: {
                 term_id?: number | null;
                 faculty_code?: string | null;
+                exam_kind?: string | null;
             };
             header?: never;
             path: {
@@ -3486,6 +4432,1322 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_blocks_dorm_blocks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+        };
+    };
+    inventory_template_dorm_inventory_template_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    inventory_preview_dorm_inventory_import_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_inventory_preview_dorm_inventory_import_preview_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inventory_confirm_dorm_inventory_import__batch_id__confirm_post: {
+        parameters: {
+            query?: {
+                allow_delete?: boolean;
+            };
+            header?: never;
+            path: {
+                batch_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inventory_cancel_dorm_inventory_import__batch_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_room_dorm_rooms__room_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                room_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvailabilityPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_bed_dorm_beds__bed_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bed_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvailabilityPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_proctors_dorm_proctors_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+        };
+    };
+    post_proctor_dorm_proctors_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProctorCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_proctor_dorm_proctors__user_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProctorUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_proctor_dorm_proctors__user_id__reset_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deactivate_proctor_dorm_proctors__user_id__deactivate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reactivate_proctor_dorm_proctors__user_id__reactivate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cycles_dorm_cycles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+        };
+    };
+    post_cycle_dorm_cycles_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CycleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_one_cycle_dorm_cycles__cycle_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_cycle_settings_dorm_cycles__cycle_id__settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CycleSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cycle_students_dorm_cycles__cycle_id__students_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    students_template_dorm_students_template_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    students_preview_dorm_cycles__cycle_id__students_import_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_students_preview_dorm_cycles__cycle_id__students_import_preview_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    students_confirm_dorm_cycles__cycle_id__students_import__batch_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+                batch_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    students_cancel_dorm_cycles__cycle_id__students_import__batch_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+                batch_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_dorm_cycles__cycle_id__generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    allocation_view_dorm_cycles__cycle_id__allocation_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unplaced_dorm_cycles__cycle_id__unplaced_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_dorm_cycles__cycle_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudentBed"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    swap_dorm_cycles__cycle_id__swap_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwapBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unassign_dorm_cycles__cycle_id__unassign_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudentRef"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_dorm_cycles__cycle_id__assign_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudentBed"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_dorm_cycles__cycle_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_dorm_cycles__cycle_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_dorm_cycles__cycle_id__publish_post: {
+        parameters: {
+            query?: {
+                close_previous?: boolean;
+            };
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_dorm_cycles__cycle_id__close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verification_progress_dorm_cycles__cycle_id__verification_progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_portal_dorm_cycles__cycle_id__export_portal_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_unplaced_dorm_cycles__cycle_id__export_unplaced_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_notice_board_dorm_cycles__cycle_id__export_notice_board_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cycle_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_blocks_dorm_proctor_blocks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    my_block_dorm_proctor_blocks__block_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                block_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_bed_dorm_proctor_beds__bed_id__verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bed_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_notice_board_dorm_proctor_notice_board_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
