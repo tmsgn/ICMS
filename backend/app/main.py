@@ -11,6 +11,8 @@ from .core.auth_router import router as auth_router
 from .core.config import settings
 from .core.db import SessionLocal
 from .core.imports import router as imports_router
+from .modules.dorm.proctor_router import proctor_router as dorm_proctor_router
+from .modules.dorm.router import router as dorm_router
 from .modules.timetable.public_router import public_router as timetable_public_router
 from .modules.timetable.repository import mark_running_jobs_failed
 from .modules.timetable.router import router as timetable_router
@@ -44,6 +46,8 @@ def create_app() -> FastAPI:
     application.include_router(imports_router)
     application.include_router(timetable_router)
     application.include_router(timetable_public_router)
+    application.include_router(dorm_router)
+    application.include_router(dorm_proctor_router)
 
     @application.get("/health", tags=["health"])
     def health() -> dict[str, str]:
