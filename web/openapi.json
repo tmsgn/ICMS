@@ -1136,6 +1136,26 @@
               "default": "class",
               "title": "Schedule Type"
             }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "mid",
+                    "final"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exam Kind"
+            }
           }
         ],
         "responses": {
@@ -2055,6 +2075,20 @@
               "type": "integer",
               "title": "Term Id"
             }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "mid",
+                "final"
+              ],
+              "type": "string",
+              "default": "mid",
+              "title": "Exam Kind"
+            }
           }
         ],
         "requestBody": {
@@ -2133,6 +2167,26 @@
               "type": "boolean",
               "default": false,
               "title": "Allow Delete"
+            }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "mid",
+                    "final"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exam Kind"
             }
           }
         ],
@@ -2243,6 +2297,20 @@
               "type": "integer",
               "title": "Term Id"
             }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "mid",
+                "final"
+              ],
+              "type": "string",
+              "default": "mid",
+              "title": "Exam Kind"
+            }
           }
         ],
         "responses": {
@@ -2303,6 +2371,20 @@
               "default": false,
               "title": "Allow Delete"
             }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "mid",
+                "final"
+              ],
+              "type": "string",
+              "default": "mid",
+              "title": "Exam Kind"
+            }
           }
         ],
         "requestBody": {
@@ -2354,7 +2436,7 @@
           "timetable"
         ],
         "summary": "Validate Bdu Exam Sheet",
-        "description": "Validate a BDU flat mid-exam Excel sheet (read-only by default; optionally saves as a draft version).",
+        "description": "Validate a BDU flat mid/final exam Excel sheet (read-only by default; optionally saves as a draft version).",
         "operationId": "validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post",
         "security": [
           {
@@ -2397,6 +2479,52 @@
                 }
               ],
               "title": "Duration Minutes"
+            }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "mid",
+                "final"
+              ],
+              "type": "string",
+              "default": "mid",
+              "title": "Exam Kind"
+            }
+          },
+          {
+            "name": "period_start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period Start"
+            }
+          },
+          {
+            "name": "period_end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Period End"
             }
           }
         ],
@@ -2442,7 +2570,7 @@
           "timetable"
         ],
         "summary": "Get Term Exams Setup",
-        "description": "Return the saved exam setup (days, slots, invigilators, exams) for a term.",
+        "description": "Return the saved exam setup (days, slots, invigilators, exams, policy) for ``exam_kind``.",
         "operationId": "get_term_exams_setup_timetable_terms__term_id__exams_setup_get",
         "security": [
           {
@@ -2457,6 +2585,20 @@
             "schema": {
               "type": "integer",
               "title": "Term Id"
+            }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "mid",
+                "final"
+              ],
+              "type": "string",
+              "default": "mid",
+              "title": "Exam Kind"
             }
           }
         ],
@@ -2505,6 +2647,26 @@
               "type": "integer",
               "title": "Term Id"
             }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "mid",
+                    "final"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exam Kind"
+            }
           }
         ],
         "requestBody": {
@@ -2543,6 +2705,86 @@
         }
       }
     },
+    "/timetable/terms/{term_id}/exams/common-group-time": {
+      "post": {
+        "tags": [
+          "timetable"
+        ],
+        "summary": "Set Common Group Exam Time",
+        "description": "Assign one officer-chosen exam time slot to every exam in a cross-year common group.",
+        "operationId": "set_common_group_exam_time_timetable_terms__term_id__exams_common_group_time_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Term Id"
+            }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "mid",
+                    "final"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exam Kind"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommonGroupTimeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Set Common Group Exam Time Timetable Terms  Term Id  Exams Common Group Time Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/timetable/terms/{term_id}/exams/generate": {
       "post": {
         "tags": [
@@ -2563,6 +2805,26 @@
             "schema": {
               "type": "integer",
               "title": "Term Id"
+            }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "mid",
+                    "final"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exam Kind"
             }
           }
         ],
@@ -3054,18 +3316,46 @@
         "summary": "List Public Exam Faculties",
         "description": "List active faculties that have at least one published exam schedule.",
         "operationId": "list_public_exam_faculties_public_timetable_exams_faculties_get",
+        "parameters": [
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exam Kind"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
                   "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
                   "title": "Response List Public Exam Faculties Public Timetable Exams Faculties Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -3270,6 +3560,22 @@
               ],
               "title": "Faculty Code"
             }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exam Kind"
+            }
           }
         ],
         "responses": {
@@ -3359,6 +3665,22 @@
               ],
               "title": "Faculty Code"
             }
+          },
+          {
+            "name": "exam_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exam Kind"
+            }
           }
         ],
         "responses": {
@@ -3385,6 +3707,1993 @@
             }
           }
         }
+      }
+    },
+    "/dorm/blocks": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Get Blocks",
+        "operationId": "get_blocks_dorm_blocks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Get Blocks Dorm Blocks Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/dorm/inventory/template": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Inventory Template",
+        "operationId": "inventory_template_dorm_inventory_template_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/dorm/inventory/import/preview": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Inventory Preview",
+        "operationId": "inventory_preview_dorm_inventory_import_preview_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_inventory_preview_dorm_inventory_import_preview_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Inventory Preview Dorm Inventory Import Preview Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/dorm/inventory/import/{batch_id}/confirm": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Inventory Confirm",
+        "operationId": "inventory_confirm_dorm_inventory_import__batch_id__confirm_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "allow_delete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Allow Delete"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Inventory Confirm Dorm Inventory Import  Batch Id  Confirm Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/inventory/import/{batch_id}/cancel": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Inventory Cancel",
+        "operationId": "inventory_cancel_dorm_inventory_import__batch_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Inventory Cancel Dorm Inventory Import  Batch Id  Cancel Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/rooms/{room_id}": {
+      "patch": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Patch Room",
+        "operationId": "patch_room_dorm_rooms__room_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Room Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvailabilityPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Patch Room Dorm Rooms  Room Id  Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/beds/{bed_id}": {
+      "patch": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Patch Bed",
+        "operationId": "patch_bed_dorm_beds__bed_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "bed_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Bed Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvailabilityPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Patch Bed Dorm Beds  Bed Id  Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/proctors": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Get Proctors",
+        "operationId": "get_proctors_dorm_proctors_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Get Proctors Dorm Proctors Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Post Proctor",
+        "operationId": "post_proctor_dorm_proctors_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProctorCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Post Proctor Dorm Proctors Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/dorm/proctors/{user_id}": {
+      "patch": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Patch Proctor",
+        "operationId": "patch_proctor_dorm_proctors__user_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProctorUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Patch Proctor Dorm Proctors  User Id  Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/proctors/{user_id}/reset-password": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Reset Proctor",
+        "operationId": "reset_proctor_dorm_proctors__user_id__reset_password_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Reset Proctor Dorm Proctors  User Id  Reset Password Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/proctors/{user_id}/deactivate": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Deactivate Proctor",
+        "operationId": "deactivate_proctor_dorm_proctors__user_id__deactivate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Deactivate Proctor Dorm Proctors  User Id  Deactivate Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/proctors/{user_id}/reactivate": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Reactivate Proctor",
+        "operationId": "reactivate_proctor_dorm_proctors__user_id__reactivate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Reactivate Proctor Dorm Proctors  User Id  Reactivate Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Get Cycles",
+        "operationId": "get_cycles_dorm_cycles_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Get Cycles Dorm Cycles Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Post Cycle",
+        "operationId": "post_cycle_dorm_cycles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CycleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Post Cycle Dorm Cycles Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/dorm/cycles/{cycle_id}": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Get One Cycle",
+        "operationId": "get_one_cycle_dorm_cycles__cycle_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get One Cycle Dorm Cycles  Cycle Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/settings": {
+      "patch": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Patch Cycle Settings",
+        "operationId": "patch_cycle_settings_dorm_cycles__cycle_id__settings_patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CycleSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Patch Cycle Settings Dorm Cycles  Cycle Id  Settings Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/students": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Get Cycle Students",
+        "operationId": "get_cycle_students_dorm_cycles__cycle_id__students_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Get Cycle Students Dorm Cycles  Cycle Id  Students Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/students/template": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Students Template",
+        "operationId": "students_template_dorm_students_template_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/dorm/cycles/{cycle_id}/students/import/preview": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Students Preview",
+        "operationId": "students_preview_dorm_cycles__cycle_id__students_import_preview_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_students_preview_dorm_cycles__cycle_id__students_import_preview_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Students Preview Dorm Cycles  Cycle Id  Students Import Preview Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/students/import/{batch_id}/confirm": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Students Confirm",
+        "operationId": "students_confirm_dorm_cycles__cycle_id__students_import__batch_id__confirm_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Students Confirm Dorm Cycles  Cycle Id  Students Import  Batch Id  Confirm Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/students/import/{batch_id}/cancel": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Students Cancel",
+        "operationId": "students_cancel_dorm_cycles__cycle_id__students_import__batch_id__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Students Cancel Dorm Cycles  Cycle Id  Students Import  Batch Id  Cancel Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/generate": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Generate",
+        "operationId": "generate_dorm_cycles__cycle_id__generate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Generate Dorm Cycles  Cycle Id  Generate Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/allocation": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Allocation View",
+        "operationId": "allocation_view_dorm_cycles__cycle_id__allocation_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Allocation View Dorm Cycles  Cycle Id  Allocation Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/unplaced": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Unplaced",
+        "operationId": "unplaced_dorm_cycles__cycle_id__unplaced_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Unplaced Dorm Cycles  Cycle Id  Unplaced Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/move": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Move",
+        "operationId": "move_dorm_cycles__cycle_id__move_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentBed"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Move Dorm Cycles  Cycle Id  Move Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/swap": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Swap",
+        "operationId": "swap_dorm_cycles__cycle_id__swap_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwapBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Swap Dorm Cycles  Cycle Id  Swap Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/unassign": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Unassign",
+        "operationId": "unassign_dorm_cycles__cycle_id__unassign_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Unassign Dorm Cycles  Cycle Id  Unassign Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/assign": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Assign",
+        "operationId": "assign_dorm_cycles__cycle_id__assign_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentBed"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Assign Dorm Cycles  Cycle Id  Assign Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/approve": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Approve",
+        "operationId": "approve_dorm_cycles__cycle_id__approve_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Approve Dorm Cycles  Cycle Id  Approve Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/reopen": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Reopen",
+        "operationId": "reopen_dorm_cycles__cycle_id__reopen_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Reopen Dorm Cycles  Cycle Id  Reopen Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/publish": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Publish",
+        "operationId": "publish_dorm_cycles__cycle_id__publish_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          },
+          {
+            "name": "close_previous",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Close Previous"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Publish Dorm Cycles  Cycle Id  Publish Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/close": {
+      "post": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Close",
+        "operationId": "close_dorm_cycles__cycle_id__close_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Close Dorm Cycles  Cycle Id  Close Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/verification-progress": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Verification Progress",
+        "operationId": "verification_progress_dorm_cycles__cycle_id__verification_progress_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Verification Progress Dorm Cycles  Cycle Id  Verification Progress Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/export/portal": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Export Portal",
+        "operationId": "export_portal_dorm_cycles__cycle_id__export_portal_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/export/unplaced": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Export Unplaced",
+        "operationId": "export_unplaced_dorm_cycles__cycle_id__export_unplaced_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/cycles/{cycle_id}/export/notice-board": {
+      "get": {
+        "tags": [
+          "dorm"
+        ],
+        "summary": "Export Notice Board",
+        "operationId": "export_notice_board_dorm_cycles__cycle_id__export_notice_board_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cycle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cycle Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/proctor/blocks": {
+      "get": {
+        "tags": [
+          "dorm-proctor"
+        ],
+        "summary": "My Blocks",
+        "operationId": "my_blocks_dorm_proctor_blocks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response My Blocks Dorm Proctor Blocks Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/dorm/proctor/blocks/{block_id}": {
+      "get": {
+        "tags": [
+          "dorm-proctor"
+        ],
+        "summary": "My Block",
+        "operationId": "my_block_dorm_proctor_blocks__block_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "block_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Block Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response My Block Dorm Proctor Blocks  Block Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/proctor/beds/{bed_id}/verify": {
+      "post": {
+        "tags": [
+          "dorm-proctor"
+        ],
+        "summary": "Verify Bed",
+        "operationId": "verify_bed_dorm_proctor_beds__bed_id__verify_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "bed_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Bed Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Verify Bed Dorm Proctor Beds  Bed Id  Verify Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dorm/proctor/notice-board": {
+      "get": {
+        "tags": [
+          "dorm-proctor"
+        ],
+        "summary": "My Notice Board",
+        "operationId": "my_notice_board_dorm_proctor_notice_board_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/health": {
@@ -3415,6 +5724,34 @@
   },
   "components": {
     "schemas": {
+      "AvailabilityPatch": {
+        "properties": {
+          "is_available": {
+            "type": "boolean",
+            "title": "Is Available"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "is_available"
+        ],
+        "title": "AvailabilityPatch"
+      },
+      "Body_inventory_preview_dorm_inventory_import_preview_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_inventory_preview_dorm_inventory_import_preview_post"
+      },
       "Body_preview_exam_workbook_timetable_terms__term_id__exams_import_preview_post": {
         "properties": {
           "file": {
@@ -3457,6 +5794,20 @@
         ],
         "title": "Body_preview_term_workbook_timetable_terms__term_id__import_preview_post"
       },
+      "Body_students_preview_dorm_cycles__cycle_id__students_import_preview_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_students_preview_dorm_cycles__cycle_id__students_import_preview_post"
+      },
       "Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post": {
         "properties": {
           "file": {
@@ -3470,6 +5821,43 @@
           "file"
         ],
         "title": "Body_validate_bdu_exam_sheet_timetable_terms__term_id__exams_validate_sheet_post"
+      },
+      "CommonGroupTimeRequest": {
+        "properties": {
+          "common_group": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Common Group"
+          },
+          "slot_code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Slot Code"
+          },
+          "exam_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "mid",
+                  "final"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exam Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "common_group",
+          "slot_code"
+        ],
+        "title": "CommonGroupTimeRequest"
       },
       "ConfirmImportRequest": {
         "properties": {
@@ -3578,6 +5966,63 @@
         ],
         "title": "CreateTermRequest"
       },
+      "CycleCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "academic_year": {
+            "type": "string",
+            "title": "Academic Year"
+          },
+          "semester": {
+            "type": "string",
+            "title": "Semester"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "academic_year",
+          "semester"
+        ],
+        "title": "CycleCreate"
+      },
+      "CycleSettings": {
+        "properties": {
+          "batch_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Batch Order",
+            "default": []
+          },
+          "department_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Department Order",
+            "default": []
+          },
+          "fresh_block_per_batch": {
+            "type": "boolean",
+            "title": "Fresh Block Per Batch",
+            "default": true
+          },
+          "allow_batch_overflow": {
+            "type": "boolean",
+            "title": "Allow Batch Overflow",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CycleSettings"
+      },
       "ExamInvigilatorIn": {
         "properties": {
           "name": {
@@ -3665,6 +6110,16 @@
               }
             ],
             "title": "Fixed Slot Code"
+          },
+          "rest_day_exception": {
+            "type": "boolean",
+            "title": "Rest Day Exception",
+            "default": false
+          },
+          "rest_day_exception_reason": {
+            "type": "string",
+            "title": "Rest Day Exception Reason",
+            "default": ""
           }
         },
         "type": "object",
@@ -3698,6 +6153,21 @@
             "type": "boolean",
             "title": "Move Common Group",
             "default": false
+          },
+          "allow_rest_day_exception": {
+            "type": "boolean",
+            "title": "Allow Rest Day Exception",
+            "default": false
+          },
+          "allow_time_exception": {
+            "type": "boolean",
+            "title": "Allow Time Exception",
+            "default": false
+          },
+          "exception_reason": {
+            "type": "string",
+            "title": "Exception Reason",
+            "default": ""
           }
         },
         "type": "object",
@@ -3711,12 +6181,92 @@
       },
       "ExamSetupRequest": {
         "properties": {
+          "exam_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "mid",
+                  "final"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exam Kind"
+          },
           "exam_days": {
             "items": {
               "type": "string"
             },
             "type": "array",
             "title": "Exam Days"
+          },
+          "exam_duration_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 360.0,
+                "minimum": 30.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exam Duration Minutes"
+          },
+          "min_rest_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 7.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Rest Days"
+          },
+          "min_rest_days_hard": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Rest Days Hard"
+          },
+          "year_usual_slots": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year Usual Slots"
+          },
+          "program_year_usual_slots": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Program Year Usual Slots"
           },
           "slots": {
             "items": {
@@ -3804,6 +6354,17 @@
               }
             ],
             "title": "Duration Minutes"
+          },
+          "is_exception_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Exception Only"
           }
         },
         "type": "object",
@@ -3822,6 +6383,21 @@
           "exam_code_b": {
             "type": "string",
             "title": "Exam Code B"
+          },
+          "allow_rest_day_exception": {
+            "type": "boolean",
+            "title": "Allow Rest Day Exception",
+            "default": false
+          },
+          "allow_time_exception": {
+            "type": "boolean",
+            "title": "Allow Time Exception",
+            "default": false
+          },
+          "exception_reason": {
+            "type": "string",
+            "title": "Exception Reason",
+            "default": ""
           }
         },
         "type": "object",
@@ -3833,6 +6409,21 @@
       },
       "FromOfferingsConfirmRequest": {
         "properties": {
+          "exam_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "mid",
+                  "final"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exam Kind"
+          },
           "excluded_codes": {
             "items": {
               "type": "string"
@@ -3884,6 +6475,13 @@
             },
             "type": "object",
             "title": "Fixed Slot Overrides"
+          },
+          "common_group_slot_choices": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Common Group Slot Choices"
           }
         },
         "type": "object",
@@ -3912,6 +6510,21 @@
               }
             ],
             "title": "Random Seed"
+          },
+          "exam_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "mid",
+                  "final"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exam Kind"
           }
         },
         "type": "object",
@@ -4116,6 +6729,140 @@
         ],
         "title": "MoveRequest"
       },
+      "ProctorCreate": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "full_name": {
+            "type": "string",
+            "title": "Full Name"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "block_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Block Ids",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "username",
+          "full_name"
+        ],
+        "title": "ProctorCreate"
+      },
+      "ProctorUpdate": {
+        "properties": {
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "block_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ProctorUpdate",
+        "description": "Only the fields sent change; send ``phone: null`` to clear the phone."
+      },
+      "StudentBed": {
+        "properties": {
+          "cycle_student_id": {
+            "type": "integer",
+            "title": "Cycle Student Id"
+          },
+          "bed_id": {
+            "type": "integer",
+            "title": "Bed Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cycle_student_id",
+          "bed_id"
+        ],
+        "title": "StudentBed"
+      },
+      "StudentRef": {
+        "properties": {
+          "cycle_student_id": {
+            "type": "integer",
+            "title": "Cycle Student Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cycle_student_id"
+        ],
+        "title": "StudentRef"
+      },
+      "SwapBody": {
+        "properties": {
+          "first_id": {
+            "type": "integer",
+            "title": "First Id"
+          },
+          "second_id": {
+            "type": "integer",
+            "title": "Second Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "first_id",
+          "second_id"
+        ],
+        "title": "SwapBody"
+      },
       "SwapRequest": {
         "properties": {
           "first_session_code": {
@@ -4315,7 +7062,7 @@
             "maximum": 1000.0,
             "minimum": 0.0,
             "title": "W Exam Room Stability",
-            "default": 30
+            "default": 100
           },
           "min_rest_days": {
             "type": "integer",
@@ -4340,6 +7087,20 @@
             "type": "boolean",
             "title": "Use Ethiopian Clock",
             "default": true
+          },
+          "year_usual_slots": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Year Usual Slots"
+          },
+          "program_year_usual_slots": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Program Year Usual Slots"
           }
         },
         "type": "object",
@@ -4616,6 +7377,34 @@
               }
             ],
             "title": "Use Ethiopian Clock"
+          },
+          "year_usual_slots": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year Usual Slots"
+          },
+          "program_year_usual_slots": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Program Year Usual Slots"
           }
         },
         "type": "object",
@@ -4677,6 +7466,37 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VerifyBody": {
+        "properties": {
+          "result": {
+            "type": "string",
+            "enum": [
+              "present",
+              "absent",
+              "discrepancy"
+            ],
+            "title": "Result"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "title": "VerifyBody"
       }
     },
     "securitySchemes": {

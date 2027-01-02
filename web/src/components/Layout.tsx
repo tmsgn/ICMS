@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BedDouble,
+  Building2,
+  ClipboardCheck,
+  ListChecks,
+  Users,
   CalendarDays,
   CalendarRange,
   ChevronRight,
@@ -56,6 +60,11 @@ function getWorkspaceBreadcrumb(pathname: string): { section: string; page: stri
   if (pathname.startsWith("/staff/timetable/settings")) {
     return { section: "Timetable office", page: "Solver Settings" };
   }
+  if (pathname.startsWith("/staff/dorm/inventory")) return { section: "Dormitory office", page: "Inventory" };
+  if (pathname.startsWith("/staff/dorm/proctors")) return { section: "Dormitory office", page: "Proctors" };
+  if (/^\/staff\/dorm\/cycles\/\d+/.test(pathname)) return { section: "Dormitory office", page: "Allocation review" };
+  if (pathname.startsWith("/staff/dorm/cycles")) return { section: "Dormitory office", page: "Allocation cycles" };
+  if (pathname.startsWith("/staff/dorm/proctor")) return { section: "Dormitory", page: "My blocks" };
   return { section: "Workspace", page: "Overview" };
 }
 
@@ -72,6 +81,8 @@ export function AppShell() {
   const autoTourCheckedRef = useRef(false);
 
   const canTimetable = user?.role === "admin" || user?.role === "timetable_officer";
+  const canDormOffice = user?.role === "admin" || user?.role === "dorm_officer";
+  const isProctor = user?.role === "dorm_proctor";
   const crumb = getWorkspaceBreadcrumb(location.pathname);
 
   const hasInlineGuide =
@@ -306,6 +317,53 @@ export function AppShell() {
           </div>
         )}
 
+        {canDormOffice && (
+          <div className="nav-group">
+            <div className="nav-section-label">Dormitory office</div>
+            <nav className="nav-list" aria-label="Dormitory module">
+              <NavLink
+                to="/staff/dorm/inventory"
+                className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileNavOpen(false)}
+              >
+                <Building2 size={17} strokeWidth={1.6} aria-hidden="true" />
+                <span>Inventory</span>
+              </NavLink>
+              <NavLink
+                to="/staff/dorm/proctors"
+                className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileNavOpen(false)}
+              >
+                <Users size={17} strokeWidth={1.6} aria-hidden="true" />
+                <span>Proctors</span>
+              </NavLink>
+              <NavLink
+                to="/staff/dorm/cycles"
+                className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileNavOpen(false)}
+              >
+                <ListChecks size={17} strokeWidth={1.6} aria-hidden="true" />
+                <span>Allocation cycles</span>
+              </NavLink>
+            </nav>
+          </div>
+        )}
+        {isProctor && (
+          <div className="nav-group">
+            <div className="nav-section-label">Dormitory</div>
+            <nav className="nav-list" aria-label="Dormitory proctor">
+              <NavLink
+                to="/staff/dorm/proctor"
+                className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
+                onClick={() => setMobileNavOpen(false)}
+              >
+                <ClipboardCheck size={17} strokeWidth={1.6} aria-hidden="true" />
+                <span>My blocks</span>
+              </NavLink>
+            </nav>
+          </div>
+        )}
+
         <div className="nav-group">
           <div className="nav-section-label">Published student views</div>
           <nav className="nav-list" aria-label="Public schedule views">
@@ -335,13 +393,15 @@ export function AppShell() {
         <div className="nav-group nav-group-upcoming">
           <div className="nav-section-label">Other campus offices</div>
           <div className="nav-list nav-list-compact">
-            <div className="nav-placeholder" aria-disabled="true" title="Coming soon">
-              <span className="nav-placeholder-left">
-                <BedDouble size={15} strokeWidth={1.5} aria-hidden="true" />
-                <span>Dormitory</span>
-              </span>
-              <span className="nav-placeholder-tag">coming soon</span>
-            </div>
+            {!canDormOffice && !isProctor && (
+              <div className="nav-placeholder" aria-disabled="true" title="Coming soon">
+                <span className="nav-placeholder-left">
+                  <BedDouble size={15} strokeWidth={1.5} aria-hidden="true" />
+                  <span>Dormitory</span>
+                </span>
+                <span className="nav-placeholder-tag">coming soon</span>
+              </div>
+            )}
             <div className="nav-placeholder" aria-disabled="true" title="Coming soon">
               <span className="nav-placeholder-left">
                 <UtensilsCrossed size={15} strokeWidth={1.5} aria-hidden="true" />
