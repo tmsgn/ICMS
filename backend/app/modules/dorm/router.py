@@ -6,7 +6,7 @@ import io
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -25,7 +25,7 @@ from app.core.roles import ROLE_ADMIN, ROLE_DORM_OFFICER, require_roles
 from app.core.security import CurrentUser
 from app.core.students import Student
 
-from . import cycles, inventory, proctors, service
+from . import cycles, exports, inventory, proctors, service, verification
 from .importers import (
     INVENTORY_COLUMNS,
     STUDENT_COLUMNS,
@@ -450,3 +450,45 @@ def publish(cycle_id: int, close_previous: bool = Query(default=False), user: Cu
 @router.post("/cycles/{cycle_id}/close")
 def close(cycle_id: int, user: CurrentUser = Depends(officer), db: Session = Depends(get_db)) -> dict[str, Any]:
     return _dorm_call(db, service.close_cycle, db, _cycle(db, cycle_id), actor_id=user.id)
+
+
+# ------------------------------------------------------------------ verification progress and exports
+
+
+@router.get("/cycles/{cycle_id}/verification-progress")
+def verification_progress(cycle_id: int, _user: CurrentUser = Depends(officer),
+                          db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    return verification.verification_progress(db, _cycle(db, cycle_id))
+
+
+def _exportable(db: Session, cycle_id: int):
+    cycle = _cycle(db, cycle_id)
+    if cycle.status not in ("approved", "published"):
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"This cycle is {cycle.status}; exports are ready once it is approved.")
+    return cycle
+
+
+def _download(content: bytes, filename: str, media_type: str) -> Response:
+    return Response(content, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@router.get("/cycles/{cycle_id}/export/portal")
+def export_portal(cycle_id: int, _user: CurrentUser = Depends(officer), db: Session = Depends(get_db)) -> Response:
+    cycle = _exportable(db, cycle_id)
+    return _download(exports.export_portal_xlsx(db, cycle), f"dorm-portal-{cycle.id}.xlsx", XLSX)
+
+
+@router.get("/cycles/{cycle_id}/export/unplaced")
+def export_unplaced(cycle_id: int, _user: CurrentUser = Depends(officer), db: Session = Depends(get_db)) -> Response:
+    cycle = _exportable(db, cycle_id)
+    return _download(exports.export_unplaced_xlsx(db, cycle), f"dorm-unplaced-{cycle.id}.xlsx", XLSX)
+
+
+@router.get("/cycles/{cycle_id}/export/notice-board")
+def export_notice_board(cycle_id: int, _user: CurrentUser = Depends(officer),
+                        db: Session = Depends(get_db)) -> Response:
+    cycle = _exportable(db, cycle_id)
+    return _download(exports.export_notice_board_pdf(db, cycle), f"dorm-notice-board-{cycle.id}.pdf",
+                     "application/pdf")

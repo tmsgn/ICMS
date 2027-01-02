@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from fastapi import HTTPException, status
-from pydantic import BaseModel, ConfigDict
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class DormStateError(ValueError):
@@ -70,3 +72,9 @@ class SwapBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     first_id: int
     second_id: int
+
+
+class VerifyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    result: Literal["present", "absent", "discrepancy"]
+    note: str | None = Field(default=None, max_length=2000)   # trimmed, then checked against 500
