@@ -19,6 +19,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    Index,
     UniqueConstraint,
     text,
 )
@@ -137,7 +138,12 @@ class DormProctorBlock(Base):
 
 class DormCycle(Base):
     __tablename__ = "dorm_cycles"
-    __table_args__ = (UniqueConstraint("name", name="uq_dorm_cycles_name"),)
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_dorm_cycles_name"),
+        # at most one published cycle (spec §7), enforced by the database, not only by the service
+        Index("uq_dorm_cycles_one_published", "status", unique=True,
+              postgresql_where=text("status = 'published'"), sqlite_where=text("status = 'published'")),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)

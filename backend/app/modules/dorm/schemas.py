@@ -6,8 +6,11 @@ from fastapi import HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
 
-class DormStateError(Exception):
-    """The change is refused in the current state (HTTP 409)."""
+class DormStateError(ValueError):
+    """The change is refused in the current state (HTTP 409).
+
+    A ValueError so that core's generic import routes also answer 409 instead of 500.
+    """
 
 
 class DormNotFound(Exception):
@@ -43,3 +46,27 @@ class ProctorUpdate(BaseModel):
     full_name: str | None = None
     phone: str | None = None
     block_ids: list[int] | None = None
+
+
+class CycleCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    academic_year: str
+    semester: str
+
+
+class StudentRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cycle_student_id: int
+
+
+class StudentBed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cycle_student_id: int
+    bed_id: int
+
+
+class SwapBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    first_id: int
+    second_id: int
