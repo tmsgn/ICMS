@@ -28,13 +28,13 @@ Fill this in together. One owner per area. The owner reviews changes to it and a
 Both modules can be built completely independently **without editing `backend/app/core/` or `backend/app/modules/timetable/`**. The following public `core` interfaces are already implemented and tested:
 
 - `app.core.db`: `Base`, `JSONBVariant`, `get_db`, `SessionLocal`
-- `app.core.roles`: `ROLE_ADMIN`, `ROLE_DORM_OFFICER`, `ROLE_CAFETERIA_OFFICER`, `ROLE_CAFETERIA_GATE`, `require_roles(*roles)`
+- `app.core.roles`: `ROLE_ADMIN`, `ROLE_DORM_OFFICER`, `ROLE_CAFETERIA_OFFICER`, `ROLE_CAFETERIA_GATE`, `ROLE_DORM_PROCTOR`, `require_roles(*roles)`
 - `app.core.security`: `CurrentUser`, `get_current_user`
 - `app.core.audit`: `log_audit(db, *, actor_id, action, entity_type, entity_id, details=None)`
 - `app.core.student_id`: `normalise(raw)` (canonical `BDU` + 7 digits)
 - `app.core.students`: `Student`, `StudentRepository` (the **only** table shared across modules)
 - `app.core.imports`: `Importer` protocol, `ImportBatch`, `ImportIssue`, `register_importer(...)`
-- `app.core.seed`: already seeds all 5 staff roles (`admin`, `timetable_officer`, `dorm_officer`, `cafeteria_officer`, `cafeteria_gate`) — **do not edit `core/seed.py`**; keep any module demo seeders inside `backend/app/modules/<module>/`.
+- `app.core.seed`: already seeds the 5 starter staff accounts (`admin`, `timetable_officer`, `dorm_officer`, `cafeteria_officer`, `cafeteria_gate`); `dorm_proctor` is not seeded (the dorm officer creates proctors) — **do not edit `core/seed.py`**; keep any module demo seeders inside `backend/app/modules/<module>/`.
 
 ### Shared files you must touch (keep in a small, separate wiring PR)
 

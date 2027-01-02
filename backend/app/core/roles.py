@@ -13,6 +13,7 @@ ROLE_TIMETABLE_OFFICER = "timetable_officer"
 ROLE_DORM_OFFICER = "dorm_officer"
 ROLE_CAFETERIA_OFFICER = "cafeteria_officer"
 ROLE_CAFETERIA_GATE = "cafeteria_gate"
+ROLE_DORM_PROCTOR = "dorm_proctor"
 
 ALL_ROLES: tuple[str, ...] = (
     ROLE_ADMIN,
@@ -20,7 +21,12 @@ ALL_ROLES: tuple[str, ...] = (
     ROLE_DORM_OFFICER,
     ROLE_CAFETERIA_OFFICER,
     ROLE_CAFETERIA_GATE,
+    ROLE_DORM_PROCTOR,
 )
+
+# Roles that get one shared starter account from ``app.core.seed``. Dorm proctors are
+# per-building staff accounts created by the dorm administrator, so none is seeded.
+SEEDED_ROLES: tuple[str, ...] = tuple(r for r in ALL_ROLES if r != ROLE_DORM_PROCTOR)
 
 
 def require_roles(*roles: str) -> Callable[..., CurrentUser]:

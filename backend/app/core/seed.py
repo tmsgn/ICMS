@@ -1,4 +1,4 @@
-"""Seed one initial staff user per role (passwords from env or generated once).
+"""Seed one initial staff user per seeded role (not dorm proctors) (passwords from env or generated once).
 
 Run from ``backend/``:
     python -m app.core.seed
@@ -14,12 +14,12 @@ from sqlalchemy.orm import Session
 
 from .db import SessionLocal
 from .faculties import get_or_create_default_faculty
-from .roles import ALL_ROLES, ROLE_TIMETABLE_OFFICER
+from .roles import ROLE_TIMETABLE_OFFICER, SEEDED_ROLES
 from .security import User, hash_password
 
 
 def seed_users(db: Session) -> list[tuple[str, str, str | None]]:
-    """Ensure the default COMPUTING faculty and one user per role exist.
+    """Ensure the default COMPUTING faculty and one user per seeded role exist.
 
     Returns ``(username, role, plaintext_password_or_None)``. Existing users are
     left untouched (password is ``None``), except ``timetable_officer`` is
@@ -29,7 +29,7 @@ def seed_users(db: Session) -> list[tuple[str, str, str | None]]:
     """
     default_faculty = get_or_create_default_faculty(db)
     results: list[tuple[str, str, str | None]] = []
-    for role in ALL_ROLES:
+    for role in SEEDED_ROLES:
         username = role
         existing = db.scalar(select(User).where(User.username == username))
         if existing is not None:

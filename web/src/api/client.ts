@@ -144,7 +144,8 @@ export type UserRole =
   | "timetable_officer"
   | "dorm_officer"
   | "cafeteria_officer"
-  | "cafeteria_gate";
+  | "cafeteria_gate"
+  | "dorm_proctor";
 
 export interface AuthUser {
   id: number;
