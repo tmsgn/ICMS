@@ -6,7 +6,7 @@ Fill this in together. One owner per area. The owner reviews changes to it and a
 |---|---|---|
 | core (auth, roles, student id, import framework) | TBD | |
 | timetable module | TBD | |
-| dorm module | TBD | |
+| dorm module | Estifanos Besfat | |
 | cafeteria module | TBD | |
 | web dashboard | TBD | |
 | gate app (Flutter) | TBD | |

@@ -132,7 +132,7 @@ def bed_status(bed_usable: bool, allocated: bool, latest_result: str | None) -> 
 def _latest_verifications(db: Session, cycle: DormCycle) -> dict[int, DormVerification]:
     latest: dict[int, DormVerification] = {}
     for v in db.scalars(select(DormVerification).where(DormVerification.cycle_id == cycle.id)
-                        .order_by(DormVerification.verified_at, DormVerification.id)):
+                        .order_by(DormVerification.id)):  # append-only: the highest id is the latest
         latest[v.bed_id] = v
     return latest
 

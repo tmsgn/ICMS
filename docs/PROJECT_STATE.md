@@ -38,6 +38,7 @@ Snapshot date: 2026-12-17 (aligned with `docs/TIMETABLE_PROGRESS.md`; verified o
 - **`timetable` backend (`backend/app/modules/timetable/`):** Pure CP-SAT class solver + 18-rule validator + fast incremental feasibility checker, pure CP-SAT exam solver + 11-rule validator, DB models (`tt_*`, term-wide versions, 10-version cap, single-published partial unique index, normalized `tt_manual_edits` capped at 100), workbook importer + template download, background generation jobs, manual move/swap with optimistic concurrency + undo/redo, display layer (Ethiopian times + plain labels), ReportLab PDF & openpyxl Excel exports (class & exam).
 - **`timetable` web (`web/`):** React + Vite + TypeScript + TanStack Query + typed OpenAPI client; light/dark architectural design system with self-hosted `Instrument Sans` and `IBM Plex Mono`; role-aware staff shell (Dorm/Cafeteria placeholders), Terms & Import Preview/History, Generate/Regenerate/Job Polling/Versions/Compare, Timetable Viewer (Section/Teacher/Room) with drag-and-drop feasibility highlights, swap, keyboard Move-to picker, undo/redo history, Violations/Publish/Export, and structured Exam Schedule form.
 - **Public site (`web/`):** Public landing page (`/`) and no-login read-only student timetable (`/timetable`) with department/section picker, desktop grid, mobile day-by-day view, and print layout.
+- **`dorm` backend (`backend/app/modules/dorm/`, branches `feat/dorm-*`, not merged yet):** migrations `0012`–`0013`; inventory import (blocks/rooms/beds, preview then commit) and room/bed availability; proctor accounts created and assigned to blocks by the dorm officer; allocation cycles with a per-cycle student import; ordered-fill allocator (sex, then batch, then department; fresh block per batch; overflow to empty rooms; unplaced report); review view with hard-rule checks and warnings; manual move/swap/assign/unassign; approve/reopen/publish/close (one published cycle, enforced by the database); proctor bed verification for the published cycle; portal and unplaced Excel exports and notice-board PDF. Rules are the owner's working assumptions until the dorm office interview (`docs/rules/dorm.md`).
 
 ### Existing API Endpoints (38 operations from `/openapi.json`)
 - **Health & Auth (3):** `GET /health`, `POST /auth/login`, `GET /auth/me`
@@ -50,7 +51,7 @@ Snapshot date: 2026-12-17 (aligned with `docs/TIMETABLE_PROGRESS.md`; verified o
 - **Public Read-Only Timetable (2):** `GET /public/timetable/departments`, `GET /public/timetable/departments/{department_code}/sections/{section_code}`
 
 ## 4. Not Built or Not Verified Yet
-- **`dorm` module** (`backend/app/modules/dorm/`): placeholder only.
+- **`dorm` web pages** (`web/src/pages/dorm/`): not built yet (the backend is on the `feat/dorm-*` branches).
 - **`cafeteria` module** (`backend/app/modules/cafeteria/`): placeholder only.
 - **`gate_app`** (`gate_app/`): Flutter cafeteria entrance app not started (placeholder only).
 - **Docker Compose E2E & Live Deployment:** `docker compose up --build` failed mid-`pip install` due to ISP TLS `RECORD_LAYER_FAILURE` and remains unverified; live Render and Vercel deployments are not configured or tested yet.

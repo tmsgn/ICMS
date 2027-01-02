@@ -17,6 +17,7 @@ from .conftest import auth, make_user
 
 OFFICER_ROLES = {ROLE_ADMIN, ROLE_DORM_OFFICER}
 OUTSIDERS = (ROLE_TIMETABLE_OFFICER, ROLE_CAFETERIA_OFFICER, ROLE_CAFETERIA_GATE)
+OWNERSHIP_DETAIL = "This block is not assigned to you."
 
 
 def _routes(app):
@@ -67,4 +68,8 @@ def test_proctor_routes_enforce_roles(dorm_env):
         assert client.request(method, url).status_code == 401, (method, path)
         for role in (*OUTSIDERS, *OFFICER_ROLES):
             assert client.request(method, url, headers=tokens[role]).status_code == 403, (role, method, path)
-        assert client.request(method, url, headers=tokens[ROLE_DORM_PROCTOR]).status_code not in {401, 403}
+        resp = client.request(method, url, headers=tokens[ROLE_DORM_PROCTOR])
+        # passes the role gate; a 403 here may only be the ownership check (not this proctor's block)
+        assert resp.status_code != 401, (method, path)
+        if resp.status_code == 403:
+            assert resp.json()["detail"] == OWNERSHIP_DETAIL, (method, path, resp.json())
